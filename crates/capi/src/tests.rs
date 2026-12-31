@@ -230,32 +230,34 @@ fn the_way_back_goes_through_a_jump() {
     let m = solve_all(handle, &p, true);
     assert_eq!((trap().0, &m.codes), (0, &vec![0, 0]));
     assert!(m.recorded.iter().all(|&r| r != 0));
-    let (weights, mut first, mut gradient, mut codes) = ([1.0; 2], [0.0; 2], [0.0; 4], [9; 2]);
+    let (mut first, mut gradient, mut codes) = ([0.0; 5], [0.0; 10], [9; 5]);
     // SAFETY: every length is that of its array.
-    let mut back = |recorded: &[u64]| unsafe {
+    let mut back = |recorded: &[u64], weights: &[f64]| unsafe {
         bde_model_back(
             handle,
             null(),
             0,
             recorded.as_ptr(),
-            2,
+            5,
             weights.as_ptr(),
-            2,
+            5,
             first.as_mut_ptr(),
-            2,
+            5,
             gradient.as_mut_ptr(),
-            4,
+            10,
             codes.as_mut_ptr(),
-            2,
+            5,
         );
     };
-    back(&m.recorded);
-    assert_eq!((trap(), codes), ((0, String::new()), [0; 2]));
-    for (i, p) in p.iter().enumerate() {
-        let (whole, half) = ((-p).exp(), (-p / 2.0).exp());
-        close(first[i], whole);
-        close(gradient[2 * i], -whole - half / 2.0);
-        close(gradient[2 * i + 1], half);
+    // The solves come several times, each time with a weight of its own.
+    let (which, weights) = ([0, 1, 1, 0, 1], [1.0, 1.0, -2.0, 3.0, 0.0]);
+    back(&which.map(|i: usize| m.recorded[i]), &weights);
+    assert_eq!((trap(), codes), ((0, String::new()), [0; 5]));
+    for (k, (i, by)) in which.into_iter().zip(weights).enumerate() {
+        let (whole, half) = ((-p[i]).exp(), (-p[i] / 2.0).exp());
+        close(first[k], by * whole);
+        close(gradient[2 * k], -by * (whole + half / 2.0));
+        close(gradient[2 * k + 1], by * half);
     }
     assert_eq!((bde_recorded_free(m.recorded[0]), bde_recorded_free(m.recorded[0]), bde_model_free(m.recorded[1])), (1, 0, 0));
     assert_eq!((bde_recorded_free(m.recorded[1]), bde_model_free(handle)), (1, 1));
