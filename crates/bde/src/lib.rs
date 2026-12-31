@@ -31,7 +31,7 @@ mod turns;
 mod vector;
 
 // What a program needs: a model, a method, and somewhere to put the answers.
-pub use batch::{Solved, on_all_cores, solve_batch, solve_batch_with, threads};
+pub use batch::{Solved, Start, on_all_cores, solve_batch, solve_batch_with, solve_in_lanes, threads, use_lanes};
 pub use choose::{Method, integrate};
 pub use problem::{Crossing, Pattern, Problem};
 pub use rosenbrock::Stiff;

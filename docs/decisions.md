@@ -2,6 +2,17 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: four systems at once from Python
+
+Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same with and without.
+
+| Decision | | Why |
+|---|---|---|
+| From 64 solves on, `solve_many` and `Simulator` take four systems at once with Rodas5P, as `solve_batch` in Rust. No option | *open* | 256 solves on one thread take 0.40 to 0.67 of the time on five small models, and 64 solves of `brusselator-16`, with 512 states, 0.64. A single solve has nothing to share |
+| The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
+| Not if a full block of the LU has more than 100 columns | *open* | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
+| Not with sensitivities or `record=True` | | lanes have no columns and no tape |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |

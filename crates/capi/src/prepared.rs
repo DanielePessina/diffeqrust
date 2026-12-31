@@ -9,7 +9,8 @@ use super::border::{Code, guard, slice, slice_mut};
 use super::dense;
 use super::handles::Handles;
 use super::{COUNTERS, crossing, kept, linear_of, method_of, next_stop, put_mass, tell};
-use solver::{Crossing, Method, Options, Pattern, Problem, Report, Saves, Status, Stiff, integrate};
+use solver::{Crossing, Method, Options, Pattern, Problem, Report, Saves, Solved, Start, Status, Stiff, integrate};
+use std::sync::Mutex;
 
 static MODELS: Handles<Prepared> = Handles::new();
 /// Solves that were recorded, for the way back.
@@ -827,8 +828,42 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
+    /// Solves all, in order, on all cores. `y` has the first states.
+    fn solve_all(&self, y: &[f64], parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> Vec<One> {
+        let count = self.t0s.len();
+        let first = |i| part(y, i, y.len() / count).to_vec();
+        // Four at once can have no columns, and cannot be recorded.
+        let plain = self.limits.is_empty() && self.column_which.is_empty();
+        if plain && solver::use_lanes(method, count, work) {
+            return self.solve_in_lanes(first, parts, o, work);
+        }
+        on_all_cores(count, work, |i, work| self.solve(i, first(i), parts, method, o, work))
+    }
+
     /// Solve `i` from the state in `y`.
-    fn solve(&self, i: usize, mut y: Vec<f64>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> One {
+    fn solve(&self, i: usize, y: Vec<f64>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> One {
+        let mut live = self.live(i, parts);
+        let Start { mut p, mut y, t0, t1, mut saves } = self.start(i, y, parts, &mut live);
+        let report = integrate(method, &mut p, &mut y, t0, t1, o, work, &mut saves);
+        One { live, y, saves, report }
+    }
+
+    /// The same for all solves, four at once on each core.
+    fn solve_in_lanes(&self, first: impl Fn(usize) -> Vec<f64> + Sync, parts: &Parts, o: Options<'_>, work: &Stiff) -> Vec<One> {
+        let mut lives: Vec<Live> = (0..self.t0s.len()).map(|i| self.live(i, parts)).collect();
+        // Each solve takes its own from here, on any thread.
+        let own: Vec<_> = lives.iter_mut().map(|live| Mutex::new(Some(live))).collect();
+        let start = |i: usize| {
+            let live = own[i].lock().ok().and_then(|mut own| own.take()).expect("each solve starts once");
+            self.start(i, first(i), parts, live)
+        };
+        let all = solver::solve_in_lanes(own.len(), &start, o, work);
+        drop(own);
+        all.into_iter().zip(lives).map(|(Solved { y, saves, report }, live)| One { live, y, saves, report }).collect()
+    }
+
+    /// What solve `i` changes on its way.
+    fn live(&self, i: usize, parts: &Parts) -> Live {
         let count = self.t0s.len();
         let wanted = Columns {
             starts: self.column_starts.to_vec(),
@@ -845,16 +880,20 @@ impl Batch<'_> {
             by_amount: self.by_amount[own].to_vec(),
             given: 0,
         };
-        let times = &part(self.times, i, self.times.len() / count)[..self.time_counts[i]];
+        Live::new(parts, part(self.p, i, self.p.len() / count), wanted, plan)
+    }
+
+    /// Solve `i` before its first step.
+    fn start<'a>(&self, i: usize, y: Vec<f64>, parts: &'a Parts, live: &'a mut Live) -> Start<Model<'a>> {
+        let (t0, t1) = (self.t0s[i], self.t1s[i]);
+        let times = &part(self.times, i, self.times.len() / self.t0s.len())[..self.time_counts[i]];
         let mut saves = if self.limits.is_empty() { Saves::at(times) } else { Saves::recorded(times) };
         if let Some(&limit) = self.limits.get(i) {
             saves.tape.limit = (limit > 0).then_some(limit as usize);
         }
-        let mut live = Live::new(parts, part(self.p, i, self.p.len() / count), wanted, plan);
-        let mut model = Model { parts, live: &mut live };
-        model.read_flags(self.t0s[i], &y[..parts.n]);
-        let report = integrate(method, &mut model, &mut y, self.t0s[i], self.t1s[i], o, work, &mut saves);
-        One { live, y, saves, report }
+        let mut p = Model { parts, live };
+        p.read_flags(t0, &y[..parts.n]);
+        Start { p, y, t0, t1, saves }
     }
 }
 
@@ -1005,8 +1044,7 @@ pub unsafe extern "C" fn bde_model_solve(
             work.set_library(library);
             jumped.clear();
             jumped_at.clear();
-            let first = &*y;
-            let all = on_all_cores(count, work, |i, work| batch.solve(i, part(first, i, n).to_vec(), parts, method, o, work));
+            let all = batch.solve_all(y, parts, method, o, work);
             // Hand over what came out.
             for (i, one) in all.into_iter().enumerate() {
                 y[i * n..(i + 1) * n].copy_from_slice(&one.y);

@@ -92,12 +92,9 @@ pub(crate) fn put_quad(a: &mut [f64], i: usize, x: F64x4) {
 /// Solves the systems that `next` hands out until there are none left.
 pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send>(
     count: usize,
-    system: &(impl Fn(usize) -> (P, Vec<f64>) + Sync),
-    t0: f64,
-    t1: f64,
+    start: &(impl Fn(usize) -> Start<P> + Sync),
     o: Options<'_>,
     planned: &Stiff,
-    times: &[f64],
     next: &AtomicUsize,
 ) -> Vec<(usize, Solved)> {
     // Memory for the four lanes, and for what can be used again.
@@ -117,10 +114,9 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send>(
                 if i >= count {
                     break;
                 }
-                let (mut p, mut y) = system(i);
+                let Start { mut p, mut y, t0, t1, mut saves } = start(i);
                 let mut w = spare.pop().unwrap_or_else(|| planned.clone());
                 w.linear.renew(&p);
-                let mut saves = Saves::at(times);
                 // A system with columns for sensitivities is solved alone.
                 if y.len() != w.linear.n {
                     let report = rosenbrock::<M, P>(&mut p, &mut y, t0, t1, o, &mut w, &mut saves);

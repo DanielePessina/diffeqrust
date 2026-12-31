@@ -83,3 +83,27 @@ fn a_batch_gives_the_results_of_single_solves_and_with_lanes_nearly() {
         }
     }
 }
+
+/// `n` states that all act on each other, so that the matrix is one full block.
+struct Full(usize);
+impl Problem for Full {
+    fn size(&self) -> usize {
+        self.0
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out.fill(-y.iter().sum::<f64>());
+    }
+}
+
+#[test]
+fn lanes_are_for_many_solves_with_small_blocks() {
+    let takes = |n, count, method| {
+        let mut w = Stiff::new(&Full(n));
+        w.ready(method);
+        use_lanes(method, count, &w)
+    };
+    assert!(takes(100, 64, Method::Rodas5P));
+    assert!(!takes(101, 64, Method::Rodas5P));
+    assert!(!takes(100, 63, Method::Rodas5P));
+    assert!(!takes(100, 64, Method::Bdf));
+}

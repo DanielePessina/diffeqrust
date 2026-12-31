@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Model
+from diffeqrust import BDF, Event, Experiment, Model, Rodas5P
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand
@@ -36,6 +36,36 @@ def test_batch_equals_single_solves(method, at_events):
         np.testing.assert_array_equal(end(r)[i], end(one))
         np.testing.assert_array_equal(r.event_times["dose"][i], one.event_times["dose"])
         assert {k: v[i] for k, v in r.stats.items()} == one.stats and r.t_end[i] == one.t_end
+
+
+def test_four_at_once_equal_single_solves_but_for_the_rounding():
+    """From 64 solves on, Rodas5P takes four systems at once: with doses, switches and a solve that fails."""
+    p, plans = parameters(70), (PLANS * 18)[:70]
+    p[5, 0] = np.nan
+    r = DRUG.solve_many(T, p, schedule=plans, solver=Rodas5P())
+    assert np.flatnonzero(~r.ok).tolist() == [5] and "nan" in r.error[5]
+    for i in np.flatnonzero(r.ok):
+        one = DRUG.solve(T, p[i], schedule=plans[i], solver=Rodas5P())
+        np.testing.assert_allclose(table(r)[i], table(one), rtol=1e-7, atol=1e-9)
+        np.testing.assert_array_equal(r.event_times["dose"][i], one.event_times["dose"])
+        assert r.stats["condition_changes"][i] == one.stats["condition_changes"]
+
+
+def test_four_at_once_with_times_of_their_own():
+    model = Model(lambda t, y, p: {"x": -p.k * y.x}, {"x": 1.0}, {"k": 1.0})
+    ends = 1 + np.arange(70) % 7
+    sim = model.simulator([Experiment(np.linspace(0, end, 2 + end)) for end in ends], ["k"], solver=Rodas5P(rtol=1e-9, atol=1e-12))
+    want = np.concatenate([np.exp(-0.7 * np.linspace(0, end, 2 + end)) for end in ends])
+    np.testing.assert_allclose(sim.values([0.7]), want, rtol=1e-7)
+
+
+def test_large_batches_with_derivatives():
+    """These go one by one, forwards and backwards."""
+    p = parameters(70)
+    r = DRUG.solve_many(T, p, solver=Rodas5P(), sensitivities=["ke"], schedule=PLANS[0])
+    back = DRUG.solve_many(T, p, solver=Rodas5P(), record=True, schedule=PLANS[0])
+    slopes = back.backward({"blood": np.ones_like(back.y.blood)}).parameters.ke
+    np.testing.assert_allclose(slopes, r.sensitivities.y.blood.ke.sum(1), rtol=1e-6)
 
 
 def test_batch_against_the_exact_solution():
