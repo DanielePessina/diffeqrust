@@ -3,7 +3,8 @@
 JAX compiles a program, and does not know our solver. `pure_callback` lets the compiled program call a Python function in the
 middle, here the one that solves many. With `vmap`, all solves come in one call. JAX cannot look into that function, so `custom_jvp` says
 how its result changes: by the sensitivities, times the changes of what went in. JAX derives everything else from this, also `grad`.
-If many numbers move, `_CHANGE` gives `grad` its own way: a recorded solve, and back through its steps.
+If many numbers move, `_CHANGE` has a cheaper way for each: one sensitivity along the changes, and for `grad` a recorded solve, and
+back through its steps.
 """
 from typing import NamedTuple
 
@@ -22,10 +23,10 @@ from .model import _Columns, _times
 from .plain import PlainModel
 from .shape import known_to_jax
 from .solvers import checked
-from .task import Task
+from .task import Directions, Task
 
-# With more moving numbers than this, `grad` goes back through the steps. JAX has to solve once more for that, so the limit is higher than
-# in the `Simulator`.
+# With more moving numbers than this, `jvp` solves for one direction, and `grad` goes back through the steps. JAX has to solve once more for
+# that, so the limit is higher than in the `Simulator`.
 FEW = 30
 
 known_to_jax()
@@ -174,7 +175,7 @@ _CHANGE.multiple_results = True
 def _change(*args, host, moving, tree, axes):
     """`args` are what went into the solve, and then the speeds. `axes`: for each `vmap`, the inner one first, the axis of each of them."""
     def one(*args):
-        return [by @ args[-1] for by in host.call(moving, *jax.tree.unflatten(tree, args[:-1]))[1]]
+        return host.along(moving, *jax.tree.unflatten(tree, args[:-1]), args[-1])
 
     for each in axes:
         one = jax.vmap(one, each)
@@ -223,6 +224,12 @@ class _Host:
 
         return jax.pure_callback(run, found if both else values, p, y0, plans, vmap_method="expand_dims")
 
+    def along(self, moving, p, y0, plans, speeds):
+        """How the states and outputs change if all arrays that move do so at the `speeds`, which are in one row, as an operation of JAX."""
+        shapes, like = _shapes(p, y0, plans), lambda size: jax.ShapeDtypeStruct((len(self.t), size), np.float64)
+        found = [like(self.model.shape.size), like(0 if self.model.outputs is None else self.model._o_shape.size)]
+        return jax.pure_callback(lambda *given: self.run_along(shapes, moving, *given), found, p, y0, plans, speeds, vmap_method="expand_dims")
+
     def back(self, moving, p, y0, plans, by_y, by_outputs):
         """The other way as an operation of JAX: the derivatives of a number by the states and outputs go in, and those by all arrays that move come out,
         in one row."""
@@ -235,25 +242,32 @@ class _Host:
         """Solves for all rows. `shapes` are those of the arrays without `vmap`, which puts more axes in front. Such an axis has
         the size 1 if the array is the same for all."""
         lead, p, y0, plans = self._tables(shapes, p, y0, plans)
-        wanted = lambda count: self._wanted(shapes, moving, count)
-        task, ok, states, columns = self._solved(p, y0, plans, wanted)
-        outputs, by_outputs = states[..., :0], columns[:, :, :0]
-        if self.model.outputs is not None:
-            outputs, by_outputs = self.model._outputs_at(task, states, columns, wanted(len(p)))
-        states, columns = states[..., :self.model.shape.size], columns[:, :, :self.model.shape.size]  # Without the integrals.
+        values, changes = self._solved(p, y0, plans, lambda some: self._wanted(shapes, moving, len(p[some])))
         shaped = lambda a: a.reshape(lead + a.shape[1:])
-        return (shaped(states), shaped(outputs), shaped(ok)), (shaped(columns), shaped(by_outputs))
+        return tuple(map(shaped, values)), tuple(map(shaped, changes))
+
+    def run_along(self, shapes, moving, p, y0, plans, speeds):
+        """Solves for all rows, with one sensitivity along each direction. A `vmap` of only the speeds, as in `jacfwd`, is one solve with several
+        directions. The times and amounts of events have no directions: then, or if there are as many as numbers that move, each number
+        gets its own sensitivity."""
+        lead, *tables = self._tables(shapes, p, y0, plans)
+        (each,), put_back = _apart(lead, [speeds], 1)
+        if moving[2] or len(each) >= each.shape[2]:
+            _, changes = self._solved(*tables, lambda some: self._wanted(shapes, moving, len(tables[0][some])))
+            return [put_back(np.moveaxis(by @ np.moveaxis(each, 0, 2)[:, None], -1, 0)) for by in changes]
+        which, states, _ = self._numbers(shapes, moving)
+        by_p, by_start = (np.zeros((*each.shape[:2], table.shape[1])) for table in tables[:2])
+        by_p[..., which], by_start[..., states] = np.split(each, [len(which)], axis=2)
+        starts = np.swapaxes(by_start, 0, 1) if states else None
+        directions = lambda some: Directions(list(by_p[:, some]), None if starts is None else starts[some])
+        _, changes = self._solved(*tables, lambda some: self.model._columns(directions(some), by_p[:, some].shape[1]))
+        return [put_back(np.moveaxis(by, -1, 0)) for by in changes]
 
     def run_back(self, shapes, moving, p, y0, plans, *weights):
         """Solves for all rows, with a record, and goes back. A `vmap` of only the weights, as in `jacrev`, goes back several times through the same steps."""
         lead, p, y0, plans = self._tables(shapes, p, y0, plans)
-        weights = [np.asarray(w) for w in weights]
-        whole = np.broadcast_shapes(lead, *(w.shape[:-2] for w in weights))
-        # The axes of the weights alone go in front of those of the solves.
-        alone = [i for i, size in enumerate(whole) if lead[i] != size]
-        front, times = range(len(alone)), int(np.prod([whole[i] for i in alone]))
-        weights = [np.moveaxis(np.broadcast_to(w, whole + w.shape[-2:]), alone, front).reshape(times, len(p), *w.shape[-2:]) for w in weights]
-        found = np.full((times, len(p), sum(len(own) for own in self._numbers(shapes, moving)[:2]) + sum(shapes[2][key][0] for key in moving[2])), np.nan)
+        weights, put_back = _apart(lead, weights, 2)
+        found = np.full((len(weights[0]), len(p), sum(len(own) for own in self._numbers(shapes, moving)[:2]) + sum(shapes[2][key][0] for key in moving[2])), np.nan)
         fine = self._usable(p, y0, plans)
         if fine.any():
             task = self._task(p[fine], y0[fine], self._schedules(plans, fine))
@@ -261,7 +275,7 @@ class _Host:
             for out, by_y, by_outputs in zip(found, *weights):
                 by_p, by_start, by_schedule, _ = recorded.back(by_y[fine], by_outputs[fine] if by_outputs.size else None)
                 out[fine] = self._in_a_row(shapes, moving, by_p, by_start, by_schedule)
-        return np.moveaxis(found.reshape(*(whole[i] for i in alone), *(size for i, size in enumerate(whole) if i not in alone), -1), front, alone)
+        return put_back(found)
 
     def _in_a_row(self, shapes, moving, by_p, by_start, by_schedule):
         """What the way back found for the arrays that move, solves x numbers."""
@@ -277,16 +291,20 @@ class _Host:
         return Task.of(np.tile(self.t, (count, 1)), np.full(count, self.t0), p, y0, np.tile(self.named, (count, 1)), schedules, self.solver, self.before)
 
     def _solved(self, p, y0, plans, wanted):
-        """The task, whether each solve worked, all states of the solver, and their sensitivities. NaN for the solves that cannot be tried.
-        `wanted(count)` gives the columns for so many solves."""
-        n, k, times = len(self.model._y), wanted(1).count, len(self.t)
+        """The states, the outputs, and whether each solve worked. And the sensitivities of the first two. NaN for the solves that cannot be tried.
+        `wanted(some)` gives the columns for some of the solves."""
+        n, k, times = len(self.model._y), wanted(slice(None)).count, len(self.t)
         states, columns = np.full((len(p), times, n), np.nan), np.full((len(p), times, n, k), np.nan)
         ok, fine = np.zeros(len(p), bool), self._usable(p, y0, plans)
         task = lambda some: self._task(p[some], y0[some], self._schedules(plans, some))
         if fine.any():
-            raw = self.model._run(task(fine), wanted(int(fine.sum())))
+            raw = self.model._run(task(fine), wanted(fine))
             ok[fine], states[fine], columns[fine] = ~failed(raw.codes), raw.saved[..., :n], raw.columns(n, k)
-        return task(slice(None)), ok, states, columns
+        outputs, by_outputs = states[..., :0], columns[:, :, :0]
+        if self.model.outputs is not None:
+            outputs, by_outputs = self.model._outputs_at(task(slice(None)), states, columns, wanted(slice(None)))
+        size = self.model.shape.size  # Without the integrals.
+        return (states[..., :size], outputs, ok), (columns[:, :, :size], by_outputs)
 
     def _tables(self, shapes, p, y0, plans):
         """The axes in front, and all inputs with one row for each solve."""
@@ -326,3 +344,15 @@ class _Host:
         """For each event, a schedule of times and amounts for each solve. The solver does not get to a time that is infinite."""
         zero = {name: np.zeros_like(part) for (name, what), part in plans.items() if what == "time"}
         return {name: np.stack([plans[name, "time"], plans.get((name, "amount"), none)], axis=-1)[fine] for name, none in zero.items()}
+
+
+def _apart(lead, arrays, own):
+    """`vmap` may put axes in front of these arrays that the solves do not have, whose axes are `lead`. Returns the arrays as such times x solves x
+    their `own` last axes, and a function that arranges a result in the same way as JAX wants it."""
+    arrays = [np.asarray(a) for a in arrays]
+    whole = np.broadcast_shapes(lead, *(a.shape[:-own] for a in arrays))
+    alone = [i for i, size in enumerate(whole) if lead[i] != size]
+    front, sizes = range(len(alone)), [whole[i] for i in alone]
+    first = lambda a: np.moveaxis(np.broadcast_to(a, whole + a.shape[-own:]), alone, front)
+    put_back = lambda found: np.moveaxis(found.reshape(*sizes, *(size for i, size in enumerate(whole) if i not in alone), *found.shape[2:]), front, alone)
+    return [first(a).reshape(int(np.prod(sizes)), int(np.prod(lead)), *a.shape[-own:]) for a in arrays], put_back

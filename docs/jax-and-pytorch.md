@@ -16,7 +16,7 @@ def loss(p):
 jax.grad(loss)({"ka": 1.0, "ke": 0.1})
 ```
 
-`jmodel.solve` has the arguments of `model.solve`, and parameters that are left out keep their usual values. `r` has `y`, `outputs` and `ok`. `jit`, `vmap`, `grad` and `jacfwd` work, also by the start, and by the times and amounts of doses. `vmap` runs many solves at once, on all cores, so there is no `solve_many`. `grad` by more than 30 numbers goes backwards through the steps by itself.
+`jmodel.solve` has the arguments of `model.solve`, and parameters that are left out keep their usual values. `r` has `y`, `outputs` and `ok`. `jit`, `vmap`, `grad` and `jacfwd` work, also by the start, and by the times and amounts of doses. `vmap` runs many solves at once, on all cores, so there is no `solve_many`. `grad` by more than 30 numbers goes backwards through the steps by itself. `jvp` then solves for one sensitivity along its direction, and `jacfwd` by five numbers, of which hundreds of parameters are made, for five. If times or amounts of doses move, each number that moves has its own sensitivity.
 
 ## In PyTorch
 

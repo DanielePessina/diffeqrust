@@ -52,13 +52,13 @@ class _Raw(NamedTuple):
 class _Columns:
     """The derivatives that solves are asked for. Each has one column for every number in the state. Column `j` says how the
     state changes when the parameters `which[starts[j]:starts[j + 1]]` move together, at the speeds in `weights`, which
-    has a row for each solve. `along`: they are for `Directions`, and not for single parameters.
+    has a row for each solve. `along`: they are for `Directions`, and not for single parameters. `moves` is then their `starts`.
     Behind these, there is one for each number of the first state in `states`. Then come those by events with a schedule:
     `events` has for each group of columns the name of an event, "time" or "amount", and its number of rows."""
 
-    def __init__(self, starts, which, weights, along=False, states=(), events=()):
+    def __init__(self, starts, which, weights, along=False, states=(), events=(), moves=None):
         starts = list(starts)
-        self.states, self.along, self._events, self._first_state = states, along, events, len(starts) - 1
+        self.states, self.along, self._events, self._moves, self._first_state = states, along, events, moves, len(starts) - 1
         self._planned, self.count = {}, len(starts) - 1 + len(states)  # For each event, "time" or "amount": its columns.
         for name, what, rows in events:
             self._planned[name, what] = range(self.count, self.count + rows)
@@ -75,7 +75,7 @@ class _Columns:
         if not self.count:
             return self, slice(None)
         starts, which, weights = self.arrays[0].astype(int), self.arrays[1].astype(int), self.arrays[2]
-        kept = [j for j in range(self._first_state) if matters[which[starts[j]:starts[j + 1]]].any()]
+        kept = [j for j in range(self._first_state) if self._moves is not None or matters[which[starts[j]:starts[j + 1]]].any()]
         if len(kept) == self._first_state:
             return self, slice(None)
         entries = [e for j in kept for e in range(starts[j], starts[j + 1])]
@@ -86,7 +86,8 @@ class _Columns:
         """The arrays that the solver gets, for these parameters and first states, solves x numbers. The last one says how far
         one can go along each column before something changes by about its own size. Its error is measured by that. For a
         first state, which is often zero, that is the largest number in the state. For an amount, it is the largest one of
-        that event, and for a time the length of the solve. What is zero counts as 1."""
+        that event, and for a time the length of the solve. What is zero counts as 1. Along a direction, the number that
+        changes fastest for its size counts: a sum over hundreds of them would make the absolute tolerance hundreds of times as large."""
         starts, which, weights = self.arrays
         if not self.count:
             return *self.arrays, np.empty((len(p), 0))
@@ -94,8 +95,11 @@ class _Columns:
         parts = np.abs(weights) / size(p[:, which.astype(np.int64)])
         steps = np.empty((len(p), self.count))
         for j, (a, b) in enumerate(zip(starts.tolist(), starts[1:].tolist())):
-            steps[:, j] = parts[:, a:b].sum(axis=1)
-        steps[:, self._first_state:self._first_state + len(self.states)] = 1 / size(np.abs(y0).max(axis=1, initial=0.0))[:, None]
+            steps[:, j] = parts[:, a:b].max(axis=1, initial=0.0)
+        largest = size(np.abs(y0).max(axis=1, initial=0.0))[:, None]
+        steps[:, self._first_state:self._first_state + len(self.states)] = 1 / largest
+        if self._moves is not None:
+            steps = np.maximum(steps, np.abs(self._moves).max(axis=2, initial=0.0) / largest)
         for (name, what), own in self._planned.items():
             for k, plan in enumerate(schedules[name]):
                 steps[k, own.start:own.stop] = 1 / size(spans[k] if what == "time" else np.abs(plan[:, 1]).max(initial=0.0))
@@ -120,6 +124,8 @@ class _Columns:
         """The same for the first state, by itself."""
         for i, s in enumerate(self.states):
             out[:, s, self._first_state + i] += 1.0
+        if self._moves is not None:
+            out[:, :self._moves.shape[2]] += np.swapaxes(self._moves, 1, 2)
 
 
 class Model:
@@ -347,7 +353,7 @@ class Model:
             each = [np.broadcast_to(speeds, (count, len(self._parameters))) for speeds in asked.speeds]
             which = [np.flatnonzero(speeds.any(axis=0)) for speeds in each]
             weights = np.concatenate([np.empty((count, 0)), *(speeds[:, some] for speeds, some in zip(each, which))], axis=1)
-            return _Columns([0, *np.cumsum([len(some) for some in which], dtype=int)], np.concatenate([np.empty(0, int), *which]), weights, True)
+            return _Columns([0, *np.cumsum([len(some) for some in which], dtype=int)], np.concatenate([np.empty(0, int), *which]), weights, True, moves=asked.starts)
         if asked is None or asked is False:
             asked = []
         entries = [asked] if isinstance(asked, str) else asked

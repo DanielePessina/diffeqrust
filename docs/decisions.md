@@ -32,6 +32,16 @@ Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same wi
 | The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
 | Not if a full block of the LU has more than 100 columns | *open* | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
 | Not with sensitivities or `record=True` | | lanes have no columns and no tape |
+## 31 December 2026: directions in JAX
+
+Trials on an M1 Pro with BDF at 1e-6, for diffusion with a conductivity in each cell.
+
+| Decision | | Why |
+|---|---|---|
+| If more than 30 numbers move, `jax.jvp` solves for one sensitivity along its direction, and `jacfwd` for one for each number that it is by. Before, each number that moves had its own | | for 500 conductivities, `jvp` takes 8.7 ms instead of 685, and `jacfwd` by five numbers that make them 17 instead of 686 |
+| The times and amounts of doses keep one sensitivity for each number | *open* | the library has no direction for them, and they are few |
+| The absolute tolerance of a direction is that of the parameter in it that changes fastest for its size. It was the sum over all of them. This also holds for `Solution.forward` and `Simulator.forward` | *open* | with the sum, the tolerance grows with the number of parameters: the error was 2.0e-5 for 1,000 of them, and is 3.0e-7 now. That takes up to twice as many steps. A direction of one parameter stays as it was |
+| `FEW` stays 30, for `jvp` and `grad` | *open* | the best limit depends on the model: more than 30 numbers with 4 states, 10 to 20 with 40 states, and about 5 with 300. One other number would only move the loss |
 
 ## 31 December 2026: documentation for the public
 

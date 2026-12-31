@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from diffeqrust import Model, Radau5, SolveError
+from diffeqrust import BDF, Model, Radau5, SolveError
 from diffeqrust.shape import flat
 from diffeqrust.task import Directions
 from tables import TIGHT, by_p, lead, table
@@ -46,6 +46,20 @@ def test_two_doses_at_the_very_moment_the_infusion_ends():
 
 def test_a_dose_at_the_start():
     close(DRUG, TIMES, [1.5, 0.3, 2.0, 3.3, 0.7, 0.0], np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]), schedule={"dose": [(0.0, 10.0)]})
+
+
+def test_a_direction_of_many_parameters_keeps_the_tolerance():
+    """Diffusion with a conductivity in each of 500 cells. The error must not grow with their number."""
+    n = 500
+
+    def rhs(t, y, p):
+        flow = np.concatenate([[0.0], p[1:] * (y[1:] - y[:-1]) * n * n * 0.01, [0.0]])
+        return flow[1:] - flow[:-1] - 0.5 * y
+
+    m = Model(rhs, np.exp(-50 * (np.linspace(0, 1, n) - 0.5) ** 2), np.ones(n))
+    speeds, times = np.random.default_rng(0).normal(size=n), np.linspace(0, 1, 11)
+    usual, exact = (m.solve(times, solver=solver, **along(m, speeds)).sensitivities.y for solver in (BDF(), BDF(rtol=1e-10, atol=1e-13)))
+    np.testing.assert_allclose(usual, exact, rtol=0, atol=3e-6 * np.abs(exact).max())
 
 
 def test_events_that_the_state_causes():
