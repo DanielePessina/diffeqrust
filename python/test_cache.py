@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import diffeqrust
-from diffeqrust import Model, cache
+from diffeqrust import Model, cache, ways
 
 
 @pytest.fixture
@@ -46,6 +46,14 @@ def test_another_session_finds_it(disk):
 def test_another_model_or_option_is_compiled(disk, other):
     keys = {cache._key(m._inputs, m.f.formulas, m._optimise) for m in (decay(), decay(**other))}
     assert len(keys) == 2
+
+
+def test_a_model_of_medium_size_without_loops_is_saved(disk, monkeypatch):
+    """The size decides how it is compiled, and that is part of the key."""
+    monkeypatch.setattr(ways, "SMALL", 0)
+    right = decay().solve(TIMES).y.a
+    assert list(disk.glob("*.code")) and not cache.loaded
+    assert np.array_equal(decay().solve(TIMES).y.a, right) and cache.loaded
 
 
 def test_a_damaged_file_is_compiled_again(disk):

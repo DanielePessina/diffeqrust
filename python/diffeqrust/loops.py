@@ -334,7 +334,7 @@ def written_size(t):
         size[rest] = 1 + size[t.a[rest]] + size[t.b[rest]] + size[t.c[rest]]
         terms, which = t.terms_of(sums)
         size[sums] = 1 + np.bincount(which, size[terms], len(sums))
-    return size[t.out].sum()
+    return float(size[t.out].sum())
 
 
 def _long(t):
