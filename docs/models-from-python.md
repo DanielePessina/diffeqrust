@@ -128,6 +128,7 @@ Outputs are worked out after the solve, at the times asked for. So they do not c
 - The Jacobian needs one column of sensitivities for each unknown. Unknowns that never occur in the same experiment, such as `ke_mouse` and `ke_human`, share a column. So ten experiments with an own rate each cost one column and not ten.
 - One solve keeps one core busy. So a Jacobian with fewer than five solves and 41 columns or more makes each solve several times, with a part of the columns in each. The number of parts depends only on the problem. The values are those of the first part.
 - `forward` needs one column, and `backward` one recorded solve.
+- With `gradient="auto"`, `value_and_gradient` takes a recorded solve if there are more than 16 columns, or 48 with an explicit method. If that solve has no way back, it solves again with columns. A solve that failed for another reason is not tried again.
 - `sim.index` has three arrays, `experiment`, `time` and `name`, each as long as the values. As a data frame: `pandas.DataFrame(sim.index._asdict())`.
 - A solve that fails gives NaN, so that the optimiser turns back. pyPESTO does the same with its own simulator.
 - Not covered: a start in the steady state, which PEtab can ask for.

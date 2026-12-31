@@ -8,8 +8,11 @@ import numpy as np
 import pytest
 
 from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, add, balance, simulator
+from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, Tsit5, _core, add, balance, simulator
+from diffeqrust.solvers import ALL
 from diffeqrust.table import read
-from tables import TIGHT, by_p, table
+from tables import TIGHT, by_p, each, table, tight
+from test_backward import MODELS, every_model, skip_what_it_cannot
 from test_events import DOSES, GIVEN
 from test_outputs import MODEL
 from test_sensitivities import TIMES
@@ -132,6 +135,94 @@ def test_the_number_of_threads_does_not_change_a_digit():
     code = "import test_simulator as t; sim, x = t.ring(t.RINGS); v, j = sim._values_and_jacobian(x); print(v.tobytes().hex(), j.tobytes().hex())"
     one, eight = (subprocess.run([sys.executable, "-c", code], env={**os.environ, "DIFFEQRUST_THREADS": n}, capture_output=True, text=True, check=True).stdout for n in ("1", "8"))
     assert one == eight and len(one) > 1000
+# `gradient="auto"` goes backward for many unknown numbers.
+
+CHAIN = Model(lambda t, y, p: -p.k * y + p.k * np.roll(y, 1), np.arange(1.0, 25.0), {"k": np.linspace(0.5, 2.0, 24), "scale": 1.0, "own": 0.1},
+              outputs=lambda t, y, p: {"y": p.scale * y + p.own * y[0]})
+sums = lambda values: (np.sum(values**2) / 2, values)
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    """Whether each call of the solver was recorded."""
+    seen, own = [], Model._run
+    monkeypatch.setattr(Model, "_run", lambda self, task, wanted, record=False: seen.append(record) or own(self, task, wanted, record))
+    return seen
+
+
+def chain(count, more=(), **options):
+    unknown = [f"k[{i}]" for i in range(count)] + list(more)
+    sim = CHAIN.simulator([Experiment([0, 1, 3])], unknown, **{"solver": BDF(rtol=1e-7, atol=1e-9), "gradient": "auto", **options})
+    return sim, sim._fixed[0][[list(CHAIN._parameters).index(name) for name in unknown]]
+
+
+def test_auto_goes_backward_for_many_sensitivities_of_one_solve(runs):
+    for count, more, back in [(16, (), False), (16, ("scale", "own"), False), (17, (), True)]:  # The outputs alone use the other two.
+        sim, x = chain(count, more)
+        sim.value_and_gradient(x, sums)
+        assert runs.pop() == back and not runs
+    sim, x = chain(24, solver=Tsit5(rtol=1e-6))  # Later with an explicit method.
+    sim.value_and_gradient(x, sums)
+    assert not runs.pop()
+    # Twenty in all, but each solve has only one of them.
+    decay = Model(lambda t, y, p: -p.k * y, 1.0, {"k": 1.0})
+    decay.simulator([Experiment([0, 1], parameters={"k": f"k{i}"}) for i in range(20)], [f"k{i}" for i in range(20)], gradient="auto").value_and_gradient(np.ones(20), sums)
+    assert runs == [False]
+
+
+def test_auto_gives_the_digits_of_the_way_it_takes():
+    for count, way in ((16, "forward"), (24, "backward")):
+        (value, gradient), (same, too) = (sim.value_and_gradient(x, sums) for sim, x in (chain(count), chain(count, gradient=way)))
+        assert value == same
+        np.testing.assert_array_equal(gradient, too)
+
+
+@each(ALL)
+@every_model
+def test_auto_always_finds_what_forward_finds(name, method, monkeypatch):
+    # Doses, delays, switches, events by the state, balances: whatever has no way back has to go forward by itself.
+    monkeypatch.setattr(simulator, "MANY", 1), monkeypatch.setattr(simulator, "MANY_EXPLICIT", 1)
+    skip_what_it_cannot(name, method)
+    m, times, p, plan = MODELS[name]
+    one = lambda way: m.simulator([Experiment(times, schedule=plan)], unknown, gradient=way, **tight(method, 1e-7, 1e-7))
+    unknown = list(m._parameters)
+    x = m._values(p)
+    (value, want), (same, got) = (one(way).value_and_gradient(x, sums) for way in ("forward", "auto"))
+    np.testing.assert_allclose(same, value, rtol=1e-4)
+    np.testing.assert_allclose(got, want, rtol=1e-3, atol=1e-3 * np.abs(want).max())
+
+
+def test_auto_goes_forward_without_room_for_the_steps(runs, monkeypatch):
+    (sim, x), (forward, _) = chain(24), chain(24, gradient="forward")
+    monkeypatch.setattr(_core, "room", lambda: 60)
+    (value, gradient), (same, too) = sim.value_and_gradient(x, sums), forward.value_and_gradient(x, sums)
+    assert runs == [True, False, False] and sim.errors == [None] and value == same
+    np.testing.assert_array_equal(gradient, too)
+
+
+def test_auto_goes_forward_where_the_way_back_loses_a_number(monkeypatch):
+    (sim, x), (forward, _), calls = chain(24), chain(24, gradient="forward"), []
+    monkeypatch.setattr(simulator.Simulator, "_back", lambda self, raw, x, w: np.full(len(x), np.nan))
+    gradient = sim.value_and_gradient(x, lambda values: calls.append(1) or sums(values))[1]
+    assert len(calls) == 1
+    np.testing.assert_allclose(gradient, forward.value_and_gradient(x, sums)[1], rtol=1e-5)
+
+
+def test_auto_goes_forward_where_a_recorded_solve_needs_too_many_steps(runs, monkeypatch):
+    # Explicit methods take shorter steps in a recorded solve of this model: see docs/sensitivities.md.
+    monkeypatch.setattr(simulator, "MANY_EXPLICIT", 1)
+    m = Model(lambda t, y, p: {"x": -p.k * (y.x - np.cos(t))}, {"x": 0.0}, {"k": 900.0})
+    one = lambda way: m.simulator([Experiment([0, 5])], ["k"], solver=Tsit5(rtol=1e-4, atol=1e-6, max_steps=2500), gradient=way)
+    assert one("backward").value_and_gradient([900.0], sums) and runs.pop()
+    sim = one("auto")
+    value, gradient = sim.value_and_gradient([900.0], sums)
+    assert runs == [True, False] and sim.errors == [None] and np.isfinite([value, *gradient]).all()
+
+
+def test_auto_does_not_try_a_failed_solve_again(runs, monkeypatch):
+    monkeypatch.setattr(simulator, "MANY", 1)
+    blow = Model(lambda t, y, p: {"x": p.k * y.x**2}, {"x": 1.0}, {"k": 1.0}).simulator([Experiment([0, 2])], ["k"], gradient="auto")
+    assert np.isnan(blow.value_and_gradient([1.0], sums)[1]).all() and blow.errors[0] and runs == [True]
 
 
 def test_arrays_and_states_instead_of_outputs():
@@ -151,7 +242,7 @@ def test_arrays_and_states_instead_of_outputs():
 
 def test_a_failed_solve_is_nan_and_says_why():
     blow = Model(lambda t, y, p: {"x": p.k * y.x**2}, {"x": 1.0}, {"k": 1.0})
-    for gradient in ("forward", "backward"):
+    for gradient in ("forward", "backward", "auto"):
         sim = blow.simulator([Experiment([0, 0.4, 2]), Experiment([0, 0.5])], ["k"], gradient=gradient)
         assert np.isnan(sim.values([1.0])).tolist() == [False, False, True, False, False] and np.isnan(sim.jacobian([1.0])[2])
         assert sim.errors[0] and sim.errors[1] is None
@@ -180,7 +271,7 @@ def test_mistakes_are_explained():
         (lambda: one(e=Experiment([0, 1], start={"gut": [1.0, 2.0]})), "experiment 0 has several starts"),
         (lambda: one(log10=["ka"]), "log10 names 'ka'"),
         (lambda: one(observe=["brain"]), "observe names 'brain'"),
-        (lambda: one(gradient="sideways"), "'forward' or 'backward'"),
+        (lambda: one(gradient="sideways"), "'auto', 'forward' or 'backward'"),
         (lambda: one().values([1.0, 2.0]), r"shape \(2,\) for 1 unknown"),
         (lambda: one().backward([1.0], [1.0]), r"there are 2 values"),
         (lambda: DRUG.simulator([], ["ke"]), "needs a list of Experiment"),
