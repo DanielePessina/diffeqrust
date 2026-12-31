@@ -674,19 +674,19 @@ class _Handle:
             _core.lib.bde_model_free(self.number)
 
 
-def _pattern_of(reads, n):
-    """For the solver: which states each event function reads, and `n` if it reads the time. None if it does not help to know."""
-    if reads is None or len(reads) < 2:
-        return None
-    return np.cumsum([0, *map(len, reads)]).astype(np.uint64), np.array([i for own in reads for i in sorted(n if i is None else i for i in own)], np.uint64)
-
-
 def _checked_events(events):
     events = dict(events or {})
     for name, event in events.items():
         if not isinstance(event, Event):
             raise TypeError(f"event {name!r} is not an `Event`: write Event(add('gut')), for example")
     return events
+
+
+def _pattern_of(reads, n):
+    """For the solver: which states each event function reads, and `n` if it reads the time. None if it does not help to know."""
+    if reads is None or len(reads) < 2:
+        return None
+    return np.cumsum([0, *map(len, reads)]).astype(np.uint64), np.array([i for own in reads for i in sorted(n if i is None else i for i in own)], np.uint64)
 
 
 def _times(t, t0):
