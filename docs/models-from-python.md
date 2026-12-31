@@ -204,6 +204,7 @@ torch.sum((r.y.blood - data) ** 2).backward()
 - If a tensor needs a gradient, the solve is recorded, and PyTorch's `backward` calls that of the solution. Otherwise it is a plain solve. The record lives as long as PyTorch keeps the result.
 - `solve` raises an error if it fails, `solve_many` has `ok` and `error`, as in `Model`.
 - In `solve_many`, a tensor that is given once for all solves gets the sum of their derivatives.
+- `torch.func.jacrev` goes back for all numbers in the result at once, on all cores.
 - Only first derivatives.
 
 ## The contract with the solver
