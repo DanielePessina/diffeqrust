@@ -10,11 +10,11 @@ use super::dense;
 use super::handles::Handles;
 use super::{COUNTERS, crossing, kept, linear_of, method_of, next_stop, put_mass, tell};
 use solver::{Crossing, Method, Options, Pattern, Problem, Report, Saves, Solved, Start, Status, Stiff, integrate};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 static MODELS: Handles<Prepared> = Handles::new();
 /// Solves that were recorded, for the way back.
-static RECORDED: Handles<One> = Handles::new();
+static RECORDED: Handles<Arc<One>> = Handles::new();
 
 /// Code for the entries of a sparse matrix, by columns.
 struct Matrix {
@@ -64,6 +64,7 @@ impl Derivatives {
 /// move together, each at the speed `weights[e]`, for `e` in `starts[j]..starts[j + 1]`. One parameter with weight 1
 /// gives dy/dp. A column without parameters is one by the first state, or by a jump: see `Plan`. `sizes` says how far one can go along each
 /// column before something changes by about its own size, for the error test.
+#[derive(Clone)]
 struct Columns {
     starts: Vec<usize>,
     which: Vec<usize>,
@@ -248,6 +249,7 @@ impl Parts {
 
 /// The jumps with known times: when, which and how much, and how many were made. In the direction of the solve.
 /// `by_time` and `by_amount` have for each the column that belongs to its time or amount. No such column: none is wanted.
+#[derive(Clone)]
 struct Plan {
     stops: Vec<f64>,
     which: Vec<usize>,
@@ -258,6 +260,7 @@ struct Plan {
 }
 
 /// What changes during a solve.
+#[derive(Clone)]
 struct Live {
     /// For sensitivities. `pattern` and `place` are those of df/dp; see `Columns::pattern`.
     wanted: Columns,
@@ -1078,7 +1081,7 @@ pub unsafe extern "C" fn bde_model_solve(
                 jumped.extend(&one.live.jumped);
                 jumped_at.extend(&one.live.jumped_at);
                 if !recorded.is_empty() && matches!(one.report.status, Status::Success | Status::Stopped) {
-                    recorded[i] = RECORDED.add(one);
+                    recorded[i] = RECORDED.add(Arc::new(one));
                 }
             }
         });
@@ -1086,8 +1089,10 @@ pub unsafe extern "C" fn bde_model_solve(
 }
 
 /// Goes back through solves that were recorded, on all cores. `weights` has the derivatives of a number by each saved state, `first`
-/// gets those by the first state, and `gradient` those by each column. One block for each solve. `codes` gets 0 where there is a result. `recorded`
-/// may have a solve only once.
+/// gets those by the first state, and `gradient` those by each column. One block for each number in `recorded`. `codes` gets 0 where there is a result.
+///
+/// `recorded` may have a solve several times, each with weights of its own, as for the rows of a Jacobian. Each time is one way back, the same as
+/// alone, and they share the steps that were recorded.
 ///
 /// # Safety
 /// See `lib.rs`.
@@ -1125,10 +1130,11 @@ pub unsafe extern "C" fn bde_model_back(
         MODELS.with(handle, |ready| {
             ready.work.set_library(library);
             let parts = &ready.parts;
+            let solves: Vec<Arc<One>> = recorded.iter().map(|&one| RECORDED.with(one, |one| one.clone())).collect();
             let all = on_all_cores(count, &mut ready.work, |i, work| {
                 let mut by = vec![0.0; n + m];
                 let (first, gradient) = by.split_at_mut(n);
-                let done = RECORDED.with(recorded[i], |one| one.back(parts, part(weights, i, width), first, gradient, work));
+                let done = solves[i].back(parts, part(weights, i, width), first, gradient, work);
                 (done, by)
             });
             for (i, (done, by)) in all.iter().enumerate() {
@@ -1145,12 +1151,13 @@ pub unsafe extern "C" fn bde_model_back(
 const EXACT: f64 = 1e-10;
 
 impl One {
-    /// Puts the derivatives by the first state in `first`, and those by each column in `gradient`, which starts as zeros.
-    fn back(&mut self, parts: &Parts, weights: &[f64], first: &mut [f64], gradient: &mut [f64], work: &mut Stiff) -> bool {
+    /// Puts the derivatives by the first state in `first`, and those by each column in `gradient`, which starts as zeros. Several threads
+    /// may do this at once, so each has its own copy of what changes on the way.
+    fn back(&self, parts: &Parts, weights: &[f64], first: &mut [f64], gradient: &mut [f64], work: &mut Stiff) -> bool {
         let Saves { times, states, tape } = &self.saves;
         // An event may have ended the solve before the last times: those have no state, and no weight.
         let weights = &weights[..states.len()];
-        tape.back(&mut Model { parts, live: &mut self.live }, work, times, weights, EXACT, first, gradient)
+        tape.back(&mut Model { parts, live: &mut self.live.clone() }, work, times, weights, EXACT, first, gradient)
     }
 }
 

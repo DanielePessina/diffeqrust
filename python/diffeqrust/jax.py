@@ -264,7 +264,7 @@ class _Host:
         return [put_back(np.moveaxis(by, -1, 0)) for by in changes]
 
     def run_back(self, shapes, moving, p, y0, plans, *weights):
-        """Solves for all rows, with a record, and goes back. A `vmap` of only the weights, as in `jacrev`, goes back several times through the same steps."""
+        """Solves for all rows, with a record, and goes back. A `vmap` of only the weights, as in `jacrev`, goes back several times through the same steps, on all cores."""
         lead, p, y0, plans = self._tables(shapes, p, y0, plans)
         weights, put_back = _apart(lead, weights, 2)
         found = np.full((len(weights[0]), len(p), sum(len(own) for own in self._numbers(shapes, moving)[:2]) + sum(shapes[2][key][0] for key in moving[2])), np.nan)
@@ -272,8 +272,8 @@ class _Host:
         if fine.any():
             task = self._task(p[fine], y0[fine], self._schedules(plans, fine))
             recorded = self.model._run(task, self.model._everything(task, moving[2]), True).recorded
-            for out, by_y, by_outputs in zip(found, *weights):
-                by_p, by_start, by_schedule, _ = recorded.back(by_y[fine], by_outputs[fine] if by_outputs.size else None)
+            by_y, by_outputs = (w[:, fine] for w in weights)
+            for out, (by_p, by_start, by_schedule, _) in zip(found, recorded.back(by_y, by_outputs if by_outputs.size else None)):
                 out[fine] = self._in_a_row(shapes, moving, by_p, by_start, by_schedule)
         return put_back(found)
 

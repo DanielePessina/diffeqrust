@@ -210,7 +210,7 @@ class Simulator:
         table = np.zeros((*self._filled.shape, n + m))
         for column, place in zip(w.T, self._places):
             table[self._filled, place] += column
-        by_p = raw.recorded.back(table[..., :n], table[..., n:] if self._places.max() >= n else None)[0]
+        ((by_p, *_),) = raw.recorded.back(table[None, ..., :n], table[None, ..., n:] if self._places.max() >= n else None)
         solve, place, number = self._entries
         return np.bincount(number, by_p[solve, place], len(self.names)) * self._slopes(x)
 

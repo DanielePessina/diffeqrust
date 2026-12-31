@@ -1,5 +1,8 @@
 """`record=True` with `backward`, and `forward`: against the sensitivities, on the models of the other tests."""
 import gc
+import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -94,6 +97,37 @@ def test_second_derivatives_are_made_when_a_method_needs_them():
     r = m.solve([0, 1], sensitivities=True, solver=Rodas5P(rtol=1e-9))
     assert "_curve" in vars(m)
     np.testing.assert_allclose(r.sensitivities.y["x"]["k"], [0, -0.25], atol=1e-7)
+
+
+@each([BDF, Kvaerno3, Radau5, Rodas5P])
+@pytest.mark.parametrize("name", ["doses, a delay and a switch", "events by the state", "a balance", "the time and a switch"])
+def test_several_numbers_at_once_are_the_same_as_each_alone(name, method):
+    """To the last bit: for one solve, and for many, of which one has failed."""
+    m, times, p, plan = MODELS[name]
+    rows = np.tile(m._values(p), (4, 1)) * np.linspace(1, 1.1, 4)[:, None]
+    for given, more in ((rows[:1], {}), (rows, {}), (rows, dict(max_steps=45))):
+        r = m.solve_many(times, given, schedule=plan, record=True, solver=method(rtol=1e-5, atol=1e-7, **more))
+        y, outputs = (None if one is None else np.stack([one, 2 * one, one[::-1]]) for one in weighted(m, r))
+        together = r._past._recorded.back(y, outputs)
+        assert len(together) == 3
+        for k, got in enumerate(together):
+            (want,) = r._past._recorded.back(y[k:k + 1], None if outputs is None else outputs[k:k + 1])
+            for a, b in zip((*got[:2], got[3], *sum(got[2].values(), [])), (*want[:2], want[3], *sum(want[2].values(), []))):
+                np.testing.assert_array_equal(a, b)
+            np.testing.assert_array_equal(np.isnan(got[0]).all(axis=1), ~r.ok)
+
+
+def test_any_number_of_threads_finds_the_same_jacobian():
+    code = """
+import numpy as np
+from diffeqrust import Model
+k = np.linspace(0.5, 2, 40)
+m = Model(lambda t, y, p: np.roll(y, 1) - p * y**2, np.ones(40), k)
+r = m.solve_many(np.linspace(0, 1, 5), np.stack([k, 2 * k, 3 * k]), record=True)
+print(r._past._recorded.back(np.random.default_rng(0).normal(size=(9, 3, 5, 40)), None)[7][0].tobytes().hex())
+"""
+    run = lambda threads: subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env={**os.environ, "DIFFEQRUST_THREADS": threads}).stdout
+    assert run("1") == run("8") != ""
 
 
 @every_model

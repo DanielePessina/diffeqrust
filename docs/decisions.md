@@ -32,6 +32,16 @@ Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same wi
 | The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
 | Not if a full block of the LU has more than 100 columns | *open* | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
 | Not with sensitivities or `record=True` | | lanes have no columns and no tape |
+## 31 December 2026: Jacobians backwards on all cores
+
+Trials on an M1 Pro with 8 threads, for diffusion with a conductivity in each cell.
+
+| Decision | | Why |
+|---|---|---|
+| `jax.jacrev` goes back for all numbers of the result at once, on all cores. Before, one after another | | 20 numbers by 300 parameters take 10.5 ms instead of 35, and 100 numbers 43 instead of 162, with the same bits |
+| `bde_model_back` may get a recorded solve several times, each with its own weights | *open* | no new function and no new argument. Each thread has its own copy of what changes on the way back, and all read the same steps |
+| The ways back do not share their factors | *open* | going back with all weights at once took only 1.2 to 1.3 times less on models of 100 to 400 states, for about 30 more lines |
+
 ## 31 December 2026: directions in JAX
 
 Trials on an M1 Pro with BDF at 1e-6, for diffusion with a conductivity in each cell.
