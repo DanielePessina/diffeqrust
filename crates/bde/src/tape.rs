@@ -802,7 +802,7 @@ impl Back {
         for j in 1..=k {
             for m in 1..=k {
                 for i in 0..n {
-                    self.after[j * n + i] = r[j * 6 + m].mul_add(self.before[m * n + i], self.after[j * n + i]);
+                    self.after[j * n + i] = r[j * ROW + m].mul_add(self.before[m * n + i], self.after[j * n + i]);
                 }
             }
         }

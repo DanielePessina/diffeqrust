@@ -108,3 +108,14 @@ def test_products_by_differences_with_events_and_doses():
     assert found[0].stats["products"] > 0 and len(found[0].event_times.low) > 0
     np.testing.assert_allclose(found[0].event_times.low, found[1].event_times.low, rtol=1e-5)
     np.testing.assert_allclose(found[0].y, found[1].y, atol=1e-7)
+
+
+def test_bdf_up_to_order_six():
+    model = Model(lambda t, y, p: -p.k * (y - np.cos(t)), np.ones(3), {"k": np.array([1.0, 30.0, 1000.0])})
+    steps = lambda order: model.solve([0.0, 20.0], solver=BDF(max_order=order, **TIGHT))
+    runs = [steps(order) for order in (2, 5, 6)]
+    assert runs[0].stats["accepted"] > runs[1].stats["accepted"] > runs[2].stats["accepted"]
+    np.testing.assert_allclose(runs[1].y, runs[2].y, rtol=1e-6)
+    for wrong in (0, 7, 5.0):
+        with pytest.raises(ValueError, match="max_order"):
+            BDF(max_order=wrong)

@@ -57,7 +57,7 @@ The names are those of Python. In Rust, `BDF` is `Bdf` and `TRBDF2` is `TrBdf2`;
 
 | Family | Methods | Order | Work in one step |
 |---|---|---|---|
-| Multistep | `BDF` | 1 to 5, chosen as it goes | one system of equations, by Newton's method |
+| Multistep | `BDF` | 1 to 5, or to 6 if you ask for it, chosen as it goes | one system of equations, by Newton's method |
 | Rosenbrock | `Rosenbrock23` | 2 | one factorisation, and one linear solve per stage. No iterations |
 | | `Rodas3P` | 3 | |
 | | `Rodas4`, `Rodas4P`, `Rodas4P2` | 4 | |
@@ -74,6 +74,12 @@ The names are those of Python. In Rust, `BDF` is `Bdf` and `TRBDF2` is `TrBdf2`;
 The papers are named in `crates/bde/src/`, at the top of each family's file and next to the coefficients.
 
 All methods have events, saved times, batches and derivatives. `Rosenbrock23` and the explicit methods cannot solve DAEs, which are models with a `balance` or a singular mass matrix.
+
+## Order 6 in BDF
+
+`BDF(max_order=6)` lets a step have order 6. Try it for a large model at a tight tolerance, since a higher order allows longer steps on a smooth solution and a step costs about the same: at the error that order 5 has with `rtol=1e-9`, `egfr` takes 0.74 of the time and `lorenz96` 0.67 (31 December 2026, M1 Pro, one thread). At `1e-6` most small models gain nothing.
+
+Order 6 is not the default because it is stable only for solutions that fade with little oscillation. In numbers, the eigenvalues of the Jacobian must lie within 18 degrees of the negative axis, against 52 for order 5. After a failed step of order 6 the solver therefore goes back to order 5, and waits 100 steps before it tries again, then 200, then 400. With this wait it solves the stiff models that oscillate as well, but some of them need up to 18 % more steps than with order 5. Stay with the default if the fast parts of your model oscillate while they fade, as in a damped beam.
 
 ## Tolerances
 

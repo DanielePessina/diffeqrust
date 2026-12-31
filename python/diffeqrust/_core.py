@@ -46,7 +46,7 @@ lib.bde_solve.argtypes = [
     *_array(np.uint64), *_array(np.uint64), *_array(np.float64), *_array(np.int32),  # pattern, mass, ways
     *_array(np.float64),  # stops
     *_array(np.float64), ctypes.c_double, ctypes.c_double,  # y, t0, t1
-    ctypes.c_double, ctypes.c_double, *_array(np.float64), ctypes.c_double, ctypes.c_uint64, ctypes.c_int64, ctypes.c_int32, ctypes.c_int32, *_array(np.uint64),  # tolerances, limits, keep_jacobian, before, linear, library
+    ctypes.c_double, ctypes.c_double, *_array(np.float64), ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int64, ctypes.c_int32, ctypes.c_int32, *_array(np.uint64),  # tolerances, limits, max_order, keep_jacobian, before, linear, library
     *_array(np.float64), *_array(np.float64), *_array(np.float64), *_array(np.uint64),  # times; states, end, counters
 ]
 lib.bde_solve.restype = ctypes.c_int32
@@ -65,7 +65,7 @@ lib.bde_model_solve.argtypes = [
     *_numbers, *_numbers, *_floats, *_floats,  # columns of sensitivities: starts, parameters, weights, sizes
     *_numbers, *_floats, *_numbers, *_floats, *_numbers, *_numbers,  # plan_at, stops, which, amounts, by_time, by_amount
     *_floats, *_floats, *_floats,  # y, t0s, t1s
-    ctypes.c_double, ctypes.c_double, *_floats, ctypes.c_double, ctypes.c_uint64, ctypes.c_int64, ctypes.c_int32, ctypes.c_int32, *_array(np.uint64),  # tolerances, limits, keep_jacobian, before, linear, library
+    ctypes.c_double, ctypes.c_double, *_floats, ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int64, ctypes.c_int32, ctypes.c_int32, *_array(np.uint64),  # tolerances, limits, max_order, keep_jacobian, before, linear, library
     *_numbers, *_floats, *_floats, *_floats, *_numbers, *_array(np.int32), *_numbers,  # time_counts, times; states, ends, counters, codes, recorded
 ]
 lib.bde_model_solve.restype = None
@@ -141,7 +141,7 @@ def options(solver, tolerances, before):
     """The arguments that say how to solve. `tolerances` are one number, and one for each state or none."""
     atol, atols = tolerances
     keep = getattr(solver, "keep_jacobian", None)
-    return solver.rtol, atol, *arrays(atols), 0.0 if solver.max_step == np.inf else solver.max_step, solver.max_steps, -1 if keep is None else keep, before, _LINEAR.get(getattr(solver, "linear_solver", None), 0), *arrays(dense(solver))
+    return solver.rtol, atol, *arrays(atols), 0.0 if solver.max_step == np.inf else solver.max_step, solver.max_steps, getattr(solver, "max_order", 5), -1 if keep is None else keep, before, _LINEAR.get(getattr(solver, "linear_solver", None), 0), *arrays(dense(solver))
 
 
 def failed(code):

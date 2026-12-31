@@ -136,7 +136,7 @@ fn method_of(name: &[u8]) -> Option<Method> {
 /// pattern, and `event` the event functions; `on_event` may change `y`, and ends the solve if it returns 0. It is also
 /// called at each of `stops`, with the number of event functions plus that of the stop, and cannot end the solve there.
 /// `starts` and `rows` are the pattern by columns; empty: every entry. `mass`, `ways` and `stops` are as in `Model`.
-/// `atols` is empty, or has a tolerance for each state instead of `atol`. `keep_jacobian` is as in `kept`. `before` is not
+/// `atols` is empty, or has a tolerance for each state instead of `atol`. `max_order` is for BDF, from 1 to 6. `keep_jacobian` is as in `kept`. `before` is not
 /// 0: a state saved at the instant of an event is the one before it.
 ///
 /// `linear` is as in `linear_of`, and `library` as in `dense::library`.
@@ -176,6 +176,7 @@ pub unsafe extern "C" fn bde_solve(
     atols_len: usize,
     h_max: f64,
     max_steps: usize,
+    max_order: usize,
     keep_jacobian: i64,
     before: i32,
     linear: i32,
@@ -238,6 +239,7 @@ pub unsafe extern "C" fn bde_solve(
             atols,
             h_max,
             max_steps,
+            max_order,
             keep_jacobian: kept(keep_jacobian),
             linear: linear_of(linear),
             before: before != 0,

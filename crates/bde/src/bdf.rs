@@ -1,4 +1,4 @@
-//! Backward differentiation formulas of order 1 to 5, in the form with less error (NDF).
+//! Backward differentiation formulas of order 1 to 6, in the form with less error (NDF).
 //! Each step predicts the next state from the last few, then corrects it with Newton's method.
 //!
 //! L. F. Shampine and M. W. Reichelt, SIAM Journal on Scientific Computing 18 (1997), 1. The history is kept
@@ -8,12 +8,16 @@
 
 use super::*;
 
-pub(crate) const MOST: usize = 5;
+/// The highest order. From 7 on the formulas are not stable.
+pub(crate) const MOST: usize = 6;
 
-pub(crate) const KAPPA: [f64; 6] = [0.0, -0.1850, -0.1111111111111111, -0.0823, -0.0415, 0.0];
+/// How many differences a state of the highest order needs, itself included.
+pub(crate) const ROW: usize = MOST + 1;
+
+pub(crate) const KAPPA: [f64; ROW] = [0.0, -0.1850, -0.1111111111111111, -0.0823, -0.0415, 0.0, 0.0];
 
 /// `1 + 1/2 + .. + 1/k`.
-pub(crate) const HARMONIC: [f64; 6] = [0.0, 1.0, 1.5, 1.8333333333333333, 2.0833333333333335, 2.283333333333333];
+pub(crate) const HARMONIC: [f64; ROW] = [0.0, 1.0, 1.5, 1.8333333333333333, 2.0833333333333335, 2.283333333333333, 2.45];
 
 /// Newton's method may leave this part of the allowed error.
 pub(crate) const NEWTON: f64 = 0.1;
@@ -35,6 +39,32 @@ pub(crate) const WORTH: f64 = 1.5;
 
 /// After so many failures in a row the history is thrown away: it may be of no use to shorter steps.
 pub(crate) const STUCK: usize = 4;
+
+/// After a failed step of order 6, so many steps go by before it is tried again. Each time twice as many.
+pub(crate) const PAUSE: usize = 100;
+
+/// The highest order allowed now. Order 6 is stable only within 18 degrees of the negative axis, order 5 within 52, so a step of order 6
+/// that fails may be a sign of that: then it has to wait. The angles: L. Lóczi, arXiv 1901.08347 (2019).
+struct Ceiling {
+    most: usize,
+    wait: usize,
+    pause: usize,
+}
+
+impl Ceiling {
+    fn now(&self) -> usize {
+        if self.wait > 0 { self.most.min(5) } else { self.most }
+    }
+
+    /// The order to go on with after a failed step of order `k`.
+    fn after_failure(&mut self, k: usize) -> usize {
+        if k == 6 {
+            self.wait = self.pause;
+            self.pause *= 2;
+        }
+        k.min(self.now())
+    }
+}
 
 #[inline(always)]
 pub(crate) fn alpha(k: usize) -> f64 {
@@ -80,26 +110,26 @@ pub(crate) fn relaxation(c: f64, c_of: f64) -> f64 {
 }
 
 /// What turns the differences of order `k` for one step size into those for `by` times that size.
-pub(crate) fn rescaling(k: usize, by: f64) -> [f64; 36] {
+pub(crate) fn rescaling(k: usize, by: f64) -> [f64; ROW * ROW] {
     // The product of two such tables: one for the change, one for no change.
-    let mut a = [0.0; 36];
-    let mut u = [0.0; 36];
+    let mut a = [0.0; ROW * ROW];
+    let mut u = [0.0; ROW * ROW];
     // The first row is all ones.
     a[..=k].fill(1.0);
     u[..=k].fill(1.0);
     // Fill the other rows: `a` for the new step size, `u` for the same one.
     for i in 1..=k {
         for j in 1..=k {
-            a[i * 6 + j] = a[(i - 1) * 6 + j] * ((i - 1) as f64 - by * j as f64) / i as f64;
-            u[i * 6 + j] = u[(i - 1) * 6 + j] * ((i - 1) as f64 - j as f64) / i as f64;
+            a[i * ROW + j] = a[(i - 1) * ROW + j] * ((i - 1) as f64 - by * j as f64) / i as f64;
+            u[i * ROW + j] = u[(i - 1) * ROW + j] * ((i - 1) as f64 - j as f64) / i as f64;
         }
     }
     // Multiply the two.
-    let mut r = [0.0; 36];
+    let mut r = [0.0; ROW * ROW];
     for i in 0..=k {
         for j in 0..=k {
             for m in 0..=k {
-                r[i * 6 + j] += a[i * 6 + m] * u[m * 6 + j];
+                r[i * ROW + j] += a[i * ROW + m] * u[m * ROW + j];
             }
         }
     }
@@ -112,11 +142,11 @@ pub(crate) fn rescale(d: &mut [f64], n: usize, k: usize, by: f64) {
     let r = rescaling(k, by);
     // Apply it to the differences of each state.
     for x in 0..n {
-        let mut new = [0.0; 6];
+        let mut new = [0.0; ROW];
         for j in 1..=k {
             let mut sum = 0.0;
             for i in 1..=k {
-                sum = r[i * 6 + j].mul_add(d[i * n + x], sum);
+                sum = r[i * ROW + j].mul_add(d[i * n + x], sum);
             }
             new[j] = sum;
         }
@@ -129,7 +159,7 @@ pub(crate) fn rescale(d: &mut [f64], n: usize, k: usize, by: f64) {
 /// The state at `s` steps after the last one (so `s` is in -1..0), from the differences there.
 pub(crate) fn look_back(s: f64, d: &[f64], k: usize, zero: &[f64], out: &mut [f64]) {
     // The weight of each difference in the polynomial.
-    let mut c = [0.0; 6];
+    let mut c = [0.0; ROW];
     c[0] = 1.0;
     for j in 1..=k {
         c[j] = c[j - 1] * (s + (j - 1) as f64) / j as f64;
@@ -139,8 +169,8 @@ pub(crate) fn look_back(s: f64, d: &[f64], k: usize, zero: &[f64], out: &mut [f6
 
 /// The same at `x` in 0..1 of a step that is not in the differences yet, only `corr`, its correction: the weight of each difference, and
 /// the derivatives of the weights by `x`. The correction has the weight of the last difference.
-fn weights_in_step(x: f64, k: usize) -> ([f64; 6], [f64; 6]) {
-    let (mut c, mut slopes) = ([0.0; 6], [0.0; 6]);
+fn weights_in_step(x: f64, k: usize) -> ([f64; ROW], [f64; ROW]) {
+    let (mut c, mut slopes) = ([0.0; ROW], [0.0; ROW]);
     let (mut term, mut slope) = (1.0, 0.0);
     c[0] = 1.0;
     for j in 1..=k {
@@ -193,16 +223,15 @@ fn apply<const N: usize>(by: &[f64], guess: &[f64], corr: &mut [f64], y1: &mut [
     }
 }
 
-/// Integrates `y` in place from `t0` to `t1`, in either direction, with orders up to `most`. If `y` has columns for
+/// Integrates `y` in place from `t0` to `t1`, in either direction, with orders up to `max_order` of the options. If `y` has columns for
 /// sensitivities behind the state, they are solved too; with a mass matrix only if that is diagonal.
-pub fn bdf<P: Problem>(most: usize, p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
-    bdf_with(NEWTON, most, p, y, t0, t1, o, w, save)
+pub fn bdf<P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
+    bdf_with(NEWTON, p, y, t0, t1, o, w, save)
 }
 
 /// Newton's method ends when the error that it leaves is below `newton` times the tolerance.
 pub(crate) fn bdf_with<P: Problem>(
     newton: f64,
-    most: usize,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
@@ -214,7 +243,7 @@ pub(crate) fn bdf_with<P: Problem>(
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input.
-    if n == 0 || !valid(o, n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) || most == 0 || most > MOST {
+    if n == 0 || !valid(o, n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) || !(1..=MOST).contains(&o.max_order) {
         return Report::new(Status::BadInput, t0);
     }
     let mut r = Report::new(Status::Success, t0);
@@ -261,6 +290,7 @@ pub(crate) fn bdf_with<P: Problem>(
     let mut equal = 0;
     let mut restart = true;
     let mut failures = 0;
+    let mut ceiling = Ceiling { most: o.max_order, wait: 0, pause: PAUSE };
     // The factorisation: whether there is one, its `c`, how many steps ago, and whether `J` belongs to this step.
     // With GMRES there are no factors, only a Jacobian that is ready for its products.
     let mut have = false;
@@ -376,7 +406,7 @@ pub(crate) fn bdf_with<P: Problem>(
         let c = dir * h / alpha(k);
 
         // Prediction, and the part of the formula that does not change.
-        sum_up(&mut guess, &w.zero, &w.k, &[1.0; 6][..=k]);
+        sum_up(&mut guess, &w.zero, &w.k, &[1.0; ROW][..=k]);
         let part = HARMONIC.map(|v| v / alpha(k));
         sum_up(&mut psi, &w.zero, &w.k, &part[..=k]);
 
@@ -509,6 +539,7 @@ pub(crate) fn bdf_with<P: Problem>(
             r.rejected += 1;
             failures += 1;
             equal = 0;
+            k = ceiling.after_failure(k);
             let by = 0.25;
             rescale(&mut w.k, all, k, by);
             h *= by;
@@ -579,6 +610,9 @@ pub(crate) fn bdf_with<P: Problem>(
             r.rejected += 1;
             failures += 1;
             let by = if failures > 1 { 0.5 } else { (0.85 * err.powf(-1.0 / (k + 1) as f64)).max(0.2) };
+            // Errors that grew because order 6 is not stable need a much shorter step than the estimate says.
+            let by = if k == 6 { by.min(0.5) } else { by };
+            k = ceiling.after_failure(k);
             rescale(&mut w.k, all, k, by);
             h *= by;
             trouble = why_failed(false, err.is_finite());
@@ -599,6 +633,7 @@ pub(crate) fn bdf_with<P: Problem>(
         age += 1;
         j_age += 1;
         equal += 1;
+        ceiling.wait = ceiling.wait.saturating_sub(1);
         for_size!(all, advance::<>(&mut w.k, &corr, k));
         // Save states, and find the first event in the step, if there is one.
         let inside = |x: f64, out: &mut [f64]| look_back(x - 1.0, &w.k, k, &w.zero, out);
@@ -643,7 +678,7 @@ pub(crate) fn bdf_with<P: Problem>(
         if equal <= k {
             continue;
         }
-        let (order, best) = next_order(&w.k, &per, n, k, most, err, between);
+        let (order, best) = next_order(&w.k, &per, n, k, ceiling.now(), err, between);
         // Change the step only if that is worth it.
         let mut by = best.min(10.0).min(h_max / h);
         if by < WORTH && by > 0.9 && order == k {
@@ -745,3 +780,7 @@ pub(crate) fn add(v: &mut [f64], to: usize, from: usize, n: usize) {
         *a += b;
     }
 }
+
+#[cfg(test)]
+#[path = "bdf_tests.rs"]
+mod tests;

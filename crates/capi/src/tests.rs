@@ -42,7 +42,7 @@ fn solve(method: &str, f: Option<Fill>, stops: &[f64]) -> Out {
         let code = bde_solve(
             method.as_ptr(), method.len(), f, None, None, Some(dose), (&raw mut o.doses).cast(),
             nothing, 0, nothing, 0, null(), 0, null(), 0, stops.as_ptr(), stops.len(),
-            &mut o.y, 1, 0.0, 2.0, 1e-8, 1e-10, null(), 0, 0.0, 10_000, -1, 0, 0, null(), 0,
+            &mut o.y, 1, 0.0, 2.0, 1e-8, 1e-10, null(), 0, 0.0, 10_000, 5, -1, 0, 0, null(), 0,
             times.as_ptr(), 2, o.saved.as_mut_ptr(), 2, &mut o.end, 1, o.counters.as_mut_ptr(), COUNTERS,
         );
         code
@@ -189,7 +189,7 @@ fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
             starts.as_ptr(), columns + 1, which.as_ptr(), columns / 2, ones.as_ptr(), count * columns / 2, ones.as_ptr(), count * columns,
             plan_at.as_ptr(), count + 1, stops.as_ptr(), count, jumps.as_ptr(), count, ones.as_ptr(), count, none.as_ptr(), count, by_amount.as_ptr(), count,
             m.y.as_mut_ptr(), count, zeros.as_ptr(), count, ones.as_ptr(), count,
-            1e-9, 1e-11, null(), 0, 0.0, 10_000, -1, 0, 0, null(), 0,
+            1e-9, 1e-11, null(), 0, 0.0, 10_000, 5, -1, 0, 0, null(), 0,
             saves.as_ptr(), count, ones.as_ptr(), count, states.as_mut_ptr(), count, ends.as_mut_ptr(), count,
             m.counters.as_mut_ptr(), COUNTERS * count, m.codes.as_mut_ptr(), count, m.recorded.as_mut_ptr(), m.recorded.len(),
         );

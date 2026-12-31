@@ -15,7 +15,7 @@ fn solve_tight<P: Problem>(
     save: &mut Saves,
 ) -> Report {
     match method {
-        Method::Bdf => bdf_with(newton, 5, p, y, 0.0, t1, o, w, save),
+        Method::Bdf => bdf_with(newton, p, y, 0.0, t1, o, w, save),
         Method::TrBdf2 => dirk_with::<TrBdf2, P>(newton, p, y, 0.0, t1, o, w, save),
         Method::Kvaerno3 => dirk_with::<Kvaerno3, P>(newton, p, y, 0.0, t1, o, w, save),
         Method::Kvaerno4 => dirk_with::<Kvaerno4, P>(newton, p, y, 0.0, t1, o, w, save),
@@ -29,11 +29,11 @@ fn solve_tight<P: Problem>(
 
 /// For a model that is linear in `parts`: its start, then its parameters. Then each saved state is the sum of its derivatives times
 /// those, whatever the steps were, and however large their error. Returns by how much that is missed on the way back.
-fn missed_back<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, tol: f64, times: &[f64]) -> f64 {
+fn missed_back<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, o: Options<'_>, times: &[f64]) -> f64 {
     let n = y0.len();
     let mut w = Stiff::new(&model);
     let mut saves = Saves::recorded(times);
-    let r = solve_tight(method, 1e-14 / tol, &mut model, &mut y0.to_vec(), t1, tolerance(tol), &mut w, &mut saves);
+    let r = solve_tight(method, 1e-14 / o.rtol, &mut model, &mut y0.to_vec(), t1, o, &mut w, &mut saves);
     assert_eq!(r.status, Status::Success);
     let mut most = 0.0f64;
     for i in 0..n * times.len() {
@@ -46,11 +46,11 @@ fn missed_back<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters:
 }
 
 /// The same for the columns. Here the start is among the parameters, and `y` has the state and its columns.
-fn missed_forward<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, tol: f64, times: &[f64]) -> f64 {
+fn missed_forward<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, o: Options<'_>, times: &[f64]) -> f64 {
     let n = y0.len() / (parameters.len() + 1);
     let mut w = Stiff::new(&model);
     let mut saves = Saves::at(times);
-    let r = solve_tight(method, 1e-14 / tol, &mut model, &mut y0.to_vec(), t1, tolerance(tol), &mut w, &mut saves);
+    let r = solve_tight(method, 1e-14 / o.rtol, &mut model, &mut y0.to_vec(), t1, o, &mut w, &mut saves);
     assert_eq!(r.status, Status::Success);
     let mut most = 0.0f64;
     for saved in saves.states.chunks_exact(y0.len()) {
@@ -69,9 +69,9 @@ fn derivatives_belong_to_the_steps_that_were_taken_not_to_the_exact_solution() {
     let model = Straight { p, given: false };
     for method in ALL {
         for tol in [1e-3, 1e-5, 1e-7] {
-            let back = missed_back(method, model, &[3.0, 2.0], &p, 5.0, tol, &times);
+            let back = missed_back(method, model, &[3.0, 2.0], &p, 5.0, tolerance(tol), &times);
             // The first two parameters start with nothing, the others are the start.
-            let forward = missed_forward(method, model, &[3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &p, 5.0, tol, &times);
+            let forward = missed_forward(method, model, &[3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &p, 5.0, tolerance(tol), &times);
             assert!(back < 1e-11 && forward < 1e-11, "{method:?} at {tol}: {back}, {forward}");
         }
     }
@@ -84,10 +84,32 @@ fn in_a_dae_too_derivatives_belong_to_the_steps_that_were_taken() {
     for method in FOR_DAES {
         for tol in [1e-3, 1e-5, 1e-7] {
             // The start of `z` is only a guess. The second parameter is the start of `x`.
-            let back = missed_back(method, model, &[3.0, 0.7], &[2.0], 3.0, tol, &times);
-            let forward = missed_forward(method, model, &[3.0, 0.7, 0.0, 5.0, 1.0, -4.0], &[2.0, 3.0], 3.0, tol, &times);
+            let back = missed_back(method, model, &[3.0, 0.7], &[2.0], 3.0, tolerance(tol), &times);
+            let forward = missed_forward(method, model, &[3.0, 0.7, 0.0, 5.0, 1.0, -4.0], &[2.0, 3.0], 3.0, tolerance(tol), &times);
             assert!(back < 1e-11 && forward < 1e-11, "{method:?} at {tol}: {back}, {forward}");
         }
+    }
+}
+
+#[test]
+fn derivatives_belong_to_the_steps_of_bdf_with_each_highest_order() {
+    let times = [0.0, 0.7, 1.6, 5.0];
+    let (ode, dae) = (Straight { p: [4.0, 5.0, 3.0, 2.0], given: false }, Level { q: 2.0, given: false });
+    for max_order in 1..=6 {
+        // The tight one is what order 6 is for.
+        let tol = if max_order > 3 { 1e-9 } else { 1e-4 };
+        let o = Options { max_order, ..tolerance(tol) };
+        let back = missed_back(Method::Bdf, ode, &[3.0, 2.0], &ode.p, 5.0, o, &times);
+        let forward = missed_forward(Method::Bdf, ode, &[3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &ode.p, 5.0, o, &times);
+        assert!(back < 1e-11 && forward < 1e-11, "{max_order}: {back}, {forward}");
+        let back = missed_back(Method::Bdf, dae, &[3.0, 0.7], &[2.0], 5.0, o, &times);
+        let forward = missed_forward(Method::Bdf, dae, &[3.0, 0.7, 0.0, 5.0, 1.0, -4.0], &[2.0, 3.0], 5.0, o, &times);
+        assert!(back < 1e-10 && forward < 1e-10, "{max_order}, DAE: {back}, {forward}");
+        // The solve does use that order.
+        let (mut model, mut saves) = (ode, Saves::recorded(&times));
+        let mut w = Stiff::new(&model);
+        integrate(Method::Bdf, &mut model, &mut [3.0, 2.0], 0.0, 5.0, o, &mut w, &mut saves);
+        assert_eq!(saves.tape.notes.iter().map(|note| note.k).max(), Some(max_order));
     }
 }
 

@@ -115,7 +115,7 @@ fn with(linear: LinearSolver) -> Options<'static> {
 /// Solves from 0 to `t1` with BDF.
 fn run(p: &mut Ring, y: &mut [f64], t1: f64, linear: LinearSolver, saves: &mut Saves) -> Report {
     let mut w = Stiff::new(p);
-    let r = bdf(5, p, y, 0.0, t1, with(linear), &mut w, saves);
+    let r = bdf(p, y, 0.0, t1, with(linear), &mut w, saves);
     assert_eq!(r.status, Status::Success);
     r
 }
@@ -224,7 +224,7 @@ fn lu_takes_over_when_a_system_is_too_stiff() {
     let mut w = Stiff::new(&p);
     for _ in 0..2 {
         let mut again = p.exact(0.0);
-        let second = bdf(5, &mut p, &mut again, 0.0, 0.02, with(LinearSolver::Auto), &mut w, &mut Saves::none());
+        let second = bdf(&mut p, &mut again, 0.0, 0.02, with(LinearSolver::Auto), &mut w, &mut Saves::none());
         assert!(again == y && second.products == r.products && second.factorisations == r.factorisations);
     }
 }
@@ -267,7 +267,7 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
     let mut atols = vec![1e-11; p.n];
     atols[3] = f64::INFINITY;
     let mut w = Stiff::new(&p);
-    let r = bdf(5, &mut p, &mut y, 0.0, 1.0, Options { atols: &atols, ..with(LinearSolver::Gmres) }, &mut w, &mut Saves::none());
+    let r = bdf(&mut p, &mut y, 0.0, 1.0, Options { atols: &atols, ..with(LinearSolver::Gmres) }, &mut w, &mut Saves::none());
     assert!(r.status == Status::Success && r.products == 0);
     assert!(furthest(&y, &p.exact(1.0)) < 1e-6);
     // dy/dspread of the waves.

@@ -46,6 +46,8 @@ pub struct Options<'a> {
     /// Largest step size; 0 means the whole interval.
     pub h_max: f64,
     pub max_steps: usize,
+    /// The highest order that BDF may use, from 1 to 6.
+    pub max_order: usize,
     /// For how many steps BDF and the ESDIRK methods may keep a Jacobian, if Newton's method goes well with it. 0: each
     /// factorisation gets a new one. None: 50 if it takes more than 10 evaluations, by differences, otherwise 0.
     /// See docs/jacobian-reuse.md.
@@ -65,6 +67,7 @@ impl Default for Options<'_> {
             h0: 0.0,
             h_max: 0.0,
             max_steps: 100_000,
+            max_order: 5,
             keep_jacobian: None,
             linear: LinearSolver::Auto,
             before: false,

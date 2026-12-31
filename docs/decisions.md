@@ -12,6 +12,18 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | The pages show what each complete program prints, and a test compares it | | a reader sees the result before installing, and it stays right |
 | `cargo test` runs the programs of [rust.md](rust.md), through `crates/models` | | the page cannot say what does not compile |
 
+## 31 December 2026: BDF of order 6
+
+Trials on an M1 Pro, one thread, at equal error. Work is counted in instructions of the processor, and order 5 is 1.
+
+| Decision | | Why |
+|---|---|---|
+| `BDF(max_order=...)` is a whole number from 1 to 6. In Rust it is `Options.max_order`, and `bdf` has no argument for it any more | *open* | the name stands next to `max_step` and `max_steps` |
+| The default stays 5 | *open* | at 1e-9 order 6 takes 0.88 of the work in the mean of 16 models, but at 1e-6 0.97, where ten of them gain at most 1 %. `bcr` takes as long as with order 5, within 3 %. Of 20 stiff models that oscillate, six need 8 to 18 % more steps at one of the two tolerances |
+| After a failed step of order 6, BDF goes to order 5 and waits 100 steps, then 200, then 400, and the step becomes at most half as long | *open* | order 6 is stable only close to the negative axis. Without the wait, some models that oscillate take twice the steps. With a first wait of 30 steps and no limit on the step, one of the 16 models needs 7 % more work than with order 5, and with this rule at most 3 % |
+| No stricter way up to order 6 | *open* | a gain of 1.6 instead of 1.4, with waits that grow four times each, helps the models that oscillate (at most 11 % more steps), but one of the 16 then needs 6 % more work at 1e-6, and `lorenz96` gains nothing there |
+| No other constant in order 5 (`KAPPA[5] = -0.04`) | *open* | 0.93 of the work in the mean of nine small models at 1e-9, but `akzo` needs 11 % more at 1e-6 |
+
 ## 31 December 2026: full matrices
 
 Trials on an M1 Pro, one thread. The reasons are in [gmres.md](gmres.md).

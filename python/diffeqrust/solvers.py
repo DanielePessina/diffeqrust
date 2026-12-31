@@ -69,20 +69,24 @@ class _KeepsJacobian(_Implicit):
 
 @dataclass(frozen=True, kw_only=True)
 class BDF(_KeepsJacobian):
-    """Backward differences of order 1 to 5: for stiff models of any size.
+    """Backward differences of order 1 to 5, or to 6 with `max_order=6`: for stiff models of any size.
 
     linear_solver  How the linear equations of each step are solved. "auto": elimination (LU) or GMRES, whichever takes less work; that can
                    change during a solve. GMRES makes no factors, only products by the Jacobian, which is often faster for 100 states and
                    more, or 40 if all act on all. "lu" and "gmres": always that one, but models with a `balance` or a mass matrix, derivatives, and an infinite
                    `atol` always use LU.
+    max_order      The highest order that a step may have, from 1 to 6.
     """
     linear_solver: str = "auto"
+    max_order: int = 5
     code = "bdf"
 
     def __post_init__(self):
         super().__post_init__()
         if self.linear_solver not in ("auto", "lu", "gmres"):
             raise ValueError(f"BDF: linear_solver is one of 'auto', 'lu', 'gmres', not {self.linear_solver!r}")
+        if not isinstance(self.max_order, int) or not 1 <= self.max_order <= 6:
+            raise ValueError(f"BDF: max_order is a whole number from 1 to 6, not {self.max_order!r}")
 
 
 @dataclass(frozen=True, kw_only=True)
