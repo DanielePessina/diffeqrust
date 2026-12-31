@@ -314,11 +314,12 @@ impl Problem for Bound {
 #[test]
 fn a_dae_is_consistent_again_after_events_doses_and_the_end() {
     for method in FOR_DAES {
+        let tol = same_error(method, 1e-8);
         let mut p = Bound { to: 2.0, last: 100, seen: vec![] };
         // The second state does not fit yet.
         let mut y = [1.0, 7.0];
         let times = [0.0, 0.5, 0.8, 1.0, 1.1, 2.0];
-        let (r, states) = run(method, &mut p, &mut y, 0.0, 2.0, 1e-8, &times);
+        let (r, states) = run(method, &mut p, &mut y, 0.0, 2.0, tol, &times);
         assert_eq!(r.status, Status::Success);
         // `x` falls to 1/2, goes to 2, and is doubled at `t = 1`.
         let first = 2.0f64.ln();
@@ -340,7 +341,7 @@ fn a_dae_is_consistent_again_after_events_doses_and_the_end() {
         // The answer comes last, and the state still fits.
         p = Bound { to: 2.0, last: 1, seen: vec![] };
         y = [1.0, 1.0];
-        let (r, _) = run(method, &mut p, &mut y, 0.0, 2.0, 1e-8, &[]);
+        let (r, _) = run(method, &mut p, &mut y, 0.0, 2.0, tol, &[]);
         assert_eq!(r.status, Status::Stopped);
         assert!((y[0] - 2.0).abs() < 1e-6);
         assert!((y[1] - 4.0 - r.t).abs() < 1e-6);

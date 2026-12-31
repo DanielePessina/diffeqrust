@@ -190,7 +190,7 @@ const TIGHT: f64 = 1e-9;
 
 /// `w` at t = 2 from x = 1, and its derivatives by r, T and the first `x`: with columns, and on the way back.
 fn w_and_slopes(method: Method, p: Balance) -> (f64, [f64; 2], [f64; 3]) {
-    let o = tolerance(TIGHT);
+    let o = tolerance(same_error(method, TIGHT));
     let mut w = Stiff::new(&p);
     let z = if p.dae { 1.0 } else { 0.0 };
     let mut model = p;
@@ -246,8 +246,8 @@ fn at_one_instant_each_answer_in_a_dae_reads_a_state_on_the_constraints() {
 #[test]
 fn a_switch_that_turns_between_two_answers_counts_for_the_second_one() {
     let exact = area(1.0, 2.0, 1.0) + area(6.0, 7.0, 1.0) + 36.0 + 5.0;
-    let o = tolerance(TIGHT);
     for method in FOR_DAES {
+        let o = tolerance(same_error(method, TIGHT));
         for doses in [false, true] {
             let mut model = if doses { Balance::new(true, 1.0, NO, UP) } else { Balance::new(true, 1.0, UP, NO) };
             model.switches = true;

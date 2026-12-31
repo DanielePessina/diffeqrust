@@ -267,6 +267,27 @@ pub(crate) fn least_step(t: f64) -> f64 {
     (4.0 * f64::EPSILON * t.abs()).max(1e-40)
 }
 
+/// The last good step: its size, 0 if there is none, and its error, where 1 is allowed.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LastStep {
+    pub(crate) h: f64,
+    err: f64,
+}
+
+impl LastStep {
+    /// By what a step size may be multiplied if the error goes on to change as it did since the last step; infinite if there is none. The
+    /// error goes with `h^q`. Then this step is the last one.
+    ///
+    /// K. Gustafsson, ACM Transactions on Mathematical Software 20 (1994), 496; E. Hairer and G. Wanner, Solving Ordinary Differential
+    /// Equations II, section IV.8. We saw it in `RADCOR` of Hairer and Wanner's RADAU5, and for ESDIRK methods in `PredictiveController` of
+    /// OrdinaryDiffEq.jl.
+    pub(crate) fn trend(&mut self, h: f64, err: f64, q: f64) -> f64 {
+        let last = *self;
+        *self = LastStep { h, err: err.max(1e-2) };
+        if last.h > 0.0 { h / last.h * (last.err / (err * err)).powf(1.0 / q) } else { f64::INFINITY }
+    }
+}
+
 /// Why an attempt at a step failed: `finite` says whether all numbers were, and `singular` whether the matrix had no factors. This is
 /// the status of the solve if no shorter step is left.
 pub(crate) fn why_failed(singular: bool, finite: bool) -> Status {

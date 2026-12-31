@@ -49,6 +49,11 @@ pub(crate) fn tolerance(tol: f64) -> Options<'static> {
     Options { rtol: tol, atol: tol, ..Options::default() }
 }
 
+/// The tolerance at which `method` has about the errors that the others have at `tol`. TR-BDF2 is only of order 2.
+pub(crate) fn same_error(method: Method, tol: f64) -> f64 {
+    if method == Method::TrBdf2 { tol / 5.0 } else { tol }
+}
+
 /// Zeros, with one 1.
 pub(crate) fn unit(n: usize, i: usize) -> Vec<f64> {
     (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()

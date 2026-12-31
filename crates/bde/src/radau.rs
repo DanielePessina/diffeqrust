@@ -343,9 +343,8 @@ pub(crate) fn radau_with<P: Problem>(
     let mut h_of = 0.0;
     let mut restart = true;
     let mut rejected = false;
-    // Of the last good step since a restart. 0: there is none.
-    let mut h_old = 0.0;
-    let mut err_old = 1.0;
+    // Since a restart.
+    let mut last_step = LastStep::default();
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     r.status = Status::MaxSteps;
@@ -400,7 +399,7 @@ pub(crate) fn radau_with<P: Problem>(
                 continue;
             }
             have_j = false;
-            h_old = 0.0;
+            last_step = LastStep::default();
             s.rest = 1.0;
             // Choose the first step size.
             if o.h0 > 0.0 {
@@ -438,7 +437,7 @@ pub(crate) fn radau_with<P: Problem>(
         // Newton's method for the three stages.
         let mut converged = false;
         if good {
-            s.guess(&w.zero[..n], &w.k[..if h_old > 0.0 { 3 * n } else { 0 }], h / h_old);
+            s.guess(&w.zero[..n], &w.k[..if last_step.h > 0.0 { 3 * n } else { 0 }], h / last_step.h);
             converged = s.newton(w, p, t, signed, &y[..n], small);
             if !converged && !fresh {
                 // The Jacobian may be too old: try the same step with a new one.
@@ -447,7 +446,7 @@ pub(crate) fn radau_with<P: Problem>(
             }
         }
         // The error of the step.
-        let first = rejected || h_old == 0.0;
+        let first = rejected || last_step.h == 0.0;
         let mut err = if converged { larger(1e-10, s.error(w, p, t, signed, &y[..n], &f0, first)) } else { f64::INFINITY };
         let t_new = if last { goal } else { t + signed };
         if err <= 1.0 {
@@ -467,7 +466,7 @@ pub(crate) fn radau_with<P: Problem>(
         }
         // Now the columns, whose error counts too.
         if err <= 1.0 && sens.m > 0 {
-            let Some(more) = x.step(&sens, w, p, t, signed, y, &s.z, h / h_old, first) else {
+            let Some(more) = x.step(&sens, w, p, t, signed, y, &s.z, h / last_step.h, first) else {
                 r.status = Status::NoSensitivities;
                 break;
             };
@@ -489,7 +488,7 @@ pub(crate) fn radau_with<P: Problem>(
             have_j = fresh;
             h *= if !converged {
                 if good { s.shrink } else { 0.5 }
-            } else if h_old == 0.0 || !err.is_finite() {
+            } else if last_step.h == 0.0 || !err.is_finite() {
                 0.1
             } else {
                 (safe * err.powf(-0.25)).max(0.2)
@@ -541,21 +540,13 @@ pub(crate) fn radau_with<P: Problem>(
             r.status = Status::Success;
             break;
         }
-        // Choose the next step size from the error.
-        let mut grow = safe * err.powf(-0.25);
-        // How the error changed over the last two steps predicts the next one: K. Gustafsson, ACM
-        // Transactions on Mathematical Software 20 (1994), 496.
-        if h_old > 0.0 {
-            grow = grow.min(SAFE * h / h_old * (err_old / (err * err)).powf(0.25));
-        }
-        grow = grow.clamp(0.2, 8.0);
+        // Choose the next step size from the error, and from how it changed since the last step.
+        let mut grow = (safe * err.powf(-0.25)).min(SAFE * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }
         rejected = false;
         trouble = Status::StepTooSmall;
-        h_old = h;
-        err_old = err.max(1e-2);
         // Keep the Jacobian if Newton's method was fast, and then the factors if the gain is small.
         have_j = s.rate <= FAST;
         if have_j && (1.0..=GAIN).contains(&grow) {

@@ -9,8 +9,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.6073953274067873e-07,
-   "seconds": 0.000560083,
-   "instructions": 862753675
+   "seconds": 0.000553083,
+   "instructions": 862748881
   },
   "robertson rodas3p": {
    "steps": 611,
@@ -20,8 +20,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.814665420108339e-07,
-   "seconds": 0.000155667,
-   "instructions": 265814459
+   "seconds": 0.000178084,
+   "instructions": 266649427
   },
   "robertson rodas4": {
    "steps": 252,
@@ -31,8 +31,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.656681275667508e-08,
-   "seconds": 8.0709e-05,
-   "instructions": 132643703
+   "seconds": 8.1042e-05,
+   "instructions": 133301699
   },
   "robertson rodas4p": {
    "steps": 252,
@@ -42,8 +42,8 @@
    "events": 0,
    "failed": 0,
    "error": 5.1716502114606085e-08,
-   "seconds": 7.9958e-05,
-   "instructions": 132766181
+   "seconds": 8.0917e-05,
+   "instructions": 133303913
   },
   "robertson rodas4p2": {
    "steps": 238,
@@ -53,8 +53,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.940968015237206e-08,
-   "seconds": 7.5334e-05,
-   "instructions": 127202268
+   "seconds": 7.5541e-05,
+   "instructions": 126675951
   },
   "robertson rodas5": {
    "steps": 170,
@@ -64,8 +64,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.2716636692501296e-08,
-   "seconds": 6.7042e-05,
-   "instructions": 115272256
+   "seconds": 6.7167e-05,
+   "instructions": 114332332
   },
   "robertson rodas5p": {
    "steps": 143,
@@ -75,8 +75,8 @@
    "events": 0,
    "failed": 0,
    "error": 1.0051088375081434e-07,
-   "seconds": 5.6584e-05,
-   "instructions": 98523701
+   "seconds": 5.6292e-05,
+   "instructions": 98597794
   },
   "robertson rodas6p": {
    "steps": 133,
@@ -86,74 +86,74 @@
    "events": 0,
    "failed": 0,
    "error": 1.0920523814502716e-09,
-   "seconds": 0.000128833,
-   "instructions": 211159810
+   "seconds": 0.000128458,
+   "instructions": 211288431
   },
   "robertson trbdf2": {
-   "steps": 873,
-   "rejected": 3,
-   "factorisations": 76,
-   "evaluations": 2959,
+   "steps": 650,
+   "rejected": 9,
+   "factorisations": 65,
+   "evaluations": 2539,
    "events": 0,
    "failed": 0,
-   "error": 1.782980788734513e-05,
-   "seconds": 0.000203291,
-   "instructions": 227355144
+   "error": 2.5559658796852547e-05,
+   "seconds": 0.000160375,
+   "instructions": 180774360
   },
   "robertson kvaerno3": {
-   "steps": 1102,
-   "rejected": 9,
-   "factorisations": 122,
-   "evaluations": 5164,
+   "steps": 800,
+   "rejected": 20,
+   "factorisations": 125,
+   "evaluations": 3800,
    "events": 0,
    "failed": 0,
-   "error": 9.234573318933869e-07,
-   "seconds": 0.000290917,
-   "instructions": 345476554
+   "error": 2.9780468236952385e-06,
+   "seconds": 0.000224583,
+   "instructions": 258256706
   },
   "robertson kvaerno4": {
-   "steps": 421,
-   "rejected": 2,
-   "factorisations": 51,
-   "evaluations": 2884,
+   "steps": 304,
+   "rejected": 0,
+   "factorisations": 48,
+   "evaluations": 2242,
    "events": 0,
    "failed": 0,
-   "error": 1.2335334639386695e-06,
-   "seconds": 0.000146125,
-   "instructions": 177424864
+   "error": 5.152674954821757e-07,
+   "seconds": 0.000112333,
+   "instructions": 135705660
   },
   "robertson kvaerno5": {
-   "steps": 140,
-   "rejected": 1,
-   "factorisations": 40,
-   "evaluations": 1712,
+   "steps": 73,
+   "rejected": 0,
+   "factorisations": 38,
+   "evaluations": 1135,
    "events": 0,
    "failed": 0,
-   "error": 9.927397180122702e-07,
-   "seconds": 7.9583e-05,
-   "instructions": 99439700
+   "error": 3.9563206428802564e-07,
+   "seconds": 5.0333e-05,
+   "instructions": 66334371
   },
   "robertson kencarp4": {
-   "steps": 129,
-   "rejected": 0,
-   "factorisations": 39,
-   "evaluations": 1495,
+   "steps": 89,
+   "rejected": 1,
+   "factorisations": 42,
+   "evaluations": 998,
    "events": 0,
    "failed": 0,
-   "error": 8.217698823225686e-07,
-   "seconds": 6.6583e-05,
-   "instructions": 85808360
+   "error": 1.477839913948762e-07,
+   "seconds": 4.6583e-05,
+   "instructions": 64298776
   },
   "robertson kencarp5": {
-   "steps": 89,
-   "rejected": 0,
-   "factorisations": 35,
-   "evaluations": 1350,
+   "steps": 53,
+   "rejected": 1,
+   "factorisations": 40,
+   "evaluations": 945,
    "events": 0,
    "failed": 0,
-   "error": 1.634811274968794e-06,
-   "seconds": 6.0458e-05,
-   "instructions": 79389223
+   "error": 4.6282695592917686e-06,
+   "seconds": 4.0041e-05,
+   "instructions": 58598013
   },
   "robertson bdf": {
    "steps": 397,
@@ -163,8 +163,8 @@
    "events": 0,
    "failed": 0,
    "error": 9.639931590688617e-07,
-   "seconds": 6.3e-05,
-   "instructions": 113064281
+   "seconds": 5.425e-05,
+   "instructions": 100845048
   },
   "robertson radau5": {
    "steps": 129,
@@ -174,8 +174,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.7251072801380016e-08,
-   "seconds": 8.5875e-05,
-   "instructions": 157238231
+   "seconds": 8.2375e-05,
+   "instructions": 153873926
   },
   "ball rosenbrock23": {
    "steps": 22,
@@ -185,8 +185,8 @@
    "events": 4,
    "failed": 0,
    "error": 6.1409510850579934e-15,
-   "seconds": 1.2166e-05,
-   "instructions": 30870177
+   "seconds": 1.1958e-05,
+   "instructions": 30597257
   },
   "ball rodas3p": {
    "steps": 19,
@@ -196,8 +196,8 @@
    "events": 4,
    "failed": 0,
    "error": 2.4898765308507863e-14,
-   "seconds": 1.2667e-05,
-   "instructions": 31065388
+   "seconds": 1.3e-05,
+   "instructions": 30919196
   },
   "ball rodas4": {
    "steps": 15,
@@ -207,8 +207,8 @@
    "events": 4,
    "failed": 0,
    "error": 4.242838931494613e-15,
-   "seconds": 1.2083e-05,
-   "instructions": 29921829
+   "seconds": 1.1875e-05,
+   "instructions": 29533552
   },
   "ball rodas4p": {
    "steps": 15,
@@ -218,8 +218,8 @@
    "events": 4,
    "failed": 0,
    "error": 2.8694989615634623e-14,
-   "seconds": 1.2083e-05,
-   "instructions": 30013300
+   "seconds": 1.1834e-05,
+   "instructions": 29527347
   },
   "ball rodas4p2": {
    "steps": 15,
@@ -229,8 +229,8 @@
    "events": 4,
    "failed": 0,
    "error": 2.9979006660692204e-14,
-   "seconds": 1.2041e-05,
-   "instructions": 30020231
+   "seconds": 1.1791e-05,
+   "instructions": 29577132
   },
   "ball rodas5": {
    "steps": 14,
@@ -240,8 +240,8 @@
    "events": 4,
    "failed": 0,
    "error": 7.564535200230528e-14,
-   "seconds": 1.4041e-05,
-   "instructions": 32242058
+   "seconds": 1.3708e-05,
+   "instructions": 31907022
   },
   "ball rodas5p": {
    "steps": 14,
@@ -251,8 +251,8 @@
    "events": 4,
    "failed": 0,
    "error": 1.948914567085223e-13,
-   "seconds": 1.4e-05,
-   "instructions": 32418500
+   "seconds": 1.375e-05,
+   "instructions": 31850291
   },
   "ball rodas6p": {
    "steps": 14,
@@ -262,8 +262,8 @@
    "events": 4,
    "failed": 0,
    "error": 5.75574597154072e-14,
-   "seconds": 2.4792e-05,
-   "instructions": 50525803
+   "seconds": 2.3958e-05,
+   "instructions": 50735008
   },
   "ball trbdf2": {
    "steps": 22,
@@ -273,8 +273,8 @@
    "events": 4,
    "failed": 0,
    "error": 1.4403321635863294e-14,
-   "seconds": 1.3333e-05,
-   "instructions": 31775252
+   "seconds": 1.3208e-05,
+   "instructions": 31771388
   },
   "ball kvaerno3": {
    "steps": 19,
@@ -284,8 +284,8 @@
    "events": 4,
    "failed": 0,
    "error": 1.3292367757748257e-13,
-   "seconds": 1.325e-05,
-   "instructions": 31325739
+   "seconds": 1.3041e-05,
+   "instructions": 31369193
   },
   "ball kvaerno4": {
    "steps": 15,
@@ -295,8 +295,8 @@
    "events": 4,
    "failed": 0,
    "error": 2.975569934850828e-14,
-   "seconds": 1.25e-05,
-   "instructions": 30983240
+   "seconds": 1.2333e-05,
+   "instructions": 30507947
   },
   "ball kvaerno5": {
    "steps": 14,
@@ -306,8 +306,8 @@
    "events": 4,
    "failed": 0,
    "error": 6.034880111770629e-14,
-   "seconds": 1.4625e-05,
-   "instructions": 33682323
+   "seconds": 1.425e-05,
+   "instructions": 33707564
   },
   "ball kencarp4": {
    "steps": 15,
@@ -317,8 +317,8 @@
    "events": 4,
    "failed": 0,
    "error": 1.5743165508966855e-14,
-   "seconds": 1.4e-05,
-   "instructions": 32819220
+   "seconds": 1.4083e-05,
+   "instructions": 32951687
   },
   "ball kencarp5": {
    "steps": 14,
@@ -328,8 +328,8 @@
    "events": 4,
    "failed": 0,
    "error": 3.6454918714026086e-14,
-   "seconds": 1.4666e-05,
-   "instructions": 32961682
+   "seconds": 1.4458e-05,
+   "instructions": 33127032
   },
   "ball bdf": {
    "steps": 83,
@@ -339,8 +339,8 @@
    "events": 4,
    "failed": 0,
    "error": 3.314074253066747e-05,
-   "seconds": 2.0208e-05,
-   "instructions": 46454768
+   "seconds": 2.025e-05,
+   "instructions": 46008517
   },
   "ball radau5": {
    "steps": 15,
@@ -350,8 +350,8 @@
    "events": 4,
    "failed": 0,
    "error": 8.485677862989227e-15,
-   "seconds": 1.3042e-05,
-   "instructions": 33190363
+   "seconds": 1.2708e-05,
+   "instructions": 32778763
   },
   "egfr rosenbrock23": {
    "steps": 140,
@@ -361,8 +361,8 @@
    "events": 0,
    "failed": 0,
    "error": 0.00032924115063984736,
-   "seconds": 0.052295334,
-   "instructions": 2554521030
+   "seconds": 0.050950875,
+   "instructions": 2553646284
   },
   "egfr rodas3p": {
    "steps": 121,
@@ -372,8 +372,8 @@
    "events": 0,
    "failed": 0,
    "error": 8.294281231545594e-05,
-   "seconds": 0.052739875,
-   "instructions": 2662117359
+   "seconds": 0.055631583,
+   "instructions": 2663097160
   },
   "egfr rodas4": {
    "steps": 60,
@@ -383,8 +383,8 @@
    "events": 0,
    "failed": 0,
    "error": 9.71856402134691e-07,
-   "seconds": 0.027849042,
-   "instructions": 1452665151
+   "seconds": 0.027138875,
+   "instructions": 1452756172
   },
   "egfr rodas4p": {
    "steps": 56,
@@ -394,8 +394,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.032301626764719e-06,
-   "seconds": 0.026132875,
-   "instructions": 1362451378
+   "seconds": 0.025305042,
+   "instructions": 1362559715
   },
   "egfr rodas4p2": {
    "steps": 56,
@@ -405,8 +405,8 @@
    "events": 0,
    "failed": 0,
    "error": 3.977903483320825e-06,
-   "seconds": 0.026156584,
-   "instructions": 1362274678
+   "seconds": 0.02526875,
+   "instructions": 1361312252
   },
   "egfr rodas5": {
    "steps": 40,
@@ -416,8 +416,8 @@
    "events": 0,
    "failed": 0,
    "error": 1.855637369756612e-06,
-   "seconds": 0.020863542,
-   "instructions": 1113174148
+   "seconds": 0.020054417,
+   "instructions": 1112255816
   },
   "egfr rodas5p": {
    "steps": 45,
@@ -427,8 +427,8 @@
    "events": 0,
    "failed": 0,
    "error": 1.5933114804593627e-06,
-   "seconds": 0.023356125,
-   "instructions": 1241557896
+   "seconds": 0.022568334,
+   "instructions": 1240509329
   },
   "egfr rodas6p": {
    "steps": 39,
@@ -438,74 +438,74 @@
    "events": 0,
    "failed": 0,
    "error": 7.672504724717731e-06,
-   "seconds": 0.03224325,
-   "instructions": 1701051862
+   "seconds": 0.030754625,
+   "instructions": 1701027238
   },
   "egfr trbdf2": {
-   "steps": 202,
-   "rejected": 0,
-   "factorisations": 23,
-   "evaluations": 566,
+   "steps": 127,
+   "rejected": 9,
+   "factorisations": 29,
+   "evaluations": 422,
    "events": 0,
    "failed": 0,
-   "error": 0.00022475323311530203,
-   "seconds": 0.023865167,
-   "instructions": 1301447541
+   "error": 0.0006063829951234096,
+   "seconds": 0.020309959,
+   "instructions": 1144831805
   },
   "egfr kvaerno3": {
-   "steps": 237,
-   "rejected": 4,
-   "factorisations": 28,
-   "evaluations": 949,
+   "steps": 157,
+   "rejected": 9,
+   "factorisations": 30,
+   "evaluations": 696,
    "events": 0,
    "failed": 0,
-   "error": 0.0010967455924048445,
-   "seconds": 0.037332125,
-   "instructions": 1923591938
+   "error": 0.00027923774598278785,
+   "seconds": 0.027857041,
+   "instructions": 1556556119
   },
   "egfr kvaerno4": {
-   "steps": 140,
-   "rejected": 1,
+   "steps": 78,
+   "rejected": 2,
    "factorisations": 19,
-   "evaluations": 795,
+   "evaluations": 494,
    "events": 0,
    "failed": 0,
-   "error": 7.152056723252589e-05,
-   "seconds": 0.027897542,
-   "instructions": 1534187114
+   "error": 4.7739527703769975e-05,
+   "seconds": 0.018626541,
+   "instructions": 1081660743
   },
   "egfr kvaerno5": {
-   "steps": 44,
+   "steps": 25,
    "rejected": 0,
    "factorisations": 15,
-   "evaluations": 412,
+   "evaluations": 290,
    "events": 0,
    "failed": 0,
-   "error": 1.7926017853540197e-05,
-   "seconds": 0.01564875,
-   "instructions": 895526892
+   "error": 2.6940695584959792e-05,
+   "seconds": 0.0117875,
+   "instructions": 714124403
   },
   "egfr kencarp4": {
-   "steps": 37,
+   "steps": 24,
    "rejected": 0,
-   "factorisations": 16,
-   "evaluations": 285,
+   "factorisations": 17,
+   "evaluations": 232,
    "events": 0,
    "failed": 0,
-   "error": 4.105589022330965e-05,
-   "seconds": 0.012596458,
-   "instructions": 727553503
+   "error": 5.6577029560277725e-05,
+   "seconds": 0.010963709,
+   "instructions": 659752479
   },
   "egfr kencarp5": {
-   "steps": 26,
+   "steps": 16,
    "rejected": 0,
    "factorisations": 15,
-   "evaluations": 276,
+   "evaluations": 201,
    "events": 0,
    "failed": 0,
-   "error": 6.37941456954056e-05,
-   "seconds": 0.011988708,
-   "instructions": 696161602
+   "error": 0.00017032436932204413,
+   "seconds": 0.009456,
+   "instructions": 586255075
   },
   "egfr bdf": {
    "steps": 87,
@@ -515,8 +515,8 @@
    "events": 0,
    "failed": 0,
    "error": 0.00011178748118435933,
-   "seconds": 0.00265275,
-   "instructions": 253671692
+   "seconds": 0.002609625,
+   "instructions": 252442675
   },
   "egfr radau5": {
    "steps": 41,
@@ -526,8 +526,8 @@
    "events": 0,
    "failed": 0,
    "error": 5.612034575995598e-06,
-   "seconds": 0.020112083,
-   "instructions": 1086655575
+   "seconds": 0.019211791,
+   "instructions": 1083772744
   },
   "bruss2048 rosenbrock23": {
    "steps": 153,
@@ -537,8 +537,8 @@
    "events": 0,
    "failed": 0,
    "error": 0.000674017418038922,
-   "seconds": 0.175306042,
-   "instructions": 5334601908
+   "seconds": 0.174512333,
+   "instructions": 5330311567
   },
   "bruss2048 rodas3p": {
    "steps": 131,
@@ -548,8 +548,8 @@
    "events": 0,
    "failed": 0,
    "error": 0.0009855568664904192,
-   "seconds": 0.172409417,
-   "instructions": 5258508373
+   "seconds": 0.1642755,
+   "instructions": 5254002503
   },
   "bruss2048 rodas4": {
    "steps": 85,
@@ -559,8 +559,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.780262980240573e-05,
-   "seconds": 0.12242975,
-   "instructions": 3681089540
+   "seconds": 0.113448,
+   "instructions": 3678626008
   },
   "bruss2048 rodas4p": {
    "steps": 87,
@@ -570,8 +570,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.4813827640706314e-05,
-   "seconds": 0.123988917,
-   "instructions": 3832464782
+   "seconds": 0.118544083,
+   "instructions": 3829749935
   },
   "bruss2048 rodas4p2": {
    "steps": 85,
@@ -581,8 +581,8 @@
    "events": 0,
    "failed": 0,
    "error": 4.557349226089721e-05,
-   "seconds": 0.122075875,
-   "instructions": 3756814441
+   "seconds": 0.115580542,
+   "instructions": 3754338907
   },
   "bruss2048 rodas5": {
    "steps": 58,
@@ -592,8 +592,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.4008665924579136e-05,
-   "seconds": 0.087382959,
-   "instructions": 2764343750
+   "seconds": 0.083738709,
+   "instructions": 2761963574
   },
   "bruss2048 rodas5p": {
    "steps": 69,
@@ -603,8 +603,8 @@
    "events": 0,
    "failed": 0,
    "error": 8.601882836749798e-05,
-   "seconds": 0.105609833,
-   "instructions": 3305402347
+   "seconds": 0.101082083,
+   "instructions": 3302915054
   },
   "bruss2048 rodas6p": {
    "steps": 56,
@@ -614,74 +614,74 @@
    "events": 0,
    "failed": 0,
    "error": 4.5233388878667304e-05,
-   "seconds": 0.129429916,
-   "instructions": 4000117875
+   "seconds": 0.128348167,
+   "instructions": 4001789116
   },
   "bruss2048 trbdf2": {
-   "steps": 167,
-   "rejected": 7,
-   "factorisations": 25,
-   "evaluations": 583,
+   "steps": 138,
+   "rejected": 1,
+   "factorisations": 32,
+   "evaluations": 467,
    "events": 0,
    "failed": 0,
-   "error": 0.0008117309655825396,
-   "seconds": 0.064234083,
-   "instructions": 2064074555
+   "error": 0.0006413001514694875,
+   "seconds": 0.058436334,
+   "instructions": 1988043629
   },
   "bruss2048 kvaerno3": {
-   "steps": 212,
-   "rejected": 10,
-   "factorisations": 34,
-   "evaluations": 918,
+   "steps": 172,
+   "rejected": 0,
+   "factorisations": 48,
+   "evaluations": 775,
    "events": 0,
    "failed": 0,
-   "error": 0.000298617379621523,
-   "seconds": 0.093068167,
-   "instructions": 2957854752
+   "error": 0.00020137806206081633,
+   "seconds": 0.090600875,
+   "instructions": 2986363570
   },
   "bruss2048 kvaerno4": {
-   "steps": 148,
-   "rejected": 9,
-   "factorisations": 22,
-   "evaluations": 989,
+   "steps": 107,
+   "rejected": 2,
+   "factorisations": 33,
+   "evaluations": 821,
    "events": 0,
    "failed": 0,
-   "error": 5.5889652470483044e-05,
-   "seconds": 0.084185792,
-   "instructions": 2669618157
+   "error": 9.350414025391753e-06,
+   "seconds": 0.0802625,
+   "instructions": 2578881652
   },
   "bruss2048 kvaerno5": {
-   "steps": 58,
+   "steps": 40,
    "rejected": 3,
-   "factorisations": 23,
-   "evaluations": 650,
+   "factorisations": 25,
+   "evaluations": 557,
    "events": 0,
    "failed": 0,
-   "error": 0.00017272360438452139,
-   "seconds": 0.060990292,
-   "instructions": 1956801094
+   "error": 3.7176848165779395e-05,
+   "seconds": 0.053284,
+   "instructions": 1812167892
   },
   "bruss2048 kencarp4": {
-   "steps": 45,
-   "rejected": 4,
+   "steps": 36,
+   "rejected": 2,
    "factorisations": 23,
-   "evaluations": 514,
+   "evaluations": 468,
    "events": 0,
    "failed": 0,
-   "error": 4.780676068201239e-05,
-   "seconds": 0.051618584,
-   "instructions": 1698773781
+   "error": 0.00013624826303039472,
+   "seconds": 0.047268917,
+   "instructions": 1597534927
   },
   "bruss2048 kencarp5": {
-   "steps": 42,
+   "steps": 26,
    "rejected": 2,
-   "factorisations": 17,
-   "evaluations": 520,
+   "factorisations": 21,
+   "evaluations": 453,
    "events": 0,
    "failed": 0,
-   "error": 3.456252902473278e-05,
-   "seconds": 0.046280459,
-   "instructions": 1552761866
+   "error": 0.0002228511789618593,
+   "seconds": 0.043023583,
+   "instructions": 1506526034
   },
   "bruss2048 bdf": {
    "steps": 130,
@@ -691,8 +691,8 @@
    "events": 0,
    "failed": 0,
    "error": 0.00038446594003865517,
-   "seconds": 0.005755833,
-   "instructions": 319805283
+   "seconds": 0.005240167,
+   "instructions": 304639582
   },
   "bruss2048 radau5": {
    "steps": 56,
@@ -701,9 +701,9 @@
    "evaluations": 498,
    "events": 0,
    "failed": 0,
-   "error": 6.415621025909819e-05,
-   "seconds": 0.147840875,
-   "instructions": 4539206078
+   "error": 6.41562102591396e-05,
+   "seconds": 0.135839042,
+   "instructions": 4511003981
   },
   "foodweb rodas3p": {
    "steps": 47,
@@ -713,8 +713,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.833540917198672e-05,
-   "seconds": 0.013107208,
-   "instructions": 447492464
+   "seconds": 0.012916042,
+   "instructions": 447704640
   },
   "foodweb rodas4": {
    "steps": 27,
@@ -724,8 +724,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.803918360423355e-06,
-   "seconds": 0.008428417,
-   "instructions": 295780151
+   "seconds": 0.008220084,
+   "instructions": 295888704
   },
   "foodweb rodas4p": {
    "steps": 26,
@@ -735,8 +735,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.087287617066136e-06,
-   "seconds": 0.008307709,
-   "instructions": 286552076
+   "seconds": 0.007951459,
+   "instructions": 286650469
   },
   "foodweb rodas4p2": {
    "steps": 26,
@@ -746,8 +746,8 @@
    "events": 0,
    "failed": 0,
    "error": 1.7589141616277423e-06,
-   "seconds": 0.008327792,
-   "instructions": 286589340
+   "seconds": 0.007930625,
+   "instructions": 286593228
   },
   "foodweb rodas5": {
    "steps": 19,
@@ -757,8 +757,8 @@
    "events": 0,
    "failed": 0,
    "error": 1.7238862611240727e-06,
-   "seconds": 0.00718975,
-   "instructions": 248315548
+   "seconds": 0.006756875,
+   "instructions": 248497535
   },
   "foodweb rodas5p": {
    "steps": 20,
@@ -768,8 +768,8 @@
    "events": 0,
    "failed": 0,
    "error": 2.702656162599615e-06,
-   "seconds": 0.007400584,
-   "instructions": 259002474
+   "seconds": 0.00710725,
+   "instructions": 259161552
   },
   "foodweb rodas6p": {
    "steps": 16,
@@ -779,74 +779,74 @@
    "events": 0,
    "failed": 0,
    "error": 1.5707880872378565e-06,
-   "seconds": 0.010284833,
-   "instructions": 345414239
+   "seconds": 0.009712708,
+   "instructions": 345377863
   },
   "foodweb trbdf2": {
-   "steps": 63,
+   "steps": 43,
    "rejected": 0,
-   "factorisations": 15,
-   "evaluations": 316,
+   "factorisations": 12,
+   "evaluations": 249,
    "events": 0,
    "failed": 0,
-   "error": 0.00016301519501807073,
-   "seconds": 0.010359792,
-   "instructions": 343984314
+   "error": 0.00023307827408880068,
+   "seconds": 0.007802083,
+   "instructions": 273729923
   },
   "foodweb kvaerno3": {
-   "steps": 76,
+   "steps": 53,
    "rejected": 0,
-   "factorisations": 16,
-   "evaluations": 420,
+   "factorisations": 13,
+   "evaluations": 323,
    "events": 0,
    "failed": 0,
-   "error": 4.465298545298911e-05,
-   "seconds": 0.012815208,
-   "instructions": 427766885
+   "error": 6.713734375196493e-05,
+   "seconds": 0.009503583,
+   "instructions": 334723523
   },
   "foodweb kvaerno4": {
-   "steps": 47,
+   "steps": 32,
    "rejected": 0,
-   "factorisations": 15,
-   "evaluations": 354,
+   "factorisations": 11,
+   "evaluations": 295,
    "events": 0,
    "failed": 0,
-   "error": 5.56136226226877e-06,
-   "seconds": 0.010924458,
-   "instructions": 361659756
+   "error": 2.753543318780651e-05,
+   "seconds": 0.008312083,
+   "instructions": 294641480
   },
   "foodweb kvaerno5": {
-   "steps": 18,
-   "rejected": 0,
-   "factorisations": 13,
-   "evaluations": 259,
+   "steps": 13,
+   "rejected": 1,
+   "factorisations": 14,
+   "evaluations": 216,
    "events": 0,
    "failed": 0,
-   "error": 6.155892028122952e-06,
-   "seconds": 0.008013667,
-   "instructions": 271426805
+   "error": 2.135816297113523e-05,
+   "seconds": 0.00667625,
+   "instructions": 244199428
   },
   "foodweb kencarp4": {
-   "steps": 17,
+   "steps": 11,
    "rejected": 0,
    "factorisations": 13,
-   "evaluations": 191,
+   "evaluations": 185,
    "events": 0,
    "failed": 0,
-   "error": 2.09930822300193e-05,
-   "seconds": 0.00676375,
-   "instructions": 224774112
+   "error": 4.840258249729849e-05,
+   "seconds": 0.005844417,
+   "instructions": 216793497
   },
   "foodweb kencarp5": {
-   "steps": 14,
-   "rejected": 1,
-   "factorisations": 15,
+   "steps": 12,
+   "rejected": 3,
+   "factorisations": 17,
    "evaluations": 240,
    "events": 0,
    "failed": 0,
-   "error": 1.5260118433883184e-05,
-   "seconds": 0.0079265,
-   "instructions": 265890296
+   "error": 5.832547844993387e-05,
+   "seconds": 0.007617166,
+   "instructions": 274286929
   },
   "foodweb bdf": {
    "steps": 39,
@@ -856,8 +856,8 @@
    "events": 0,
    "failed": 0,
    "error": 0.00013608710357307534,
-   "seconds": 0.003833125,
-   "instructions": 149515643
+   "seconds": 0.003890875,
+   "instructions": 146489715
   },
   "foodweb radau5": {
    "steps": 18,
@@ -867,8 +867,8 @@
    "events": 0,
    "failed": 0,
    "error": 7.3064161898943e-05,
-   "seconds": 0.013069791,
-   "instructions": 462035972
+   "seconds": 0.012522333,
+   "instructions": 458524553
   },
   "dosing bdf": {
    "steps": 840682,
@@ -878,8 +878,8 @@
    "events": 0,
    "failed": 0,
    "error": 3.383463507639238e-05,
-   "seconds": 0.193264208,
-   "instructions": 8505118868
+   "seconds": 0.157191958,
+   "instructions": 7303926053
   },
   "dosing rodas5p": {
    "steps": 538516,
@@ -889,8 +889,8 @@
    "events": 0,
    "failed": 0,
    "error": 6.778336866171505e-08,
-   "seconds": 0.388845375,
-   "instructions": 16474320684
+   "seconds": 0.376357625,
+   "instructions": 16464425223
   },
   "dosing lanes": {
    "steps": 538516,
@@ -900,8 +900,8 @@
    "events": 0,
    "failed": 0,
    "error": 6.780808252594326e-08,
-   "seconds": 0.264703875,
-   "instructions": 13760222201
+   "seconds": 0.258974416,
+   "instructions": 13763831401
   },
   "dosing* bdf": {
    "steps": 840682,
@@ -911,7 +911,7 @@
    "events": 0,
    "failed": 0,
    "error": 3.383463507639238e-05,
-   "seconds": 0.037844916
+   "seconds": 0.025711083
   },
   "dosing* rodas5p": {
    "steps": 538516,
@@ -921,7 +921,7 @@
    "events": 0,
    "failed": 0,
    "error": 6.778336866171505e-08,
-   "seconds": 0.07526625
+   "seconds": 0.061621292
   },
   "dosing* lanes": {
    "steps": 538516,
@@ -931,7 +931,7 @@
    "events": 0,
    "failed": 0,
    "error": 6.780808252594326e-08,
-   "seconds": 0.057053708
+   "seconds": 0.044388958
   }
  }
 }

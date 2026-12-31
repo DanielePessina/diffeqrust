@@ -21,6 +21,13 @@ const STEPS: usize = 30;
 
 const MOST_ROUNDS: usize = 6;
 
+/// The part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
+/// `SAFE^q` of the allowed one. With 0.9 the work at equal error is the same, but the error at a given tolerance about twice as large.
+const SAFE: f64 = 0.7;
+
+/// A step grows only for a gain of this much, as it may need new factors.
+const WORTH_FACTORS: f64 = 1.2;
+
 /// Solves the stages of one step from `t`, starting with the slope in the first part of `k`. Leaves the new
 /// state in `y1`, and adds the calls of `f` to `evals`. False if Newton's method does not converge.
 /// `relax` makes up for factors that belong to another step size, and `rate` is how much one round of
@@ -250,11 +257,9 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     // One over the error allowed in each state.
     let mut per = vec![0.0; all];
 
-    // Constants of the step size control, a PI controller.
+    // The error of a step goes with this power of its size.
     let q = (M::embedded_order().min(M::order()) + 1) as f64;
-    let beta = 0.4 / q;
-    let alpha = 1.0 / q - 0.75 * beta;
-    let mut err_prev = 1e-4f64;
+    let mut last_step = LastStep::default();
     // Where the solve stands: time and step size.
     let mut t = t0;
     let mut h = 0.0f64;
@@ -282,7 +287,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         // Start afresh: at the beginning, and after an event or a stop.
         if restart {
             restart = false;
-            err_prev = 1e-4;
+            last_step = LastStep::default();
             have = false;
             new_j = true;
             // The slope here; with a mass matrix, `settle` finds it and moves `y` onto the constraints.
@@ -465,7 +470,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         if err > 1.0 || err.is_nan() {
             r.rejected += 1;
             rejected = true;
-            h = step * if err.is_finite() { (0.9 * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            h = step * if err.is_finite() { (SAFE * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
             trouble = why_failed(false, err.is_finite());
             continue;
         }
@@ -517,18 +522,16 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
             w.k.copy_within((s + 1) * n..(s + 2) * n, s * n);
         }
         columns.next();
-        // Choose the next step size from this error and the last one.
-        let e = err.max(1e-10);
-        let mut grow = (0.9 * e.powf(-alpha) * err_prev.powf(beta)).clamp(0.2, 8.0);
+        // Choose the next step size from this error, and from how it changed since the last step.
+        let err = err.max(1e-10);
+        let mut grow = (SAFE * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }
-        // A small gain is not worth new factors.
-        if grow > 1.0 && grow < 1.2 {
+        if grow > 1.0 && grow < WORTH_FACTORS {
             grow = 1.0;
         }
         h = (step * grow).min(h_max);
-        err_prev = e.max(1e-4);
         rejected = false;
         trouble = Status::StepTooSmall;
     }

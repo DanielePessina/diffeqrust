@@ -10,7 +10,7 @@ Saved times and events need states inside a step. Those come from a polynomial, 
 
 When a step has a saved time or an event inside, we put the polynomial into the equation at one point, and solve with the matrix of the method to turn what is missing into an error of the state (`Track.defect`). If that is over the tolerance, the step is repeated with a shorter one. This costs one evaluation and one solve, and only in those steps.
 
-Largest error at 40 saved times, as a multiple of the tolerance `rtol = 1e-9`, before and after:
+Largest error at 40 saved times, as a multiple of the tolerance `rtol = 1e-9`, before and after. The ESDIRK methods had their old rule for the step size then:
 
 | | Robertson | van der Pol | Oregonator | HIRES |
 |---|---|---|---|---|
@@ -24,6 +24,32 @@ Largest error at 40 saved times, as a multiple of the tolerance `rtol = 1e-9`, b
 Methods with long steps gain the most, and need up to 1.8 times as many steps for it, counting repeated ones. The last two lines are errors that add up over the steps, which no control of single steps removes; TR-BDF2 is a method for loose tolerances.
 
 These numbers are of 30 December 2026, measured with an earlier version of this solver. BDF at `rtol = 1e-3` on the Oregonator is 1,000 times over: a small error moves the moment of the next ignition.
+
+## The next step size
+
+After each step the methods choose the size of the next one from the error. Rosenbrock and explicit methods use a PI rule, BDF one of its own. Radau5 and the ESDIRK methods use the rule of K. Gustafsson (`LastStep::trend` in `crates/bde/src/solve.rs`): the smaller of what this error allows, and what it allows if the errors go on to change as they did since the last step.
+
+The ESDIRK methods had a PI rule before. This is what the new one changed, as the geometric mean of the six methods. "Work" is the instructions of the processor at equal error, new over old. "Error" is the largest at 20 saved times, as a multiple of the tolerance:
+
+| | Work, 1e-6 | Work, 1e-9 | Error, 1e-6, before and after | Error, 1e-9, before and after |
+|---|---:|---:|---:|---:|
+| drug, 5 states, with doses | 0.78 | 0.77 | 234, 122 | 502, 650 |
+| boehm, 8 | 0.86 | 0.83 | 1.9, 2.3 | 10, 11 |
+| robertson, 3 | 0.83 | 0.82 | 19, 16 | 75, 149 |
+| astrochem, a reaction network | 0.63 | 0.64 | 59, 18 | 126, 88 |
+| pollution, 20 | 0.82 | 0.83 | 3.8, 14 | 54, 66 |
+| amplifier, a DAE | 0.98 | 0.89 | 2.1, 2.0 | 5.3, 5.7 |
+| foodweb, 800, a DAE | 0.96 | 0.87 | 1.3, 1.7 | 1.2, 1.4 |
+| egfr, 356 | 0.79 | 0.79 | 9.2, 9.4 | 18, 28 |
+| brusselator-16, 512 | 0.80 | 0.82 | 47, 31 | 223, 126 |
+| nerve, 4,000 | 0.94 | 0.94 | 1,200, 656 | 465, 754 |
+
+At 1e-9, foodweb counts three methods and nerve two: the others took too long. Events and derivatives in both directions gain as much, 0.75 to 0.91.
+
+- **On drug, nerve and brusselator the errors lie far above the tolerance**, with either rule: those of many steps add up. `TRBDF2` is mostly the worst, up to 5,900 times.
+- **At loose tolerances there is little to gain**: 0.92 of the work at 1e-4 and 0.97 at 1e-3. The error at the same tolerance is 1.5 and 2.7 times as large as before.
+- **`TRBDF2` gains nothing**, and has nearly twice the error at the same tolerance.
+- **`KenCarp5` at 1e-9** needs more work on two models, 1.4 times on nerve and 1.2 times on foodweb.
 
 ## When a step is too short
 
@@ -51,7 +77,7 @@ The error estimate of Rodas5 is exactly zero for a term that depends only on the
 
 - In ESDIRK that speed is measured in every stage, for the same reason. On the food web, at 40 saved times and tolerances from 1e-3 to 1e-7, its errors were up to 43 times the tolerance, and now up to 15; in the middle 6.8 before and 2.1 now. It takes up to 16% more instructions at the same tolerance, and fewer evaluations at equal error (0.77 times).
 
-**Open: the transistor amplifier.** Its errors stay above the tolerance with most methods, also with this rule. Largest error at 40 saved times, as a multiple of the tolerance (30 December 2026, also with the earlier version; the reference is Radau IIA at 1e-12):
+**Open: the transistor amplifier.** Its errors stay above the tolerance with most methods, also with this rule. Largest error at 40 saved times, as a multiple of the tolerance (30 December 2026, also with the earlier version, and with the old rule for the step size in ESDIRK; the reference is Radau IIA at 1e-12):
 
 | | 1e-3 | 1e-5 | 1e-7 | 1e-9 |
 |---|---:|---:|---:|---:|
