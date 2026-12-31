@@ -164,6 +164,7 @@ fn decaying() -> u64 {
 
 struct Many {
     y: Vec<f64>,
+    states: Vec<f64>,
     codes: Vec<i32>,
     counters: Vec<usize>,
     recorded: Vec<u64>,
@@ -172,14 +173,19 @@ struct Many {
 /// One solve from 1 at 0 to 1 for each of `p`, with a jump by 1 at 0.5. Recorded: for the derivatives by `p` and by the amount.
 fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
     let count = p.len();
-    let mut m =
-        Many { y: vec![1.0; count], codes: vec![-1; count], counters: vec![0; COUNTERS * count], recorded: vec![0; if record { count } else { 0 }] };
+    let mut m = Many {
+        y: vec![1.0; count],
+        states: vec![7.0; count],
+        codes: vec![-1; count],
+        counters: vec![0; COUNTERS * count],
+        recorded: vec![0; if record { count } else { 0 }],
+    };
     let columns = if record { 2 } else { 0 };
     let (starts, which, ones) = ([0, 1, 1], [0], vec![1.0; 2 * count]);
     let plan_at: Vec<usize> = (0..=count).collect();
     let (stops, none, by_amount) = (vec![0.5; count], vec![usize::MAX; count], vec![if record { 1 } else { usize::MAX }; count]);
     let (zeros, saves) = (vec![0.0; count], vec![1_usize; count]);
-    let (jumps, mut states, mut ends) = (vec![0_usize; count], vec![0.0; count], vec![0.0; count]);
+    let (jumps, mut ends) = (vec![0_usize; count], vec![0.0; count]);
     let method = "bdf";
     // SAFETY: every length is that of its array.
     unsafe {
@@ -190,7 +196,7 @@ fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
             plan_at.as_ptr(), count + 1, stops.as_ptr(), count, jumps.as_ptr(), count, ones.as_ptr(), count, none.as_ptr(), count, by_amount.as_ptr(), count,
             m.y.as_mut_ptr(), count, zeros.as_ptr(), count, ones.as_ptr(), count,
             1e-9, 1e-11, null(), 0, 0.0, 10_000, 5, -1, 0, 0, null(), 0,
-            saves.as_ptr(), count, ones.as_ptr(), count, states.as_mut_ptr(), count, ends.as_mut_ptr(), count,
+            saves.as_ptr(), count, ones.as_ptr(), count, m.states.as_mut_ptr(), count, ends.as_mut_ptr(), count,
             m.counters.as_mut_ptr(), COUNTERS * count, m.codes.as_mut_ptr(), count, m.recorded.as_mut_ptr(), m.recorded.len(),
         );
     }
@@ -212,6 +218,15 @@ fn a_prepared_model_solves_one_and_many() {
         unsafe { bde_model_jumps(handle, which.as_mut_ptr(), which.len(), at.as_mut_ptr(), at.len()) };
         assert_eq!((which, at), (vec![0; p.len()], vec![0.5; p.len()]));
     }
+    assert_eq!(bde_model_free(handle), 1);
+}
+
+#[test]
+fn states_that_a_solve_did_not_come_to_are_nan() {
+    let handle = decaying();
+    let m = solve_all(handle, &[1.0, f64::NAN, 2.0], false);
+    assert_eq!(m.codes.iter().map(|&code| code == 0).collect::<Vec<_>>(), [true, false, true]);
+    assert!(m.states[0] == m.y[0] && m.states[1].is_nan() && m.states[2] == m.y[2]);
     assert_eq!(bde_model_free(handle), 1);
 }
 

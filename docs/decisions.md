@@ -2,6 +2,18 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: results go straight to the caller
+
+Trials on an M1 Pro with `solve_many`, 8 threads. The results have the same bits as before.
+
+| Decision | | Why |
+|---|---|---|
+| Each thread writes its results into the arrays of the caller as soon as a solve is done | | before, all results were held twice, and one thread copied them. 1000 solves of 1000 states at 100 times took 104 of 503 ms for that, and twice the memory |
+| `bde_model_solve` fills the states that a solve did not come to with NaN | *open* | Python did it before for all states, on one thread, which took another 60 ms |
+| A lock for each solve hands out its part of the arrays, in safe Rust | | as fast as pointers in `unsafe` code. One common lock cost 7 % with 100,000 small solves |
+| `solve_in_lanes` gives each system to a function `finish` | *open* | the caller need not hold all models and states until the last solve ends |
+| Outputs are worked out for 2^18 numbers at a time | | that needs no second copy of all states. 2^14 was up to 40 % slower, 2^24 took 11 % longer and 270 MB more. Several Python threads were not faster |
+
 ## 31 December 2026: four systems at once from Python
 
 Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same with and without.

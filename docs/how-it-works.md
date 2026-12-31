@@ -42,7 +42,7 @@ Everything meets in `bde::Problem`, the list of questions that a solver may ask 
 | Rosenbrock, ESDIRK, Radau, explicit | `rosenbrock.rs`, `dirk.rs`, `radau.rs`, `explicit.rs` in `crates/bde/src/` |
 | Where are the coefficients? | `crates/bde/src/*_tableaus.rs`, generated once from the sources in the README |
 | Events and saved times | `crates/bde/src/track.rs`, and [Events](events.md) |
-| Many solves on all cores | `crates/bde/src/batch.rs`; four at once per core: `crates/bde/src/lanes.rs` |
+| Many solves on all cores | `crates/bde/src/batch.rs`; four at once per core: `crates/bde/src/lanes.rs`; where the results go: `crates/capi/src/places.rs` |
 
 ## The linear solver
 

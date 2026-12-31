@@ -8,13 +8,14 @@
 use super::border::{Code, guard, slice, slice_mut};
 use super::dense;
 use super::handles::Handles;
-use super::{COUNTERS, crossing, kept, linear_of, method_of, next_stop, put_mass, tell};
-use solver::{Crossing, Method, Options, Pattern, Problem, Report, Saves, Solved, Start, Status, Stiff, integrate};
-use std::sync::Mutex;
+use super::places::Places;
+use super::{crossing, kept, linear_of, method_of, next_stop, put_mass, tell};
+use solver::{Crossing, Method, Options, Pattern, Problem, Saves, Solved, Start, Status, Stiff, integrate};
+use std::mem;
 
 static MODELS: Handles<Prepared> = Handles::new();
 /// Solves that were recorded, for the way back.
-static RECORDED: Handles<One> = Handles::new();
+static RECORDED: Handles<Recorded> = Handles::new();
 
 /// Code for the entries of a sparse matrix, by columns.
 struct Matrix {
@@ -64,6 +65,7 @@ impl Derivatives {
 /// move together, each at the speed `weights[e]`, for `e` in `starts[j]..starts[j + 1]`. One parameter with weight 1
 /// gives dy/dp. A column without parameters is one by the first state, or by a jump: see `Plan`. `sizes` says how far one can go along each
 /// column before something changes by about its own size, for the error test.
+#[derive(Default)]
 struct Columns {
     starts: Vec<usize>,
     which: Vec<usize>,
@@ -246,6 +248,7 @@ impl Parts {
 
 /// The jumps with known times: when, which and how much, and how many were made. In the direction of the solve.
 /// `by_time` and `by_amount` have for each the column that belongs to its time or amount. No such column: none is wanted.
+#[derive(Default)]
 struct Plan {
     stops: Vec<f64>,
     which: Vec<usize>,
@@ -256,6 +259,7 @@ struct Plan {
 }
 
 /// What changes during a solve.
+#[derive(Default)]
 struct Live {
     /// For sensitivities. `pattern` and `place` are those of df/dp; see `Columns::pattern`.
     wanted: Columns,
@@ -322,14 +326,14 @@ impl Live {
 /// The model of one solve, for the solver. It stops where `live` has jumps left.
 struct Model<'a> {
     parts: &'a Parts,
-    live: &'a mut Live,
+    live: Live,
 }
 
 impl Model<'_> {
     /// Reads the flags from the comparisons at `(t, y)`, except those that an event at this instant has just set.
     /// A comparison can depend on another switch, so this repeats until nothing changes.
     fn read_flags(&mut self, t: f64, y: &[f64]) {
-        let (p, l) = (self.parts, &mut *self.live);
+        let (p, l) = (self.parts, &mut self.live);
         let m = p.at_equal.len();
         if m == 0 {
             return;
@@ -353,7 +357,7 @@ impl Model<'_> {
     }
 
     fn jump(&mut self, which: usize, amount: f64, t: f64, y: &mut [f64]) {
-        let l = &mut *self.live;
+        let l = &mut self.live;
         l.at_jump(t, y, amount);
         self.parts.changes[which].call(&l.x, y);
         l.jumped.push(which);
@@ -363,7 +367,7 @@ impl Model<'_> {
 
     /// Takes the columns through a jump.
     fn through(&mut self, which: usize, amount: f64, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
-        let l = &mut *self.live;
+        let l = &mut self.live;
         l.at_jump(t, y, amount);
         self.parts.slopes.changes[which].through(self.parts.n, &l.x, &l.wanted, shift, columns);
     }
@@ -371,7 +375,7 @@ impl Model<'_> {
     /// The way back through a jump from `y` to `h(t, y, p)`; see `Problem::back_event`. `by_amount` is the column of its amount. The state of
     /// `live` itself does not count, as it is that at the end of the solve. A change reads no flags.
     fn back(&mut self, which: usize, amount: f64, by_amount: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
-        let (p, l) = (self.parts, &mut *self.live);
+        let (p, l) = (self.parts, &mut self.live);
         l.at_jump(t, y, amount);
         let h = &p.slopes.changes[which];
         let old = by.to_vec();
@@ -467,7 +471,7 @@ impl Problem for Model<'_> {
             self.read_flags(t, y);
             return !self.parts.ends[i - self.parts.at_equal.len()];
         }
-        let l = &mut *self.live;
+        let l = &mut self.live;
         if t != l.last {
             l.was.copy_from_slice(&l.x[l.flags..l.x.len() - 1]);
             l.answered.fill(false);
@@ -484,7 +488,7 @@ impl Problem for Model<'_> {
         if i >= self.parts.at_equal.len() {
             return false;
         }
-        let l = &mut *self.live;
+        let l = &mut self.live;
         l.last = f64::NAN;
         let holds = f64::from(above);
         std::mem::replace(&mut l.x[l.flags + i], holds) != holds
@@ -543,7 +547,7 @@ impl Problem for Model<'_> {
     }
 
     fn event_slope(&mut self, i: usize, t: f64, y: &[f64], out: &mut [f64]) {
-        let (n, l, conditions) = (self.parts.n, &mut *self.live, &self.parts.slopes.conditions);
+        let (n, l, conditions) = (self.parts.n, &mut self.live, &self.parts.slopes.conditions);
         out.fill(0.0);
         l.at(t, y);
         let mut by_t = vec![0.0; l.g.len()];
@@ -559,7 +563,7 @@ impl Problem for Model<'_> {
     }
     /// The derivatives of the delay of the next planned jump by the parameters, and 1 in the column of its time.
     fn stop_slope(&mut self, _: f64, out: &mut [f64]) {
-        let (l, next) = (&*self.live, self.live.plan.given);
+        let (l, next) = (&self.live, self.live.plan.given);
         self.parts.slopes.delays[l.plan.which[next]].add_columns(&l.x, &l.wanted, 1, out);
         if let Some(own) = out.get_mut(l.plan.by_time[next]) {
             *own += 1.0;
@@ -598,7 +602,7 @@ impl Problem for Model<'_> {
         out.copy_from_slice(&self.live.x[self.live.flags..][..out.len()]);
     }
     fn recall(&mut self, from: &[f64]) {
-        let l = &mut *self.live;
+        let l = &mut self.live;
         l.x[l.flags..][..from.len()].copy_from_slice(from);
     }
 }
@@ -667,8 +671,8 @@ pub unsafe extern "C" fn bde_model_new(
             slopes: Derivatives::none(),
         };
         let nothing = Plan { stops: vec![], which: vec![], amounts: vec![], by_time: vec![], by_amount: vec![], given: 0 };
-        let mut live = Live::new(&parts, &[], Columns::each(0), nothing);
-        let work = Stiff::new(&Model { parts: &parts, live: &mut live });
+        let live = Live::new(&parts, &[], Columns::each(0), nothing);
+        let work = Stiff::new(&Model { parts: &parts, live });
         MODELS.add(Prepared { work, parts, jumped: vec![], jumped_at: vec![] })
     })
 }
@@ -783,12 +787,41 @@ pub extern "C" fn bde_model_free(handle: u64) -> i32 {
     i32::from(MODELS.free(handle))
 }
 
-/// One solve and what came out. `y` has the columns behind the state, if there are any.
-struct One {
+/// A solve that was recorded: what the way back needs of it.
+struct Recorded {
     live: Live,
-    y: Vec<f64>,
+    /// Without the states, which the caller has.
     saves: Saves,
-    report: Report,
+    /// How many numbers were saved.
+    count: usize,
+}
+
+/// The jumps of a solve, and when they happened.
+type Jumps = (Vec<usize>, Vec<f64>);
+
+impl Places<'_> {
+    /// Fills the place of solve `i`, with NaN for the states that it did not come to. If it is recorded, `RECORDED` keeps the rest.
+    fn fill(&self, i: usize, mut live: Live, solved: Solved) -> Jumps {
+        let Solved { y, report, mut saves } = solved;
+        let place = self.take(i);
+        place.y.copy_from_slice(&y);
+        let count = saves.states.len();
+        let (saved, missed) = place.states.split_at_mut(count);
+        saved.copy_from_slice(&saves.states);
+        missed.fill(f64::NAN);
+        *place.code = tell(&report, place.end, place.counters);
+        place.counters[5] = count / y.len().max(1);
+        place.counters[6] = live.switches;
+        place.counters[7] = live.jumped.len();
+        let jumps = (mem::take(&mut live.jumped), mem::take(&mut live.jumped_at));
+        if let [number] = place.recorded
+            && matches!(report.status, Status::Success | Status::Stopped)
+        {
+            saves.states = vec![];
+            *number = RECORDED.add(Recorded { live, saves, count });
+        }
+        jumps
+    }
 }
 
 /// Does `one(i, work)` for each `i` below `count` on all cores, and returns the results in order. Each thread has a copy of `work`, but a single
@@ -828,38 +861,21 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    /// Solves all, in order, on all cores. `y` has the first states.
-    fn solve_all(&self, y: &[f64], parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> Vec<One> {
+    /// Solves all on all cores, and fills their places. `y` has the first states.
+    fn solve_all(&self, y: &[f64], places: &Places<'_>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> Vec<Jumps> {
         let count = self.t0s.len();
-        let first = |i| part(y, i, y.len() / count).to_vec();
+        let start = |i| self.start(i, part(y, i, y.len() / count).to_vec(), parts);
+        let finish = |i, p: Model<'_>, solved| places.fill(i, p.live, solved);
         // Four at once can have no columns, and cannot be recorded.
         let plain = self.limits.is_empty() && self.column_which.is_empty();
         if plain && solver::use_lanes(method, count, work) {
-            return self.solve_in_lanes(first, parts, o, work);
+            return solver::solve_in_lanes(count, &start, &finish, o, work);
         }
-        on_all_cores(count, work, |i, work| self.solve(i, first(i), parts, method, o, work))
-    }
-
-    /// Solve `i` from the state in `y`.
-    fn solve(&self, i: usize, y: Vec<f64>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> One {
-        let mut live = self.live(i, parts);
-        let Start { mut p, mut y, t0, t1, mut saves } = self.start(i, y, parts, &mut live);
-        let report = integrate(method, &mut p, &mut y, t0, t1, o, work, &mut saves);
-        One { live, y, saves, report }
-    }
-
-    /// The same for all solves, four at once on each core.
-    fn solve_in_lanes(&self, first: impl Fn(usize) -> Vec<f64> + Sync, parts: &Parts, o: Options<'_>, work: &Stiff) -> Vec<One> {
-        let mut lives: Vec<Live> = (0..self.t0s.len()).map(|i| self.live(i, parts)).collect();
-        // Each solve takes its own from here, on any thread.
-        let own: Vec<_> = lives.iter_mut().map(|live| Mutex::new(Some(live))).collect();
-        let start = |i: usize| {
-            let live = own[i].lock().ok().and_then(|mut own| own.take()).expect("each solve starts once");
-            self.start(i, first(i), parts, live)
-        };
-        let all = solver::solve_in_lanes(own.len(), &start, o, work);
-        drop(own);
-        all.into_iter().zip(lives).map(|(Solved { y, saves, report }, live)| One { live, y, saves, report }).collect()
+        on_all_cores(count, work, |i, work| {
+            let Start { mut p, mut y, t0, t1, mut saves } = start(i);
+            let report = integrate(method, &mut p, &mut y, t0, t1, o, work, &mut saves);
+            finish(i, p, Solved { y, report, saves })
+        })
     }
 
     /// What solve `i` changes on its way.
@@ -884,14 +900,14 @@ impl Batch<'_> {
     }
 
     /// Solve `i` before its first step.
-    fn start<'a>(&self, i: usize, y: Vec<f64>, parts: &'a Parts, live: &'a mut Live) -> Start<Model<'a>> {
+    fn start<'a>(&self, i: usize, y: Vec<f64>, parts: &'a Parts) -> Start<Model<'a>> {
         let (t0, t1) = (self.t0s[i], self.t1s[i]);
         let times = &part(self.times, i, self.times.len() / self.t0s.len())[..self.time_counts[i]];
         let mut saves = if self.limits.is_empty() { Saves::at(times) } else { Saves::recorded(times) };
         if let Some(&limit) = self.limits.get(i) {
             saves.tape.limit = (limit > 0).then_some(limit as usize);
         }
-        let mut p = Model { parts, live };
+        let mut p = Model { parts, live: self.live(i, parts) };
         p.read_flags(t0, &y[..parts.n]);
         Start { p, y, t0, t1, saves }
     }
@@ -910,7 +926,7 @@ impl Batch<'_> {
 ///
 /// `linear` is as in `linear_of`, and `library` as in `dense::library`.
 ///
-/// `states` gets the state at each time, also in blocks; those that a solve did not come to stay as they are. `counters` has 9 numbers for each solve:
+/// `states` gets the state at each time, also in blocks, and NaN for those that a solve did not come to: it need not be filled before. `counters` has 9 numbers for each solve:
 /// those of `bde_solve`, with between them how often a switch turned, and how many jumps there were, for `bde_model_jumps`. `codes` gets what `bde_solve`
 /// would return.
 ///
@@ -1018,6 +1034,7 @@ pub unsafe extern "C" fn bde_model_solve(
             }
         };
         let Some(method) = method_of(method) else {
+            states.fill(f64::NAN);
             codes.fill(5);
             return;
         };
@@ -1035,8 +1052,9 @@ pub unsafe extern "C" fn bde_model_solve(
         };
         // SAFETY: the caller promises the numbers, and what is at the addresses.
         let library = unsafe { dense::library(slice(library, library_len)) };
-        let count = codes.len();
-        let (n, width) = (y.len() / count, batch.times.len() / count);
+        // Its place gets the last states.
+        let first = y.to_vec();
+        let places = Places::new(y, states, ends, counters, codes, recorded);
         MODELS.with(handle, |ready| {
             let Prepared { work, parts, jumped, jumped_at } = ready;
             // The first time, for all threads and all later solves.
@@ -1044,22 +1062,9 @@ pub unsafe extern "C" fn bde_model_solve(
             work.set_library(library);
             jumped.clear();
             jumped_at.clear();
-            let all = batch.solve_all(y, parts, method, o, work);
-            // Hand over what came out.
-            for (i, one) in all.into_iter().enumerate() {
-                y[i * n..(i + 1) * n].copy_from_slice(&one.y);
-                let saved = &one.saves.states;
-                states[i * width * n..][..saved.len()].copy_from_slice(saved);
-                let counters = &mut counters[COUNTERS * i..][..COUNTERS];
-                codes[i] = tell(&one.report, &mut ends[i], counters);
-                counters[5] = saved.len() / n.max(1);
-                counters[6] = one.live.switches;
-                counters[7] = one.live.jumped.len();
-                jumped.extend(&one.live.jumped);
-                jumped_at.extend(&one.live.jumped_at);
-                if !recorded.is_empty() && matches!(one.report.status, Status::Success | Status::Stopped) {
-                    recorded[i] = RECORDED.add(one);
-                }
+            for (which, at) in batch.solve_all(&first, &places, parts, method, o, work) {
+                jumped.extend(which);
+                jumped_at.extend(at);
             }
         });
     });
@@ -1124,13 +1129,16 @@ pub unsafe extern "C" fn bde_model_back(
 /// With 1e-14 the errors were the same, and it took 15% longer.
 const EXACT: f64 = 1e-10;
 
-impl One {
+impl Recorded {
     /// Puts the derivatives by the first state in `first`, and those by each column in `gradient`, which starts as zeros.
     fn back(&mut self, parts: &Parts, weights: &[f64], first: &mut [f64], gradient: &mut [f64], work: &mut Stiff) -> bool {
-        let Saves { times, states, tape } = &self.saves;
+        let Saves { times, tape, .. } = &self.saves;
         // An event may have ended the solve before the last times: those have no state, and no weight.
-        let weights = &weights[..states.len()];
-        tape.back(&mut Model { parts, live: &mut self.live }, work, times, weights, EXACT, first, gradient)
+        let weights = &weights[..self.count];
+        let mut p = Model { parts, live: mem::take(&mut self.live) };
+        let done = tape.back(&mut p, work, times, weights, EXACT, first, gradient);
+        self.live = p.live;
+        done
     }
 }
 
