@@ -84,7 +84,7 @@ class _Columns:
         if len(kept) == self._first_state:
             return self, slice(None)
         entries = [e for j in kept for e in range(starts[j], starts[j + 1])]
-        fewer = _Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events, self.first)
+        fewer = _Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events, self._moves, self.first)
         return fewer, [*kept, *range(self._first_state, self.count)]
 
     def for_solver(self, p, y0, schedules, spans):
