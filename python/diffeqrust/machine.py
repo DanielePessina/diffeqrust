@@ -19,11 +19,16 @@ FUNCTIONS = {name: f"llvm.{name}" for name in ("exp", "log", "sin", "cos", "tan"
 class Machine:
     """Code and tables, as they are saved. It holds no addresses: `Loaded` runs it."""
 
-    def __init__(self, trace, loops, size):
+    def __init__(self, trace, loops, size, written=None):
+        """`written`: the class `Written`, if every pass is to be written out."""
         self.size = size
         stored, constants = _places(loops, "stored", len(trace.op)), _places(loops, "const", len(trace.op))
         self.doubles = trace.value[constants >= 0]
         writer = _Writer(size, int(stored.max(initial=-1)) + 1)
+        if written:
+            self.ints = np.zeros(1, np.int32)
+            self.code = _compiled(writer.written(written(loops, stored, constants, size)), level=0)
+            return
         # What is only added to begins at zero. So does what no loop writes, such as an entry that is always zero.
         writer.clear({loop.base for loop in loops if loop.add} | ({"out"} if all(loop.base == "stored" for loop in loops) else set()))
         for loop in loops:
@@ -32,7 +37,7 @@ class Machine:
             targets = [stored[target] if loop.base == "stored" else target for target, _ in loop.statements]
             writer.loop(loop, targets, columns)
         self.ints = np.concatenate([np.zeros(1, np.int64), *writer.ints]).astype(np.int32)
-        self.code = _compiled(writer.finish())
+        self.code = _compiled(str(writer.finish()))
 
 
 def _places(loops, array, count):
@@ -182,6 +187,15 @@ class _Writer:
             value = b.fadd(old, value, flags=SUMS)
         b.store(value, to).set_metadata("alias.scope", self._written)
 
+    def written(self, code):
+        """The text of the module with the pieces of `code`, called one after another."""
+        kinds = [a.type for a in self.function.args]
+        for k in range(len(code.pieces)):
+            self.b.call(ir.Function(self.module, ir.FunctionType(ir.VoidType(), kinds), f"piece{k}"), self.function.args)
+        text = "\n".join(line for line in str(self.finish()).splitlines() if not line.startswith('declare void @"piece'))
+        arguments = "double* %out, double* %x, i32* %ints, double* %const, double* %stored"
+        return "\n".join([text, *sorted(code.functions), *(f"define internal void @piece{k}({arguments}) {{\n{piece}ret void\n}}" for k, piece in enumerate(code.pieces))])
+
     def finish(self):
         """Adds `f`, which finds the tables and memory for the stored values, and `many`, which calls `f` for each row of a matrix."""
         self.b.ret_void()
@@ -280,18 +294,20 @@ def _power(b, base, exponent, of):
     return out
 
 
-def _machine():
+def _machine(level=2):
     """This processor. With the "large" code model, calls of `exp` and `malloc` reach any address: the usual one ends at 128 MB on ARM."""
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
-    return llvm.Target.from_default_triple().create_target_machine(cpu=llvm.get_host_cpu_name(), features=llvm.get_host_cpu_features().flatten(), opt=2, reloc="pic", codemodel="large")
+    return llvm.Target.from_default_triple().create_target_machine(cpu=llvm.get_host_cpu_name(), features=llvm.get_host_cpu_features().flatten(), opt=level, reloc="pic", codemodel="large")
 
 
-def _compiled(module):
-    """The object code of a module, at LLVM's level 2, for this processor."""
-    machine = _machine()
-    parsed = llvm.parse_assembly(str(module))
+def _compiled(text, level=2):
+    """The object code of a module, for this processor. At level 0, LLVM only translates it, which is fast."""
+    machine = _machine(level)
+    parsed = llvm.parse_assembly(text)
     parsed.triple, parsed.data_layout = llvm.get_default_triple(), str(machine.target_data)
+    if level == 0:
+        return machine.emit_object(parsed)
     choices = llvm.create_pipeline_tuning_options(speed_level=2)
     choices.loop_vectorization = choices.slp_vectorization = True
     passes = llvm.create_pass_builder(machine, choices)

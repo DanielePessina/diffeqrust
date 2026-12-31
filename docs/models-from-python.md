@@ -15,6 +15,7 @@ A user writes one Python function. SymEngine derives the formulas and makes mach
 | `reading.py`, `ways.py` | runs the user's functions once; the choice between a formula for each value and loops |
 | `symbols.py`, `formulas.py` | a formula for each value: what NumPy sees instead of numbers; derivatives and machine code |
 | `tape.py`, `arrays.py`, `loops.py`, `along.py`, `machine.py` | loops: [loops.md](loops.md) |
+| `together.py`, `written.py` | the same without loops, for networks: [loops.md](loops.md#networks) |
 | `functions.py` | the functions of a model with their derivatives, made in either way |
 | `cache.py` | compiled code on disk |
 | `shape.py` | how a dictionary of numbers and arrays becomes one long row, and back |

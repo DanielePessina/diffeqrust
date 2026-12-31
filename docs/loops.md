@@ -46,9 +46,40 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 **4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. Others are read from a table. If many terms go to one target, they are added up first and written once. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
 
+If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
+
 **5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
 
 Second derivatives, which Rosenbrock methods need, are more steps on the same tape: `along.py` has one rule for each kind of step.
+
+## Networks
+
+In a network of reactions, each pass reads its numbers from other places, and the sums have many lengths. A loop then spends most of its time on finding its numbers. So such a model gets code without loops (`written.py`), from the same loops as above, in two steps:
+
+**1. What comes together is added up once** (`together.py`). A reaction A + B <-> C changes three amounts, and its two speeds are in all three sums:
+
+```
+da = ... - v1 + v2            s  = v1 - v2
+db = ... - v1 + v2     ->     da = ... - s
+dc = ... + v1 - v2            db = ... - s
+                              dc = ... + s
+```
+
+Large networks have groups of up to a hundred reactions like this. The sums of bcr shrink from 52,364 terms to 37,427, those of the shared sums included.
+
+**2. Every pass is written out.** The place of each number is then part of the code. We write it in pieces of about 300 instructions, and halve long sums, so that the processor adds up both halves at once. LLVM takes seconds to improve such code, but only a tenth of a second to translate it. So it only translates (its level 0), which for this code is as fast.
+
+The rule looks at the places, not at the model: more than half of all passes are in loops that need a table for them. `irregular` in `written.py` has it. A grid, a convolution or a full matrix keep their loops. Functions with more than 60,000 terms keep them too, as the code would not be ready within about half a second: the Jacobian of bcr is one. The rule never looks at the time, so a model gets the same code on every run.
+
+31 December 2026, M1 Pro, one thread, nothing saved on disk. Solves at 1e-9, with their error against an accurate solution:
+
+| | egfr: loops | written out | bcr: loops | written out |
+|---|---:|---:|---:|---:|
+| Ready | 0.35 s | 0.35 s | 0.81 s | 1.23 s |
+| one f | 6.7 us | 1.5 us | 37 us | 9.4 us |
+| one df/dy | 15 us | 2.2 us | 79 us | keeps its loops |
+| Tsit5 | 15.6 ms, 4.3e-10 | 3.4 ms, 4.3e-10 | | |
+| BDF | 8.2 ms, 9.3e-9 | 5.1 ms, 9.3e-9 | 7.0 s, 1.8e-7 | 6.0 s, 2.1e-7 |
 
 ## When there are loops
 
@@ -57,7 +88,7 @@ The choice is in one place, `read` in `ways.py`. A *step* is a product, an `exp`
 | Model, with `compile="auto"` | What it gets |
 |---|---|
 | Up to 2,000 steps | SymEngine with `"optimized"`: a formula for each value. Ready soon, and fast to run |
-| More, and at least 8 passes for each loop | loops |
+| More, and at least 8 passes for each loop | loops, written out if they read here and there: [Networks](#networks) |
 | More, but hardly any formula occurs twice | a formula for each value: `"optimized"` up to 5,000 steps, `"quick"` above |
 | Something that loops cannot do | a formula for each value: `"optimized"` if it is small, otherwise `"quick"` |
 
@@ -82,6 +113,4 @@ If only a derivative passes a limit, only that function is made in the other way
 
 ## Checks
 
-`python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
-
-For a large network of reactions, `compile="optimized"` takes long to prepare, but can solve somewhat faster than loops. That can pay if you solve it very often.
+`python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.

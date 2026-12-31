@@ -68,7 +68,7 @@ Forwards costs more with each parameter, backwards hardly. More: [Sensitivities]
 ## From Python
 
 1. `symbols.py` calls the user's function once, with symbols instead of numbers. That gives formulas.
-2. `formulas.py` derives the Jacobian and the other derivatives, and makes machine code in memory. Both are done by SymEngine.
+2. `formulas.py` derives the Jacobian and the other derivatives, and makes machine code in memory. Both are done by SymEngine. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks. See [loops.md](loops.md).
 3. `_core.py` passes the addresses of that code to the Rust library, `libbde`.
 4. `crates/capi/src/prepared.rs` makes a `bde::Problem` of them. The solver then runs without going back to Python.
 

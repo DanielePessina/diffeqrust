@@ -1,7 +1,7 @@
 """The two ways from a user's functions to machine code, and the choice between them.
 
 `BySymbols`: a formula for each value, by SymEngine. The code has no loops. That is best for small models, but takes long for large ones.
-`ByLoops`: equal formulas become one loop. See docs/loops.md.
+`ByLoops`: equal formulas become one loop, or for networks long code without loops. See docs/loops.md.
 """
 import warnings
 

@@ -97,6 +97,32 @@ class Trace:
             todo = todo[~ready]
         return levels
 
+    def extend(self, steps, owner, term):
+        """Puts new rows behind the others, (op, a, b, value) for each, and gives all sums new terms. What nobody needs then is `inner`."""
+        op, a, b, value = zip(*steps)
+        none, count = np.full(len(steps), -1), len(self.op)
+        add = lambda column, more: np.append(column, np.array(more, column.dtype))
+        self.op, self.a, self.b, self.c, self.value = add(self.op, op), add(self.a, a), add(self.b, b), add(self.c, none), add(self.value, value)
+        self.origin, self.piece, self.single = add(self.origin, none), add(self.piece, none), add(self.single, none == -1)
+        order = np.lexsort((term, owner))
+        self.owner, self.term = owner[order], term[order]
+        self.first = np.searchsorted(self.owner, np.arange(len(self.op) + 1))
+        self.inner = ~self._reached()
+        kept = ~self.inner[self.owner]
+        self.owner, self.term = self.owner[kept], self.term[kept]
+        self.first = np.searchsorted(self.owner, np.arange(len(self.op) + 1))
+        self.levels = self._levels()
+
+    def _reached(self):
+        """The rows that the results need."""
+        reached, now = np.zeros(len(self.op) + 1, bool), np.unique(self.out)
+        while len(now):
+            reached[now] = True
+            sums, rest = now[self.op[now] == T.SUM], now[self.op[now] > T.SUM]
+            read = np.concatenate([self.terms_of(sums)[0], self.a[rest], self.b[rest], self.c[rest]])
+            now = np.unique(read[(read >= 0) & ~reached[read]])
+        return reached[:-1]
+
     def terms_of(self, rows):
         """All terms of these sums, one sum after another, and the place in `rows` that each belongs to."""
         counts = self.first[rows + 1] - self.first[rows]
@@ -272,10 +298,16 @@ def _uses(t):
     return np.bincount(np.concatenate([own, t.term, t.out]) + 1, minlength=len(t.op) + 1)[1:]
 
 
-def values(t):
-    """The loops for the results themselves. What is read more than once is stored."""
-    numbers = (t.op > T.SUM) & ~np.isin(t.op, T.CONDITIONS)
-    stored = (t.op == T.SUM) | numbers & _whole_steps(t, numbers & (_uses(t) > 1))
+def values(t, written=False):
+    """The loops for the results themselves. What is read more than once is stored. For code that is written out, `-x` is not, but then `x` is:
+    a sum can subtract it."""
+    numbers, uses = (t.op > T.SUM) & ~np.isin(t.op, T.CONDITIONS), _uses(t)
+    if written:
+        minus = t.op == T.NEG
+        uses[t.a[minus & (uses > 1)]] += 1
+        stored = (t.op == T.SUM) | numbers & ~minus & (uses > 1)
+    else:
+        stored = (t.op == T.SUM) | numbers & _whole_steps(t, numbers & (uses > 1))
     view = View(t, stored)
     needed = np.concatenate([np.empty(0, np.int64), *(rows[stored[rows]] for rows in t.levels[1:])])
     loops = _storing(view, np.sort(needed))

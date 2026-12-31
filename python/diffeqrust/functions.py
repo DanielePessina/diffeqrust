@@ -1,4 +1,5 @@
 """The functions of a model as machine code, with their derivatives: from a formula for each value, or from loops."""
+from copy import copy
 from functools import cached_property
 
 import numpy as np
@@ -8,6 +9,8 @@ from . import cache
 from .formulas import Code, Derivatives
 from .loops import Slopes, Trace, values, written_out
 from .machine import Loaded, Machine
+from .together import share_sums
+from .written import Written, irregular, short
 from .symbols import symbols
 from .tape import NoLoops
 
@@ -71,6 +74,17 @@ class Function:
         return Function(self._model, [se.Add(*some) for some in terms], more=[*k, *tau])
 
 
+def _values(trace, size):
+    """The code for the results of a trace: loops, or every pass written out if it reads here and there, as in a network."""
+    loops = values(trace)
+    if not irregular(loops):
+        return Machine(trace, loops, size)
+    trace = copy(trace)
+    share_sums(trace)
+    loops = values(trace, written=True)
+    return Machine(trace, loops, size, Written) if short(loops) else Machine(trace, values(trace), size)
+
+
 class LoopFunction(Function):
     """The same from the steps on a tape: `out` has the rows of its values. What cannot be done with loops is done with formulas."""
 
@@ -85,7 +99,7 @@ class LoopFunction(Function):
     @cached_property
     def code(self):
         try:
-            return Loaded(cache.kept(self._key("values"), lambda: Machine(self._trace, values(self._trace), len(self._out))))
+            return Loaded(cache.kept(self._key("values"), lambda: _values(self._trace, len(self._out))))
         except NoLoops as why:
             self._way.warn(why)
             return Code([*self._model._inputs, *self._more], self.formulas)
@@ -97,7 +111,8 @@ class LoopFunction(Function):
         """The code and the pattern of derivatives by `count` inputs, the first of which is at `first`."""
         def make():
             slopes = Slopes(self._trace, first, count, always, dense)
-            return Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1])), slopes.pattern
+            written = Written if irregular(slopes.loops) and short(slopes.loops) else None
+            return Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1]), written), slopes.pattern
 
         machine, pattern = cache.kept(self._key("slopes", first, count, list(always), dense), make)
         return Loaded(machine), pattern

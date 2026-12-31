@@ -27,6 +27,18 @@ Trials on an M1 Pro, one thread. Work is counted in instructions of the processo
 | BDF and Radau5 have loops of their own for up to 8 states too, by `for_size!` | | BDF takes 5 to 13 % fewer instructions there, Radau5 2 to 3 %, for the same steps |
 | `Track::defect` gets the exact slope of the polynomial from each method, and no longer estimates it from four states | | less work: with it, BDF takes 1 to 5 % fewer instructions on larger models too. The estimate was not exact for BDF of order 5 and for Rodas6P, so their steps change a little, by up to 2 % |
 
+## 31 December 2026: fast networks
+
+Trials on an M1 Pro, one thread. No public name is new. What was measured: [loops.md](loops.md#networks).
+
+| Decision | | Why |
+|---|---|---|
+| With `compile="auto"`, large models that read here and there, such as networks, get code with every pass written out. This replaces two rows below, on `compile="auto"` for explicit methods | *open* | egfr with Tsit5: 3.4 ms instead of 15.6, ready as soon as before |
+| The rule looks at the places that the loops read: more than half of the passes need a table | *open* | grids and full matrices keep their loops, and no model is known by its name |
+| Above 60,000 terms a function keeps its loops: `MOST` in `written.py`. That is the Jacobian of bcr, but not its `f` | *open* | the limit for being ready later was 0.5 s. bcr takes 0.4 s more. Written out, its Jacobian would take 30 us instead of 80, but another second to prepare |
+| We write LLVM's language ourselves, and LLVM translates it at level 0 | | level 1 takes fifty times as long for the same speed |
+| Terms that always come together are added up first, only in such models | | a third fewer terms in bcr. The last digits change, as the sums have another order |
+
 ## 31 December 2026: cheaper steps
 
 Trials on an M1 Pro, one thread.
