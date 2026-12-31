@@ -55,7 +55,9 @@ Trials on an M1 Pro, one thread.
 
 | Decision | | Why |
 |---|---|---|
-| `BDF(linear=...)` is `"auto"`, `"lu"`, `"gmres"` or `"own"`. In Rust `Options.linear` is `LinearSolver::Auto`, `Lu` or `Gmres` | *open* | one option says who solves the linear equations. `"own"` keeps its meaning: as `"auto"`, without Accelerate |
+| `BDF(linear_solver=...)` is `"auto"`, `"lu"` or `"gmres"`. In Rust `Options.linear` is `LinearSolver::Auto`, `Lu` or `Gmres` | | one option says how the linear equations are solved. It was `linear` at first, which did not say linear what |
+| `accelerate=False` turns Apple's library off, for all implicit methods | | it was `linear="own"`, and nobody could guess what that meant |
+| `r.stats["condition_changes"]` counts how often a condition in the model changed side | | it was `switches`, which could also mean events, or a change of the method |
 | The default is `"auto"`, so models of 100 states and more now often go without factors | *open* | faster on most of the models, and slower on none: [gmres.md](gmres.md) |
 | `r.stats["products"]` counts the products by the Jacobian, `Report.products` in Rust | *open* | shows whether GMRES was used |
 | The rule counts operations, not seconds | | the same solve gives the same digits every time |

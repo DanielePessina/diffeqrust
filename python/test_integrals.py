@@ -58,7 +58,7 @@ def test_an_area_and_the_time_above_a_limit(method):
 
 def test_only_a_switch_inside_an_integral_stops_the_solver():
     states = lambda outputs: Model(lambda t, y, p: {"x": -y.x}, {"x": 1.0}, {"a": 0.5}, outputs=outputs)
-    count = lambda outputs: states(outputs).solve([0, 3]).stats["switches"]
+    count = lambda outputs: states(outputs).solve([0, 3]).stats["condition_changes"]
     inside = lambda t, y, p: {"a": integral(np.where(y.x > p.a, 1.0, 0.0)), "b": np.where(y.x > 0.7, 1.0, 0.0), "c": np.where(y.x > 0.2, 1.0, 0.0)}
     assert count(inside) == 1 and count(lambda t, y, p: np.where(y.x > p.a, 1.0, 0.0)) == 0
     assert count(lambda t, y, p: integral(safe_where(y.x > p.a, 1.0, 0.0))) == 0

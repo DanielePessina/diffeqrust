@@ -54,7 +54,7 @@ def test_a_pulse_in_fujita_ends_at_its_instant(problems):
     first = model.solve([0, 60], {**p, "EGF_end": 1e4}, **options)
     second = model.solve([60, 61, 600], {**p, "EGF_0": 0.0}, start=end(first), **options)
     np.testing.assert_allclose(table(whole)[1:], table(second), rtol=1e-6, atol=1e-6)
-    assert whole.stats["switches"] == 1
+    assert whole.stats["condition_changes"] == 1
 
 
 HEAD = '<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4"><model id="m">'

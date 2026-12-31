@@ -106,7 +106,7 @@ def test_a_switch_that_the_state_causes():
     p, times = [1.0, 2.0, 0.5], np.array([0.0, 0.5, 2.0])
     exact = lambda q: np.where(3 - q[1] * times > q[0], 3 - q[1] * times, q[0] - q[2] * (times - (3 - q[0]) / q[1]))
     r = m.solve(times, p, sensitivities=True, **TIGHT)
-    assert r.stats["switches"] == 1
+    assert r.stats["condition_changes"] == 1
     np.testing.assert_allclose(by_p(r)[:, 0], changes(exact, p), atol=1e-7)
 
 

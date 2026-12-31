@@ -33,7 +33,7 @@ def test_doses_and_an_infusion(method):
     times = np.linspace(0, 20, 41)
     r = DRUG.solve(times, GIVEN, schedule={"dose": DOSES}, **tight(method))
     np.testing.assert_allclose(table(r), drug_by_hand(times, DOSES, **GIVEN), atol=2e-5)
-    assert r.event_times["dose"].tolist() == [0.25, 6.25, 12.25] and r.stats["switches"] == 1
+    assert r.event_times["dose"].tolist() == [0.25, 6.25, 12.25] and r.stats["condition_changes"] == 1
 
 
 def test_another_schedule_and_none_with_the_same_model():
@@ -79,7 +79,7 @@ def test_switches_in_the_state(method):
     m = Model(lambda t, y, p: {"x": np.where(y.x <= 1, 2.0, 0.5), "y": np.where(y.y > 0, 3.0, 1.0)}, {"x": 0.0, "y": 0.0})
     r = m.solve([0, 0.25, 0.5, 2.5], **tight(method))
     np.testing.assert_allclose(table(r), [[0, 0], [0.5, 0.75], [1, 1.5], [2, 7.5]], atol=1e-7)
-    assert r.stats["switches"] == 1
+    assert r.stats["condition_changes"] == 1
 
 
 @each([BDF, Rodas5P, Radau5, KenCarp4])
@@ -118,7 +118,7 @@ def test_short_pulse_is_not_missed():
 
 def test_no_stop_for_safe_where_or_a_maximum():
     m = Model(lambda t, y, p: {"x": np.cos(t), "y": safe_where(y.x > 0, np.sqrt(np.maximum(y.x, 1e-300)), 0.0) + abs(y.x)}, {"x": 0.0, "y": 0.0})
-    assert m.solve([0, 10]).stats["switches"] == 0 and m.conditions.formulas == []
+    assert m.solve([0, 10]).stats["condition_changes"] == 0 and m.conditions.formulas == []
     assert safe_where(np.float64(0.0) > 0, np.log(np.float64(1.0)), 7.0) == 7.0
     # A comparison of parameters is the same for the whole solve.
     fixed = Model(lambda t, y, p: {"x": np.where(p.k > 1, 1.0, 2.0)}, {"x": 0.0}, {"k": 1.0})

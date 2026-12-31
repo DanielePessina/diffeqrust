@@ -5,9 +5,9 @@ BDF solves systems `(I - c J) x = b` in every step. The sparse LU makes factors 
 BDF uses both, and chooses while it solves:
 
 ```python
-model.solve(t, solver=BDF())                  # whichever takes less work
-model.solve(t, solver=BDF(linear="lu"))       # always LU
-model.solve(t, solver=BDF(linear="gmres"))    # always GMRES
+model.solve(t, solver=BDF())                         # whichever takes less work
+model.solve(t, solver=BDF(linear_solver="lu"))       # always LU
+model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 ```
 
 `r.stats["products"]` says how many products there were, and `r.stats["factorisations"]` how many factors.

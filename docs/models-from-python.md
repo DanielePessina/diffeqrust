@@ -258,6 +258,6 @@ A slope that really is infinite, such as that of `sqrt(x)` at 0, is reported wit
 
 ## Known difficulties
 
-- **Conditions that hover around zero** make many stops. `safe_where` avoids it, and `r.stats["switches"]` counts them. A formula that leads back over its own switch ends with "too many steps".
+- **Conditions that hover around zero** make many stops. `safe_where` avoids it, and `r.stats["condition_changes"]` counts them. A formula that leads back over its own switch ends with "too many steps".
 - **Slightly negative concentrations** make `x^2.5` NaN. The solver then takes a smaller step.
 - **`exp` of a large number** can make a derivative NaN although the formula is finite: `1 / (1 + exp(-x))` at `x = -800`.

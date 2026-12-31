@@ -187,7 +187,7 @@ TIMES = np.linspace(0, 6, 13)
 @each([BDF, Rodas5P])
 def test_solves_and_sensitivities(both, method):
     mine, right = (m.solve(TIMES, schedule=PLAN, sensitivities=True, **tight(method)) for m in both)
-    assert mine.stats["switches"] == right.stats["switches"] > 0
+    assert mine.stats["condition_changes"] == right.stats["condition_changes"] > 0
     for what in ("y", "outputs"):
         np.testing.assert_allclose(table(mine, what), table(right, what), atol=1e-7)
         np.testing.assert_allclose(by_p(mine, what), by_p(right, what), atol=1e-6)

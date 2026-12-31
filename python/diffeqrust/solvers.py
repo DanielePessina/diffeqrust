@@ -39,16 +39,15 @@ class Solver:
 class _Implicit(Solver):
     """Methods that solve linear equations in every step.
 
-    linear  Who eliminates the large full blocks of the matrix. "auto": Apple's Accelerate on a Mac, where a block is large enough
-            to be faster there. "own": always our own code, for the same rounding on every computer.
+    accelerate  Whether Apple's Accelerate library may work on large full blocks of the matrix, on a Mac, where it is faster.
+                False: only our own code, for the same rounding on every computer.
     """
-    linear: str = "auto"
-    ways: ClassVar[tuple] = ("auto", "own")  # What `linear` can be.
+    accelerate: bool = True
 
     def __post_init__(self):
         super().__post_init__()
-        if self.linear not in self.ways:
-            raise ValueError(f"{type(self).__name__}: linear is one of {', '.join(map(repr, self.ways))}, not {self.linear!r}")
+        if not isinstance(self.accelerate, bool):
+            raise ValueError(f"{type(self).__name__}: accelerate is True or False, not {self.accelerate!r}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,12 +71,18 @@ class _KeepsJacobian(_Implicit):
 class BDF(_KeepsJacobian):
     """Backward differences of order 1 to 5: for stiff models of any size.
 
-    linear  Who solves the linear equations. "auto": elimination (LU) or GMRES, whichever takes less work; that can change during a solve. GMRES makes no factors,
-            only products by the Jacobian, which is often faster for 100 states and more. "lu" and "gmres": always that one, but models with
-            a `balance` or a mass matrix, derivatives, and an infinite `atol` always use LU. "own": as "auto", but without Accelerate.
+    linear_solver  How the linear equations of each step are solved. "auto": elimination (LU) or GMRES, whichever takes less work; that can
+                   change during a solve. GMRES makes no factors, only products by the Jacobian, which is often faster for 100 states and
+                   more. "lu" and "gmres": always that one, but models with a `balance` or a mass matrix, derivatives, and an infinite
+                   `atol` always use LU.
     """
+    linear_solver: str = "auto"
     code = "bdf"
-    ways = ("auto", "own", "lu", "gmres")
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.linear_solver not in ("auto", "lu", "gmres"):
+            raise ValueError(f"BDF: linear_solver is one of 'auto', 'lu', 'gmres', not {self.linear_solver!r}")
 
 
 @dataclass(frozen=True, kw_only=True)

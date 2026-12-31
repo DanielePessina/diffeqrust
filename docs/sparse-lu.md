@@ -13,7 +13,7 @@ The papers are named at the top of each file.
 ## Special cases
 
 - **Up to 6 states**, looking for zeros takes longer than computing with them: the matrix is one full block, with short code of its own (`tiny.rs`).
-- **Large blocks** can go to a LAPACK on the computer: `Factors.factor_with` hands them to a `Library`, which does the steps of the trait `FullBlocks` (`library.rs`). From Python on a Mac that is Apple's Accelerate. `BDF(linear="own")` keeps everything in our code.
+- **Large blocks** can go to a LAPACK on the computer: `Factors.factor_with` hands them to a `Library`, which does the steps of the trait `FullBlocks` (`library.rs`). From Python on a Mac that is Apple's Accelerate. `BDF(accelerate=False)` keeps everything in our code.
 - **Four matrices at once** (`batch.rs`), one in each lane of a SIMD register, for batches with Rodas5P.
 - **Complex matrices** (`complex.rs`) for Radau, **eight right sides at once** (`many.rs`) for sensitivities, and the **transposed matrix** (`transpose.rs`) for going backwards.
 

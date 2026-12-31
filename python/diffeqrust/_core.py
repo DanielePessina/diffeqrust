@@ -78,7 +78,7 @@ lib.bde_last_trap_code.restype = ctypes.c_int32
 lib.bde_last_trap_msg.restype = ctypes.c_char_p
 
 STOPPED = 8
-COUNTERS = {"evals": 0, "accepted": 1, "rejected": 2, "jacobians": 3, "factorisations": 4, "switches": 6, "products": 8}  # And their places.
+COUNTERS = {"evals": 0, "accepted": 1, "rejected": 2, "jacobians": 3, "factorisations": 4, "condition_changes": 6, "products": 8}  # And their places.
 PLACES = 9
 _STATUS = {
     2: "too many steps",
@@ -130,18 +130,18 @@ _OWN, _LIBRARY = np.empty(0, np.uint64), np.array([_LARGE, *_LAPACK] if _LAPACK 
 
 
 def dense(solver):
-    """Who eliminates the large blocks of the matrix: see `linear` in `solvers.py`."""
-    return _OWN if getattr(solver, "linear", "own") == "own" else _LIBRARY
+    """Who eliminates the large blocks of the matrix: see `accelerate` in `solvers.py`."""
+    return _LIBRARY if getattr(solver, "accelerate", False) else _OWN
 
 
-_LINEAR = {"lu": 1, "gmres": 2}  # As the library calls them; with all others, it decides.
+_LINEAR = {"lu": 1, "gmres": 2}  # As the library calls them; with "auto", it decides.
 
 
 def options(solver, tolerances, before):
     """The arguments that say how to solve. `tolerances` are one number, and one for each state or none."""
     atol, atols = tolerances
     keep = getattr(solver, "keep_jacobian", None)
-    return solver.rtol, atol, *arrays(atols), 0.0 if solver.max_step == np.inf else solver.max_step, solver.max_steps, -1 if keep is None else keep, before, _LINEAR.get(getattr(solver, "linear", None), 0), *arrays(dense(solver))
+    return solver.rtol, atol, *arrays(atols), 0.0 if solver.max_step == np.inf else solver.max_step, solver.max_steps, -1 if keep is None else keep, before, _LINEAR.get(getattr(solver, "linear_solver", None), 0), *arrays(dense(solver))
 
 
 def failed(code):

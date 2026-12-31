@@ -44,7 +44,7 @@ Every solve gives a `Solution`, whether it is one solve or thousands.
 | `r.ok`, `r.error` | whether the solve worked, and if not, why |
 | `r.stopped` | whether an event ended the solve |
 | `r.t_end`, `r.y_end` | where it ended, and the state there. A next solve can start with them |
-| `r.stats` | a dictionary: `accepted` and `rejected` steps, `evals` of the equations, `jacobians`, `factorisations`, `products`, `switches` |
+| `r.stats` | a dictionary: `accepted` and `rejected` steps, `evals` of the equations, `jacobians`, `factorisations`, `products`, and `condition_changes`: how often an `np.where` or a comparison in the model changed side |
 | `r.to_pandas()` | a table with a row for each time. Needs pandas |
 
 At the time of a dose, the results hold the value just **after** it. `at_events="before"` gives the one before.
@@ -66,9 +66,9 @@ model.solve(t, solver=Rodas5P())
 - All methods take `rtol`, `atol`, `max_step` and `max_steps`. An option that belongs to one method is only there. A wrong option is an error in the line that has it.
 - `max_steps` is 100,000 if you do not set it, and `max_step` has no limit.
 - `Tsit5`, `Dopri5` and `Bs3` are explicit: for models that are not stiff. In stiff ones they end with "too many steps". They do all that the others do, except models with a `balance`.
-- On a Mac, the implicit methods let Apple's Accelerate do large full blocks of their matrix. `BDF(linear="own")` keeps everything in our code, which rounds the same way on every computer.
+- On a Mac, the implicit methods let Apple's Accelerate do large full blocks of their matrix. `BDF(accelerate=False)` keeps everything in our code, which rounds the same way on every computer.
 - `atol` can differ by state: `atol={"blood": 1e-6}`. States that it does not name have 1e-9.
-- `BDF` solves its linear equations by elimination (LU) or by GMRES, whichever takes less work. `BDF(linear="lu")` and `BDF(linear="gmres")` choose one. Models with a `balance` or a mass matrix, derivatives, and an infinite `atol` always use LU. `r.stats["products"]` is above 0 where GMRES was used. More: [LU or GMRES](gmres.md).
+- `BDF` solves its linear equations by elimination (LU) or by GMRES, whichever takes less work. `BDF(linear_solver="lu")` and `BDF(linear_solver="gmres")` choose one. Models with a `balance` or a mass matrix, derivatives, and an infinite `atol` always use LU. `r.stats["products"]` is above 0 where GMRES was used. More: [LU or GMRES](gmres.md).
 - `BDF` and the ESDIRK methods can use the same Jacobian for several steps: `BDF(keep_jacobian=50)`. Without it, the solver decides. When that helps: [Keeping a Jacobian](jacobian-reuse.md).
 - Something that a method cannot do, such as a `balance` with `Rosenbrock23`, is an error before the solve starts.
 

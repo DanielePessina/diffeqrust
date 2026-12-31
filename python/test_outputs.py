@@ -34,7 +34,7 @@ def test_outputs_and_their_sensitivities():
     some = MODEL.solve(TIMES, GIVEN, schedule={"dose": DOSES}, sensitivities=["fraction", "ke"], **TIGHT)
     np.testing.assert_allclose(by_p(some, "outputs"), exact[:, :, [1, 4]], atol=3e-6)
     # They cost the solver nothing: it does not know of them. An `np.where` in them makes no stop.
-    assert r.stats["switches"] == 1
+    assert r.stats["condition_changes"] == 1
     assert MODEL.solve(TIMES, GIVEN).sensitivities is None
 
 

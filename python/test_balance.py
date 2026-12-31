@@ -54,7 +54,7 @@ PLAN = [(0.0, 2.0), (5.0, 6.0)]
 def test_doses_and_a_switch_against_scipy(method):
     r = DRUG.solve(T, GIVEN, schedule={"dose": PLAN}, **tight(method))
     np.testing.assert_allclose(table(r), by_scipy(T, PLAN, P), atol=2e-5)
-    assert r.stats["switches"] == 1
+    assert r.stats["condition_changes"] == 1
     # What always has to hold does, also right after a dose and at the end.
     assert max(abs(DRUG.f(t, y, P)[1]) for t, y in zip([*T, r.t_end], [*table(r), end(r)])) < 1e-5
 
