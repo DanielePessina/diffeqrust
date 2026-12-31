@@ -57,7 +57,7 @@ def body(t, y, p):
 
 ### Many solves
 
-- Each result is that of `solve`, to the last bit. All solves have the same output times.
+- Each result is that of `solve`, to the last bit. Only `Rodas5P` differs in the rounding: from 64 solves on, each core solves four systems at once. All solves have the same output times.
 - What has the same size for every solve is stacked in one array. The times of events differ in number, so `r.event_times.dose` is a list with one array for each solve.
 - All parameters can also be one row of numbers, or a table of solves x parameters.
 - A solve that fails has NaN from where it ended, and so has one that an event ended early.

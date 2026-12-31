@@ -22,6 +22,16 @@ Trials on an M1 Pro, import included, nothing on disk. No public name is new, an
 | A thread that goes from an explicit to an implicit method gets a new solver, with the Jacobian | | the first one stays as it was made, and Rust needs no way to add one |
 | Functions whose values are all numbers, as in most starts, are answered by NumPy: `Numbers`. They get machine code only if the solver calls them, as for an event that sets numbers | | the start of a grid of 128 by 128 took a fifth of a second to compile. With BDF, that model takes 1.07 instead of 1.32 s |
 | A Jacobian without entries does get code | | the solver takes a missing one as "take differences", and then gives no derivatives |
+## 31 December 2026: four systems at once from Python
+
+Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same with and without.
+
+| Decision | | Why |
+|---|---|---|
+| From 64 solves on, `solve_many` and `Simulator` take four systems at once with Rodas5P, as `solve_batch` in Rust. No option | *open* | 256 solves on one thread take 0.40 to 0.67 of the time on five small models, and 64 solves of `brusselator-16`, with 512 states, 0.64. A single solve has nothing to share |
+| The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
+| Not if a full block of the LU has more than 100 columns | *open* | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
+| Not with sensitivities or `record=True` | | lanes have no columns and no tape |
 
 ## 31 December 2026: documentation for the public
 
