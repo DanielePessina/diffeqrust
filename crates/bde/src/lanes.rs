@@ -89,14 +89,15 @@ pub(crate) fn put_quad(a: &mut [f64], i: usize, x: F64x4) {
     x.store(a, 4 * i);
 }
 
-/// Solves the systems that `next` hands out until there are none left.
-pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send>(
+/// Solves the systems that `next` hands out until there are none left. Returns what `finish` makes of each, see `solve_in_lanes`.
+pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
     count: usize,
     start: &(impl Fn(usize) -> Start<P> + Sync),
+    finish: &(impl Fn(usize, P, Solved) -> T + Sync),
     o: Options<'_>,
     planned: &Stiff,
     next: &AtomicUsize,
-) -> Vec<(usize, Solved)> {
+) -> Vec<(usize, T)> {
     // Memory for the four lanes, and for what can be used again.
     let mut four = Four::new::<M>(&planned.linear);
     // No columns.
@@ -120,12 +121,12 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send>(
                 // A system with columns for sensitivities is solved alone.
                 if y.len() != w.linear.n {
                     let report = rosenbrock::<M, P>(&mut p, &mut y, t0, t1, o, &mut w, &mut saves);
-                    done.push((i, Solved { y, report, saves }));
+                    done.push((i, finish(i, p, Solved { y, report, saves })));
                     continue;
                 }
                 // This one cannot start: report that, and take another.
                 if let Some(status) = refusal::<M>(&w.linear, &y, t0, t1, o) {
-                    done.push((i, Solved { y, report: Report::new(status, t0), saves }));
+                    done.push((i, finish(i, p, Solved { y, report: Report::new(status, t0), saves })));
                     continue;
                 }
                 let g = Progress::new::<M, P>(&mut p, &y, t0, t1, o, &mut w, &mut saves);
@@ -138,7 +139,7 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send>(
                 // The last lane, which is not prepared yet, moves here.
                 let Lane { i, mut p, mut y, mut g, mut w, mut saves, .. } = lanes.swap_remove(m);
                 let report = g.finish(&mut none, &mut p, &mut y, o, &mut w, &mut saves);
-                done.push((i, Solved { y, report, saves }));
+                done.push((i, finish(i, p, Solved { y, report, saves })));
                 spare.push(w);
             }
         }

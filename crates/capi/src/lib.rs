@@ -6,6 +6,7 @@
 mod border;
 mod dense;
 mod handles;
+mod places;
 mod prepared;
 #[cfg(test)]
 mod tests;

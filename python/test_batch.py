@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, add, balance, model
+from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, Tsit5, add, balance, model
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand
@@ -57,6 +57,65 @@ def test_four_at_once_with_times_of_their_own():
     sim = model.simulator([Experiment(np.linspace(0, end, 2 + end)) for end in ends], ["k"], solver=Rodas5P(rtol=1e-9, atol=1e-12))
     want = np.concatenate([np.exp(-0.7 * np.linspace(0, end, 2 + end)) for end in ends])
     np.testing.assert_allclose(sim.values([0.7]), want, rtol=1e-7)
+
+
+@pytest.fixture
+def used_memory(monkeypatch):
+    """New arrays have old numbers in them, so that one which nobody fills would show."""
+    empty = np.empty
+
+    def used(*shape, **options):
+        out = empty(*shape, **options)
+        out.fill(7)
+        return out
+
+    monkeypatch.setattr(np, "empty", used)
+
+
+# Of three solves in a row, one comes to the end, an event ends the next one at t = 5/9, and the state of the last is infinite at t = 1/3.
+GROWS = Model(lambda t, y, p: {"x": p.k * y.x**2, "s": p.s}, {"x": 1.0, "s": 0.0}, {"k": 0.1, "s": 0.0},
+              events={"full": Event(lambda t, y, p: {}, when=lambda t, y, p: y.s - 1, stop=True)}, outputs=lambda t, y, p: {"k_x": p.k * y.x})
+RATES, GROWN = np.array([[0.1, 0.0], [0.1, 1.8], [3.0, 0.0]]), np.linspace(0, 1, 9)
+
+
+@pytest.mark.parametrize("method", [BDF, Rodas5P, Tsit5])
+@pytest.mark.parametrize("count", [6, 99])  # With and without four at once.
+def test_nan_from_where_a_solve_ended(method, count, used_memory):
+    kind = np.arange(count) % 3
+    r = GROWS.solve_many(GROWN, RATES[kind], solver=method(rtol=1e-8, atol=1e-8))
+    assert np.array_equal(r.ok, kind != 2) and np.array_equal(r.stopped, kind == 1)
+    came = GROWN <= np.array([1.0, 5 / 9, 1 / 3])[kind][:, None]
+    k = RATES[kind, 0][:, None]
+    with np.errstate(divide="ignore"):
+        x = np.where(came, 1 / (1 - k * GROWN), np.nan)
+    # Just before the state is infinite, its error is large.
+    np.testing.assert_allclose(r.y.x, x, rtol=1e-5)
+    np.testing.assert_allclose(r.outputs.k_x, k * x, rtol=1e-5)
+
+
+@pytest.mark.parametrize("method", [BDF, Rodas5P])
+def test_recorded_solves_that_end_early(method, used_memory):
+    solver = method(rtol=1e-8, atol=1e-8)
+    r = GROWS.solve_many(GROWN, RATES, solver=solver, record=True)
+    plain = GROWS.solve_many(GROWN, RATES, solver=solver)
+    np.testing.assert_allclose(r.y.x, plain.y.x, rtol=1e-5)
+    assert np.isnan(r.y.x).sum(axis=1).tolist() == [0, 4, 6]
+    by_k = r.backward({"x": ~np.isnan(r.y.x) * 1.0}).parameters.k
+    came = GROWN[GROWN <= 5 / 9]
+    np.testing.assert_allclose(by_k[:2], [(t / (1 - 0.1 * t) ** 2).sum() for t in (GROWN, came)], rtol=1e-5)
+    assert np.isnan(by_k[2])
+
+
+def test_outputs_in_pieces(monkeypatch):
+    """Of one solve, or of several at once."""
+    p = np.array([[0.1, 0.0], [0.2, 1.8]])
+    solve = lambda: GROWS.solve_many(GROWN, p, sensitivities=True)
+    whole = solve()
+    for rows in (1, 5, 13):
+        monkeypatch.setattr("diffeqrust.model._PIECE", rows * len(GROWS._inputs))
+        r = solve()
+        np.testing.assert_array_equal(r.outputs.k_x, whole.outputs.k_x)
+        np.testing.assert_array_equal(r.sensitivities.outputs.k_x.k, whole.sensitivities.outputs.k_x.k)
 
 
 def test_large_batches_with_derivatives():

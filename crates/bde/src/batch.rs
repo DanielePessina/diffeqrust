@@ -72,7 +72,7 @@ pub fn solve_batch_with<P: Problem + Send>(
             let (p, y) = system(i);
             Start { p, y, t0, t1, saves: Saves::at(times) }
         };
-        return solve_in_lanes(count, &start, o, w);
+        return solve_in_lanes(count, &start, &|_, _, solved| solved, o, w);
     }
     on_all_cores(
         count,
@@ -89,8 +89,15 @@ pub fn solve_batch_with<P: Problem + Send>(
 }
 
 /// A batch with Rodas5P, four systems at once on each core. Each has its own times. `w` is ready, and no system records its steps: see `use_lanes`.
-pub fn solve_in_lanes<P: Problem + Send>(count: usize, start: &(impl Fn(usize) -> Start<P> + Sync), o: Options<'_>, w: &Stiff) -> Vec<Solved> {
-    share(count, |next| work_in_lanes::<Rodas5P, P>(count, start, o, w, next))
+/// `finish(i, p, solved)` gets each system as soon as it is done, on the thread that solved it, and returns what is kept of it.
+pub fn solve_in_lanes<P: Problem + Send, T: Send>(
+    count: usize,
+    start: &(impl Fn(usize) -> Start<P> + Sync),
+    finish: &(impl Fn(usize, P, Solved) -> T + Sync),
+    o: Options<'_>,
+    w: &Stiff,
+) -> Vec<T> {
+    share(count, |next| work_in_lanes::<Rodas5P, P, T>(count, start, finish, o, w, next))
 }
 
 /// How many threads a batch may use: `DIFFEQRUST_THREADS` from the environment, or one for each core. Read once.
