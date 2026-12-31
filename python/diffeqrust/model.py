@@ -176,6 +176,7 @@ class Model:
         # The parameters that the solution depends on. Only `outputs` may use the others.
         solved = [*read.equations, *read.switches, *read.whens, *read.start, *(f for some in (*read.changes.values(), *read.delays.values()) for f in some)]
         self._matters = way.reads(solved, "p")
+        self._condition_reads = _pattern_of(way.reads_of_each(read.switches + read.whens), len(self._y))
         # What every solve needs, made now. Without `t` in the equations there is no df/dt.
         timed = way.reads(read.equations, "t")[0]
         self._functions = [self.f, self.f.by_y, self.f.by_t if timed else None, self.conditions, *self.changes.values()]
@@ -625,6 +626,9 @@ class _Handle:
             *model.f.by_y.pattern, model._mass(), np.array(functions, np.uint64), model._at_equal, np.array([WAYS[e.way] for _, e in caused], np.int32),
             np.array([i for i, _ in caused], np.uint64), np.array([e.stop for _, e in caused], np.int32)))
         _core.raise_trap()
+        if model._condition_reads is not None:
+            _core.lib.bde_model_event_reads(self.number, *_core.arrays(*model._condition_reads))
+            _core.raise_trap()
 
     def add_derivatives(self, model):
         """Gives the solver the derivatives that sensitivities need, in the order that `bde_model_slopes` says."""
@@ -668,6 +672,13 @@ class _Handle:
     def __del__(self):
         if getattr(self, "number", 0):
             _core.lib.bde_model_free(self.number)
+
+
+def _pattern_of(reads, n):
+    """For the solver: which states each event function reads, and `n` if it reads the time. None if it does not help to know."""
+    if reads is None or len(reads) < 2:
+        return None
+    return np.cumsum([0, *map(len, reads)]).astype(np.uint64), np.array([i for own in reads for i in sorted(n if i is None else i for i in own)], np.uint64)
 
 
 def _checked_events(events):

@@ -33,10 +33,11 @@ impl Pattern {
 
 /// Which way an event function has to cross zero. `Up` is from negative to positive as the solve goes along, also
 /// when it goes back in time.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Crossing {
     Up,
     Down,
+    #[default]
     Both,
 }
 
@@ -88,6 +89,11 @@ pub trait Problem {
         0
     }
     fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {}
+    /// Which states each event function reads, one function after another, and at last `size()` if it reads the time. Then many functions that read
+    /// different states are searched at once. It must hold for every `t` and `y`. Without columns: the model does not say.
+    fn event_reads(&self) -> Pattern {
+        Pattern::default()
+    }
     /// The direction in which event `i` counts.
     fn crossing(&self, i: usize) -> Crossing {
         Crossing::Both

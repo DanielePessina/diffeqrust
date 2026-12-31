@@ -456,7 +456,8 @@ pub(crate) fn radau_with<P: Problem>(
             }
             // Where a state inside the step is needed, that has to be good enough too.
             let inside = |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at);
-            if track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
+            let some = |at: f64, which: &[usize], out: &mut [f64]| sum_up_some(which, out, &y[..n], &s.z, &weights(at));
+            if track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
                 sum_up(&mut w.r, &w.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
                 track.defect(p, &w.linear, t, signed, &inside, &w.r);
                 r.evals += 1;

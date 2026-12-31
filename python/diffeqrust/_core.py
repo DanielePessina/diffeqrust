@@ -58,6 +58,7 @@ lib.bde_model_new.restype = ctypes.c_uint64
 lib.bde_model_free.argtypes = [ctypes.c_uint64]
 lib.bde_model_slopes.argtypes = [ctypes.c_uint64, ctypes.c_uint64, *_array(np.uint64), *_array(np.uint64), *_array(np.uint64)]  # handle, parameters, functions, starts, rows
 lib.bde_model_slopes.restype = None
+lib.bde_model_event_reads.argtypes, lib.bde_model_event_reads.restype = [ctypes.c_uint64, *_array(np.uint64), *_array(np.uint64)], None  # handle, starts, rows
 lib.bde_model_curves.argtypes, lib.bde_model_curves.restype = lib.bde_model_slopes.argtypes, None
 _floats, _numbers = _array(np.float64), _array(np.uint64)
 lib.bde_model_solve.argtypes = [

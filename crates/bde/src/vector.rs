@@ -97,6 +97,14 @@ fn sum_up_of<const N: usize>(out: &mut [f64], base: &[f64], k: &[f64], c: &[f64]
     }
 }
 
+/// As `sum_up`, only for the numbers `which`, and the same to the last bit.
+pub(crate) fn sum_up_some(which: &[usize], out: &mut [f64], base: &[f64], k: &[f64], c: &[f64]) {
+    for &i in which {
+        let slopes = k[i..].iter().step_by(base.len());
+        out[i] = c.iter().zip(slopes).fold(base[i], |sum, (&c, &k)| if c != 0.0 { c.mul_add(k, sum) } else { sum });
+    }
+}
+
 /// `sum_e values_e x[rows_e]`: a column of a sparse matrix times `x`. Four sums at a time, as an addition can start before the last one is done.
 #[inline]
 pub(crate) fn column_times(rows: &[usize], values: &[f64], x: &[f64]) -> f64 {
