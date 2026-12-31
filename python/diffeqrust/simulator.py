@@ -5,8 +5,15 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .solvers import checked
+from .solvers import EXPLICIT, checked
 from .task import Directions, Task
+
+# From how many columns of sensitivities on "auto" goes backward. They are solved eight at a time, so this is where the third eight begin. Explicit
+# methods take shorter steps in a recorded solve, so for them it pays later. Measured in docs/decisions.md.
+MANY, MANY_EXPLICIT = 17, 49
+# What may end only a recorded solve: a derivative that is missing, or no memory for the steps. See `_STATUS` in _core.py. With an explicit method it
+# can also be too many steps.
+NO_WAY_BACK, TOO_MANY = (11, 12, 13), 2
 
 
 @dataclass(frozen=True)
@@ -47,8 +54,9 @@ class Simulator:
                  without outputs.
     log10        The unknown ones whose logarithm to base 10 is in `x`, or True for all.
     solver       As in `Model.solve`.
-    gradient     How `value_and_gradient` finds the gradient: "forward", with a sensitivity for each unknown, or "backward", which is
-                 faster from about 20 of them on.
+    gradient     How `value_and_gradient` finds the gradient: "forward", with a sensitivity for each unknown, or "backward", through the
+                 steps, which costs hardly more for many. "auto" takes "backward" if a solve needs more than 16 sensitivities, 48 with an explicit
+                 method, and "forward" where there is no way back.
 
     `names` lists the numbers in `x`, with each number of an array. `index` says what the values are. If a solve fails, its values are NaN, and
     `errors` has the reason for each experiment in the last call of this thread, or None. Several threads can use one `Simulator`.
@@ -58,8 +66,8 @@ class Simulator:
         experiments = [experiments] if isinstance(experiments, Experiment) else list(experiments)
         if not experiments or not all(isinstance(e, Experiment) for e in experiments):
             raise TypeError("a simulator needs a list of Experiment(t, schedule=..., parameters=...)")
-        if gradient not in ("forward", "backward"):
-            raise ValueError(f"gradient is 'forward' or 'backward', not {gradient!r}")
+        if gradient not in ("auto", "forward", "backward"):
+            raise ValueError(f"gradient is 'auto', 'forward' or 'backward', not {gradient!r}")
         self._model, self._gradient, self._last = model, gradient, threading.local()
         self._find_unknown(experiments, [unknown] if isinstance(unknown, str) else list(unknown))
         logs = self.names if log10 is True else self._expand(log10, "log10")
@@ -112,6 +120,9 @@ class Simulator:
             raw, task = self._solved(x, record=True)
             value, w = loss(self._row(self._table(raw, task)[0]))
             return value, self._back(raw, x, w)
+        many = MANY_EXPLICIT if isinstance(self._task.solver, EXPLICIT) else MANY
+        if self._gradient == "auto" and self._solver_columns >= many and (found := self._backward_if_possible(x, loss)):
+            return found
         values, jacobian = self._values_and_jacobian(x)
         value, w = loss(values)
         return value, self._weights(w) @ jacobian
@@ -150,7 +161,7 @@ class Simulator:
 
     def _share_columns(self, solves):
         """Unknown numbers that never occur in the same experiment share a column of sensitivities."""
-        solve, _, number = self._entries
+        solve, place, number = self._entries
         self._active = np.zeros((solves, len(self.names)), bool)  # Whether a solve depends on a number.
         self._active[solve, number] = True
         used, self._column = [], np.zeros(len(self.names), int)
@@ -161,6 +172,8 @@ class Simulator:
             used[c] |= self._active[:, j]
             self._column[j] = c
         self._columns = len(used)
+        # Those that the solver has to find. The unknown numbers that only `outputs` uses cost it nothing.
+        self._solver_columns = len(np.unique(self._column[number[self._model._matters[place]]]))
 
     def _expand(self, names, what):
         found = []
@@ -203,6 +216,17 @@ class Simulator:
         values, columns = self._table(raw, task, wanted)
         jacobian = np.where(self._active[self._solve_of][:, None], columns[self._filled][..., self._column], 0.0)
         return self._row(values), jacobian.reshape(-1, len(self.names))
+
+    def _backward_if_possible(self, x, loss):
+        """`value_and_gradient` by the way back. None if there is none, but maybe a way forward."""
+        raw, task = self._solved(x, record=True)
+        if np.isin(raw.codes, (*NO_WAY_BACK, TOO_MANY) if isinstance(task.solver, EXPLICIT) else NO_WAY_BACK).any():
+            return None
+        value, w = loss(self._row(self._table(raw, task)[0]))
+        gradient = self._back(raw, x, w)
+        if any(raw.errors) or np.isfinite(gradient).all() or not np.isfinite(w).all():
+            return value, gradient
+        return value, self._weights(w) @ self.jacobian(x)
 
     def _back(self, raw, x, w):
         w = self._weights(w).reshape(-1, len(self._observed))

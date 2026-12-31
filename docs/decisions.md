@@ -2,6 +2,20 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: the way to a gradient
+
+Trials on an M1 Pro with `rtol=1e-6`, on random reaction networks of 3 to 300 states and ten other models.
+
+| Decision | | Why |
+|---|---|---|
+| `Simulator(gradient=...)` can also be `"auto"` | | backward takes 35 instead of 131 ms on egfr with 62 unknowns, but one has to know from where on it pays |
+| The default stays `"forward"` | *open* | for `"auto"`: few users will find the option, and all our fits reached the same optimum with it. Against: the gradient is less exact at the same tolerance, sometimes by far. With diffusion through 100 cells and early data its error was 1.5e-3 instead of 2.4e-7, at `rtol=1e-6` |
+| It goes backward if a solve needs more than 16 columns of sensitivities | *open* | with BDF, backward takes as long as forward at 8 to 18 columns. At 20 columns it was faster on all models that have so many, by 1.1 to 2.4 times. Small fits, such as that of Boehm, stay as they were |
+| More than 48 with an explicit method | *open* | a recorded solve takes shorter steps there. With 3 states both ways take as long at about 48 columns, with 100 states already at 10 |
+| The rule counts columns, and not cores or seconds | | a fit gives the same digits everywhere. Only the room for the steps depends on the computer |
+| Where there is no way back, `"auto"` goes forward by itself. A solve that failed for another reason is not tried again | | it would mostly fail again, and take longer |
+| The tolerance of a recorded solve stays the same | *open* | a recorded solve does not control the errors of the derivatives. A tolerance 100 times smaller took 1.4 times as long on the diffusion model and made the error 60 times smaller, but still 100 times that of forward |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |
