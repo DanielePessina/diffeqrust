@@ -47,8 +47,13 @@ def compiled(inputs, formulas, optimise, compile):
     return compile() if folder() is None else kept(_key(inputs, formulas, optimise), compile)
 
 
-def kept(key, compile):
-    """What `compile()` returns, from the disk if it is there under this key."""
+def find(key):
+    """What is on the disk under this key, or None."""
+    return None if folder() is None else _load(folder() / f"{key}.code")
+
+
+def kept(key, compile, took=0.0):
+    """What `compile()` returns, from the disk if it is there under this key. `took`: how many seconds went into it before."""
     if folder() is None:
         return compile()
     file = folder() / f"{key}.code"
@@ -56,7 +61,7 @@ def kept(key, compile):
     if found is None:
         begin = time.perf_counter()
         found = compile()
-        took = time.perf_counter() - begin
+        took += time.perf_counter() - begin
         if took > WORTH:
             _save(file, found, took)
     return found

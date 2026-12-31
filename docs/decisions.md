@@ -11,6 +11,17 @@ Trials on an M1 Pro, 8 threads, median of 10 calls.
 | `solve_many` works out the schedules, the event times and the error texts of all solves together, as arrays, and no longer one solve after another | | 10,000 solves with two doses each take 104 instead of 224 ms. 10,000 that all fail after 20 steps take 27 instead of 280 ms. No result and no text changes |
 | Failed solves are looked at in groups of about a million numbers: `MOST_CHECKED` | | the values of a large Jacobian for 10,000 solves would not fit into memory |
 | A list that is wrong goes the old way, one solve after another | | that way knows which solve is wrong, and explains it |
+## 31 December 2026: compile only what a solve calls
+
+Trials on an M1 Pro, import included, nothing on disk. No public name is new, and all results stay the same to the last bit.
+
+| Decision | | Why |
+|---|---|---|
+| The Jacobian gets its machine code when a solve first needs it: an implicit method, sensitivities or `record=True`. `Model._handle` knows that | *open* | explicit methods never call it. A session with one Tsit5 solve takes 235 instead of 369 ms for egfr, and 164 instead of 295 ms for a random network of 200 states. With the code on disk, 143 instead of 167 and 100 instead of 110 ms |
+| Its loops or formulas are still worked out when the model is made | | a warning that there are no loops comes where the model is written, not at some later solve |
+| A thread that goes from an explicit to an implicit method gets a new solver, with the Jacobian | | the first one stays as it was made, and Rust needs no way to add one |
+| Functions whose values are all numbers, as in most starts, are answered by NumPy: `Numbers`. They get machine code only if the solver calls them, as for an event that sets numbers | | the start of a grid of 128 by 128 took a fifth of a second to compile. With BDF, that model takes 1.07 instead of 1.32 s |
+| A Jacobian without entries does get code | | the solver takes a missing one as "take differences", and then gives no derivatives |
 
 ## 31 December 2026: documentation for the public
 

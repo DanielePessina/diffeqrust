@@ -13,7 +13,7 @@ from .shape import Parts, Shape
 from .simulator import Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
-from .solvers import ONLY_ODES, ROSENBROCK, checked
+from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, checked
 from .symbols import Balance, symbols
 from .task import Directions, Task
 
@@ -179,10 +179,11 @@ class Model:
         # The parameters that the solution depends on. Only `outputs` may use the others.
         solved = [*read.equations, *read.switches, *read.whens, *read.start, *(f for some in (*read.changes.values(), *read.delays.values()) for f in some)]
         self._matters = way.reads(solved, "p")
-        # What every solve needs, made now. Without `t` in the equations there is no df/dt.
+        # What the solver may call. The loops or formulas of df/dy are found now, its machine code when a method needs it. Without `t` in the equations
+        # there is no df/dt, and without events and switches there are no conditions.
         timed = way.reads(read.equations, "t")[0]
-        self._functions = [self.f, self.f.by_y, self.f.by_t if timed else None, self.conditions, *self.changes.values()]
-        self._ready = threading.local()
+        self._functions = [self.f, self.f.by_y, self.f.by_t if timed else None, self.conditions if self.conditions.code.size else None, *self.changes.values()]
+        self._ready, self._making = threading.local(), threading.Lock()
 
     @staticmethod
     def from_function(f, start, *, events=None, jacobian=None, pattern=None, mass=None):
@@ -321,7 +322,7 @@ class Model:
         ends, counters, codes, numbers = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32), np.full(count * record, max(_core.room() // max(count, 1), 1), np.uint64)
         derived = columns.count > 0 or record
         curved = derived and isinstance(task.solver, ROSENBROCK)
-        a, handle, method = _core.arrays, self._handle(derived, curved), task.solver.code.encode()
+        a, handle, method = _core.arrays, self._handle(derived, curved, derived or not isinstance(task.solver, EXPLICIT)), task.solver.code.encode()
         sizes = columns.for_solver(task.p, first[:, :len(self._y)], task.schedules, np.abs(t1 - task.t0))
         options = _core.options(task.solver, self._tolerances(task.solver.atol), task.before)
         _core.lib.bde_model_solve(handle.number, method, len(method), *a(task.p, *sizes, *plans, y, task.t0, t1), *options,
@@ -596,15 +597,17 @@ class Model:
         """What Rosenbrock methods need for their derivatives; see `Function.along`."""
         return self.f.along()
 
-    def _handle(self, with_derivatives, with_curves=False):
-        """The solver of this thread, made at its first solve. The first one with sensitivities adds what they need."""
-        if not hasattr(self._ready, "handle"):
-            self._ready.handle = _Handle(self)
-        if with_derivatives and not self._ready.handle.has_derivatives:
-            self._ready.handle.add_derivatives(self)
-        if with_curves and not self._ready.handle.has_curves:
-            self._ready.handle.add_curves(self)
-        return self._ready.handle
+    def _handle(self, with_derivatives, with_curves=False, with_jacobian=True):
+        """The solver of this thread, made at its first solve. The first method that needs the Jacobian gets a new one that has it. The first solve with
+        sensitivities adds what they need."""
+        with self._making:  # Two threads would compile the same code twice.
+            if not hasattr(self._ready, "handle") or with_jacobian and not self._ready.handle.has_jacobian:
+                self._ready.handle = _Handle(self, with_jacobian)
+            if with_derivatives and not self._ready.handle.has_derivatives:
+                self._ready.handle.add_derivatives(self)
+            if with_curves and not self._ready.handle.has_curves:
+                self._ready.handle.add_curves(self)
+            return self._ready.handle
 
     def _errors(self, codes, ends, y, p, wanted, with_columns, with_curves):
         """For each solve why it failed, or None."""
@@ -685,14 +688,22 @@ class Model:
 class _Handle:
     """A prepared solver in Rust, freed with this object."""
 
-    def __init__(self, model):
-        self.has_derivatives = self.has_curves = False
-        functions = [v for f in model._functions for v in ((f.code.address, f.code.data) if f else (0, 0))]
+    def __init__(self, model, with_jacobian):
+        self.has_jacobian, self.has_derivatives, self.has_curves = with_jacobian, False, False
+        self._codes = []  # They have to live as long as the solver.
+        functions = [v for f in model._functions for v in self._addresses(f if with_jacobian or f is not model.f.by_y else None)]
         caused = [(i, e) for i, e in enumerate(model.events.values()) if e.when is not None]
         self.number = _core.lib.bde_model_new(len(model._y), model.f.work, *_core.arrays(
             *model.f.by_y.pattern, model._mass(), np.array(functions, np.uint64), model._at_equal, np.array([WAYS[e.way] for _, e in caused], np.int32),
             np.array([i for i, _ in caused], np.uint64), np.array([e.stop for _, e in caused], np.int32)))
         _core.raise_trap()
+
+    def _addresses(self, function):
+        """Those of its code and of its data. None: the model does not have it, or the method does not need it."""
+        if function is None:
+            return 0, 0
+        self._codes.append(function.code)
+        return self._codes[-1].address, self._codes[-1].data
 
     def add_derivatives(self, model):
         """Gives the solver the derivatives that sensitivities need, in the order that `bde_model_slopes` says."""
@@ -700,7 +711,7 @@ class _Handle:
         functions, starts, rows = [], [], []
 
         def add(function, matrix):
-            functions.extend((function.code.address, function.code.data) if function else (0, 0))
+            functions.extend(self._addresses(function))
             if matrix:
                 pattern = function.pattern if function else (np.zeros(m + 1, np.uint64), np.empty(0, np.uint64))
                 starts.append(pattern[0])
@@ -721,7 +732,7 @@ class _Handle:
     def add_curves(self, model):
         """The same for second derivatives, which only Rosenbrock methods need."""
         by_y, by_p = model._curve.by_y, model._curve.by_p
-        functions = np.array([v for f in (by_y, by_p) for v in (f.code.address, f.code.data)], np.uint64)
+        functions = np.array([v for f in (by_y, by_p) for v in self._addresses(f)], np.uint64)
         starts, rows = (np.concatenate(both) for both in zip(by_y.pattern, by_p.pattern))
         _core.lib.bde_model_curves(self.number, len(model._parameters), *_core.arrays(functions, starts, rows))
         _core.raise_trap()
