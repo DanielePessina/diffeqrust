@@ -64,6 +64,9 @@ pub(crate) const NOTHING: usize = usize::MAX;
 
 #[derive(Clone)]
 pub struct Tape {
+    /// A recorded solve can take one column along behind its state, so that its steps suit the derivatives too: that in the direction with these numbers, one for
+    /// each parameter. The column starts as dy0/dp in this direction; see `along.rs`. Without a column the steps suit only the state.
+    pub along: Vec<f64>,
     /// Nothing is noted if this is false.
     pub(crate) on: bool,
     /// The most numbers it may hold. A solve that needs more ends with `TapeFull`.
@@ -120,6 +123,7 @@ impl Tape {
             dense: vec![],
         };
         Tape {
+            along: vec![],
             on,
             limit: None,
             full: false,
@@ -171,6 +175,7 @@ impl Tape {
         // A model of ours without events and stops has no occasion to change.
         let still = !P::outside() && p.events() == 0 && !p.next_stop(t).is_finite();
         *self = Tape {
+            along: std::mem::take(&mut self.along),
             limit: self.limit,
             again: self.again && (still || p.memory_size().is_some()),
             size: p.memory_size().unwrap_or(0),
@@ -225,6 +230,7 @@ impl Tape {
 
     /// The way back needs J and df/dp here. False if the model does not give both, or if there is no room for them.
     pub(crate) fn keep_slopes<P: Problem>(&mut self, p: &mut P, l: &mut Linear, t: f64, y: &[f64]) -> bool {
+        let y = &y[..self.n];
         self.full = self.limit.is_some_and(|limit| self.numbers() > limit);
         if self.full {
             return false;

@@ -822,7 +822,7 @@ type Jumps = (Vec<usize>, Vec<f64>);
 
 impl Places<'_> {
     /// Fills the place of solve `i`, with NaN for the states that it did not come to. If it is recorded, `RECORDED` keeps the rest.
-    fn fill(&self, i: usize, mut live: Live, solved: Solved) -> Jumps {
+    fn fill(&self, i: usize, n: usize, mut live: Live, solved: Solved) -> Jumps {
         let Solved { y, report, mut saves } = solved;
         let place = self.take(i);
         place.y.copy_from_slice(&y);
@@ -831,7 +831,9 @@ impl Places<'_> {
         saved.copy_from_slice(&saves.states);
         missed.fill(f64::NAN);
         *place.code = tell(&report, place.end, place.counters);
-        place.counters[5] = count / y.len().max(1);
+        // A recorded solve has a column behind its state, but not in what it saves.
+        let shown = if place.recorded.is_empty() { y.len() } else { n };
+        place.counters[5] = count / shown.max(1);
         place.counters[6] = live.switches;
         place.counters[7] = live.jumped.len();
         let jumps = (mem::take(&mut live.jumped), mem::take(&mut live.jumped_at));
@@ -886,7 +888,7 @@ impl Batch<'_> {
     fn solve_all(&self, y: &[f64], places: &Places<'_>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> Vec<Jumps> {
         let count = self.t0s.len();
         let start = |i| self.start(i, part(y, i, y.len() / count).to_vec(), parts);
-        let finish = |i, p: Model<'_>, solved| places.fill(i, p.live, solved);
+        let finish = |i, p: Model<'_>, solved| places.fill(i, p.parts.n, p.live, solved);
         // Four at once can have no columns, and cannot be recorded.
         let plain = self.limits.is_empty() && self.column_which.is_empty();
         if plain && solver::use_lanes(method, count, work) {
@@ -929,6 +931,9 @@ impl Batch<'_> {
             saves.tape.limit = (limit > 0).then_some(limit as usize);
         }
         let mut p = Model { parts, live: self.live(i, parts) };
+        if !self.limits.is_empty() {
+            saves.tape.along = p.live.wanted.sizes.clone();
+        }
         p.read_flags(t0, &y[..parts.n]);
         Start { p, y, t0, t1, saves }
     }
@@ -952,8 +957,8 @@ impl Batch<'_> {
 /// would return.
 ///
 /// `recorded` is empty, or has the most numbers that each solve may remember. Then it gets a number for each solve, for `bde_model_back`: 0 if the
-/// solve failed. Then the columns only say what
-/// the way back is for, and `y` has none. `bde_recorded_free` ends it.
+/// solve failed. Then the columns say what the way back is for. `y` can have one column, that by all of them at once, each times its number in `column_sizes`,
+/// which can be negative; see `bde::Tape::along`. The saved states have none. `bde_recorded_free` ends it.
 ///
 /// # Safety
 /// See `lib.rs`.

@@ -1,5 +1,6 @@
 """`Model`: a Python function, prepared once and solved many times."""
 import threading
+import zlib
 from functools import cached_property
 from itertools import chain
 from typing import NamedTuple
@@ -57,11 +58,12 @@ class _Columns:
     state changes when the parameters `which[starts[j]:starts[j + 1]]` move together, at the speeds in `weights`, which
     has a row for each solve. `along`: they are for `Directions`, and not for single parameters. `moves` is then their `starts`.
     Behind these, there is one for each number of the first state in `states`. Then come those by events with a schedule:
-    `events` has for each group of columns the name of an event, "time" or "amount", and its number of rows."""
+    `events` has for each group of columns the name of an event, "time" or "amount", and its number of rows. `first`: a recorded solve is also for the
+    derivatives by its first state."""
 
-    def __init__(self, starts, which, weights, along=False, states=(), events=(), moves=None):
+    def __init__(self, starts, which, weights, along=False, states=(), events=(), moves=None, first=False):
         starts = list(starts)
-        self.states, self.along, self._events, self._moves, self._first_state = states, along, events, moves, len(starts) - 1
+        self.first, self.states, self.along, self._events, self._moves, self._first_state = first, states, along, events, moves, len(starts) - 1
         self._planned, self.count = {}, len(starts) - 1 + len(states)  # For each event, "time" or "amount": its columns.
         for name, what, rows in events:
             self._planned[name, what] = range(self.count, self.count + rows)
@@ -82,7 +84,7 @@ class _Columns:
         if len(kept) == self._first_state:
             return self, slice(None)
         entries = [e for j in kept for e in range(starts[j], starts[j + 1])]
-        fewer = _Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events)
+        fewer = _Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events, self.first)
         return fewer, [*kept, *range(self._first_state, self.count)]
 
     def for_solver(self, p, y0, schedules, spans):
@@ -108,6 +110,19 @@ class _Columns:
                 steps[k, own.start:own.stop] = 1 / size(spans[k] if what == "time" else np.abs(plan[:, 1]).max(initial=0.0))
         return *self.arrays, 1 / size(steps)
 
+    def directions(self, sizes):
+        """For a recorded solve: how far each column goes in the sum of all, which decides on the steps: by its size, forwards or backwards. The signs only
+        have to look random. Each depends on what the column stands for and not on the other solves, so that a solve gives the same digits in any batch."""
+        signs = [_signs("parameters", self._first_state)]
+        signs += [_signs(f"{what} of {name}", len(own)) for (name, what), own in self._planned.items()]
+        return sizes * np.concatenate(signs)
+
+    def add_sum(self, by_p, x, directions, out):
+        """Adds derivatives by the parameters, summed in these directions, to `out`: inputs x formulas."""
+        for row, parameter, values in by_p.entries(x):
+            for j, e in self._used.get(parameter, ()):
+                out[:, row] += np.nan_to_num(self.arrays[2][:, e] * values * directions[:, j], posinf=0.0, neginf=0.0)
+
     def of_rows(self, name, rows):
         """The columns by the time and by the amount of each row in the schedule of an event. `count` stands for none."""
         return [self._planned.get((name, what), [self.count] * rows)[:rows] for what in ("time", "amount")]
@@ -129,6 +144,15 @@ class _Columns:
             out[:, s, self._first_state + i] += 1.0
         if self._moves is not None:
             out[:, :self._moves.shape[2]] += np.swapaxes(self._moves, 1, 2)
+
+
+def _signs(name, count):
+    """`count` times 1 or -1. They look random, but are always the same for a name, and more of them begin with the same ones. This is SplitMix64: G. L. Steele,
+    D. Lea and C. H. Flood, Fast splittable pseudorandom number generators, OOPSLA 2014, 453."""
+    z = np.arange(1, count + 1, dtype=np.uint64) * np.uint64(0x9E3779B97F4A7C15) + np.uint64(zlib.crc32(name.encode()))
+    z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    return np.where((z >> np.uint64(63)) == 1, 1.0, -1.0)
 
 
 class Model:
@@ -326,14 +350,19 @@ class Model:
         columns, kept = wanted.of_the_solve(self._matters)
         self._check_solver(task.solver)
         first = self._first(task, None if record else columns)
-        t1, (count, times), n = task.t1, task.at.shape, first.shape[1]
+        n = len(self._y) if record else first.shape[1]
+        t1, (count, times) = task.t1, task.at.shape
         plans = self._plans(task, columns)
-        y, saved = first.copy(), np.empty((count, times, n))
+        saved = np.empty((count, times, n))
         ends, counters, codes, numbers = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32), np.full(count * record, max(_core.room() // max(count, 1), 1), np.uint64)
         derived = columns.count > 0 or record
         curved = derived and isinstance(task.solver, ROSENBROCK)
         a, handle, method = _core.arrays, self._handle(derived, curved, derived or not isinstance(task.solver, EXPLICIT)), task.solver.code.encode()
         sizes = columns.for_solver(task.p, first[:, :len(self._y)], task.schedules, np.abs(t1 - task.t0))
+        if record:
+            sizes = *sizes[:3], columns.directions(sizes[3])
+            first = self._with_a_column(task, first, columns, sizes[3])
+        y = first.copy()
         options = _core.options(task.solver, self._tolerances(task.solver.atol), task.before)
         _core.lib.bde_model_solve(handle.number, method, len(method), *a(task.p, *sizes, *plans, y, task.t0, t1), *options,
                                   *a(task.counts.astype(np.uint64), task.at, saved, ends, counters, codes, numbers))
@@ -343,12 +372,12 @@ class Model:
         recorded = Recorded(self, task, wanted, columns, kept, numbers, saved) if record else None
         return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum())), kept, recorded)
 
-    def _everything(self, task, moving=None):
+    def _everything(self, task, moving=None, first=True):
         """What the way back is for: all parameters, and every time and amount in the schedules, or only those `moving`: `("dose", "time")`."""
         m = len(self._parameters)
         moving = [(name, what) for name in task.schedules for what in ("time", "amount")[:1 + self.events[name].takes_amount]] if moving is None else moving
         planned = [(name, what, max(map(len, task.schedules[name]))) for name, what in moving]
-        return _Columns(range(m + 1), range(m), np.ones((len(task.p), m)), events=planned)
+        return _Columns(range(m + 1), range(m), np.ones((len(task.p), m)), events=planned, first=first)
 
     def _columns(self, asked, count):
         """What `sensitivities` ask of so many solves."""
@@ -508,6 +537,16 @@ class Model:
         by[:, :n][task.named] = 0.0
         columns.add_first_states(by)
         return np.concatenate([y, np.swapaxes(by, 1, 2).reshape(len(y), -1)], axis=1)
+
+    def _with_a_column(self, task, y, columns, directions):
+        """The first state of a recorded solve, and behind it the derivative that goes along: that by all `columns` at once, in these directions."""
+        column = np.zeros_like(y)
+        columns.add_sum(self.start.by_p, self._inputs_for(task.p), directions, column)
+        column[:, :self.shape.size][task.named] = 0.0
+        if columns.first:
+            largest = np.abs(y).max(axis=1, initial=0.0)
+            column += _signs("first state", y.shape[1]) * np.where(largest > 0, largest, 1.0)[:, None]
+        return np.concatenate([y, column], axis=1)
 
     def _inputs_for(self, p):
         """The inputs of functions that read only parameters."""

@@ -221,7 +221,7 @@ class Simulator:
         p, (solve, place, number) = self._fixed.copy(), self._entries
         p[solve, place] = self._numbers(x)[number]
         task = self._task._replace(p=p).repeated(parts)
-        wanted = self._model._everything(task, ()) if record else wanted or self._model._columns(None, len(p))
+        wanted = self._model._everything(task, (), False) if record else wanted or self._model._columns(None, len(p))
         raw = self._model._run(task, wanted, record)
         self._last.errors = [next(filter(None, raw.errors[k::len(p)]), None) for k in range(len(p))]
         return raw, task

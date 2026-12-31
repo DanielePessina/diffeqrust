@@ -119,7 +119,7 @@ impl Trio {
             w.linear.jacobians += 1;
             let at = t + RADAU_AT[i] * h;
             if !p.jacobian(at, &w.r, &mut self.jac[(i + 1) * nz..(i + 2) * nz])
-                || !p.by_parameters(at, &w.r, &mut self.by_p[(i + 1) * nzp..(i + 2) * nzp])
+                || !s.along.by_parameters(p, at, &w.r, &mut self.by_p[(i + 1) * nzp..(i + 2) * nzp])
             {
                 return None;
             }

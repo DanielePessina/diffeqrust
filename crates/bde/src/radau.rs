@@ -296,6 +296,7 @@ pub(crate) fn radau_with<P: Problem>(
     };
     let mut x = Trio::new(&w.linear, &sens);
     track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
+    track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0);
     if tape {
         save.tape.for_radau();

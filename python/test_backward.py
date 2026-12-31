@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 
-from diffeqrust import BDF, Event, Kvaerno3, Model, Radau5, Rodas5P, SolveError, _core, add, balance, sparse_dot
+from diffeqrust import BDF, Event, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, SolveError, Tsit5, _core, add, balance, sparse_dot
 from diffeqrust.shape import flat
 from diffeqrust.solvers import ALL, EXPLICIT, ONLY_ODES
 from tables import TIGHT, by_p, each, table, tight
@@ -302,3 +302,95 @@ def test_no_room_for_the_steps(method, monkeypatch):
         assert not many.ok[0]
     r = model.solve([0, 5], record=True, **fast)
     np.testing.assert_allclose(r.backward({"a": np.array([0.0, 1.0])}).parameters["k"], -5 * np.exp(-5), rtol=1e-4)
+
+
+# The steps of a recorded solve suit the derivatives too, also where these have fast parts that the state has not: heat in a rod, soon after the start.
+
+CELLS = 40
+SOON = 0.3 * np.linspace(0, 1, 31)**2
+PEAK = np.exp(-50 * (np.linspace(0, 1, CELLS) - 0.5)**2)
+
+
+def heat(u, k):
+    flow = k * (u[1:] - u[:-1]) * CELLS**2 * 0.01
+    return np.concatenate([flow[:1], flow[1:] - flow[:-1], -flow[-1:]])
+
+
+ROD = Model(lambda t, y, p: heat(y, p.k), PEAK, {"k": np.ones(CELLS - 1)})
+RODS = {
+    "a conductivity in each cell": (ROD, None),
+    "a start from parameters": (Model(lambda t, y, p: heat(y, p.k), lambda p: p.first, {"k": 1.0, "first": PEAK + 0.2}), None),
+    "doses": (Model(lambda t, y, p: heat(y, p.k), PEAK, {"k": np.ones(CELLS - 1), "lag": 0.002}, events={"dose": Event(add(20), delay=lambda p: p.lag)}),
+              {"dose": [(0, 1.0), (0.004, 2.0)]}),
+    "an event": (Model(lambda t, y, p: heat(y, p.k) + 0.5, PEAK, {"k": np.ones(CELLS - 1), "at": 0.99},
+                       events={"cut": Event(lambda t, y, p: 0.5 * y * p.k[0], when=lambda t, y, p: y[20] - p.at)}), None),
+    "a balance": (Model(lambda t, y, p: {"u": heat(y.u, p.k) - y.z * y.u, "z": balance(y.z, p.a * np.sum(y.u) / CELLS)}, {"u": PEAK, "z": 0.0},
+                        {"k": np.ones(CELLS - 1), "a": 1.0}), None),
+}
+
+
+def early(m, states):
+    """Random weights for the first times, for every fifth cell."""
+    y = np.zeros((len(SOON), states))
+    y[1:9, 4:CELLS:5] = np.random.default_rng(1).normal(size=(8, 8))
+    return y
+
+
+def of_the_parameters(m, plan, solver, way, y):
+    """For each array of parameters by itself."""
+    if way == "forward":
+        s = m.solve(SOON, schedule=plan, solver=solver, sensitivities=True)
+        whole = np.tensordot(y, by_p(s).reshape(*y.shape, -1), 2)
+    else:
+        whole = numbers(m.solve(SOON, schedule=plan, solver=solver, record=True).backward(m.shape.arrange(y)).parameters)
+    return np.split(whole, np.cumsum([np.size(v) for v in m.parameters.values()])[:-1])
+
+
+@each([BDF, Kvaerno5, Radau5, Rodas5P, Tsit5])
+@pytest.mark.parametrize("name", RODS)
+def test_early_gradients_are_as_exact_as_those_of_the_sensitivities(name, method):
+    m, plan = RODS[name]
+    if m.balanced and method in ONLY_ODES:
+        pytest.skip("not for balances")
+    y = early(m, m.shape.size)
+    exact = of_the_parameters(m, plan, BDF(rtol=1e-10, atol=1e-12), "forward", y)
+    for got, want in zip(of_the_parameters(m, plan, method(rtol=1e-6, atol=1e-9), "backward", y), exact):
+        np.testing.assert_allclose(got, want, rtol=0, atol=3e-5 * np.abs(want).max())
+
+
+@each([BDF, Rodas5P])
+def test_early_gradients_by_the_start_and_by_doses(method):
+    m, plan = RODS["doses"]
+    y = early(m, CELLS)
+    find = lambda solver: m.solve(SOON, schedule=plan, solver=solver, record=True).backward(y)
+    got, want = find(method(rtol=1e-6, atol=1e-9)), find(BDF(rtol=1e-10, atol=1e-12))
+    for a, b in [(got.start, want.start), *zip(got.schedule.dose.T, want.schedule.dose.T)]:
+        np.testing.assert_allclose(a, b, rtol=0, atol=1e-4 * np.abs(b).max())
+
+
+def test_parameters_that_are_zero_or_of_very_different_size():
+    m = Model(lambda t, y, p: heat(y, np.concatenate([p.small * 1e12, p.large * 1e-6])) + p.off * y,
+              PEAK, {"small": np.full(20, 1e-12), "large": np.full(CELLS - 21, 1e6), "off": 0.0})
+    y = early(m, CELLS)
+    exact = of_the_parameters(m, None, BDF(rtol=1e-10, atol=1e-12), "forward", y)
+    for got, want in zip(of_the_parameters(m, None, BDF(rtol=1e-6, atol=1e-9), "backward", y), exact):
+        np.testing.assert_allclose(got, want, rtol=0, atol=3e-5 * np.abs(want).max())
+
+
+def test_a_recorded_solve_gives_the_same_digits_in_a_batch():
+    m, plan = RODS["doses"]
+    plans = [plan, {}, {"dose": [(0.001, 1.0)]}, {"dose": [(0, 1.0), (0.004, 2.0), (0.01, 1.0), (0.02, 1.0)]}]
+    y = early(m, CELLS)
+    many = m.solve_many(SOON, schedule=plans, record=True, solver=BDF(rtol=1e-6))
+    whole = many.backward(np.broadcast_to(y, (4, *y.shape)))
+    for i, own in enumerate(plans):
+        one = m.solve(SOON, schedule=own, record=True, solver=BDF(rtol=1e-6))
+        np.testing.assert_array_equal(one.y, many.y[i])
+        np.testing.assert_array_equal(one.backward(y).parameters.k, whole.parameters.k[i])
+
+
+def test_a_derivative_that_is_not_finite_spoils_only_itself():
+    # d(0^n)/dn is not a number.
+    m = Model(lambda t, y, p: {"x": -p.k * y.x, "z": y.z**p.n}, {"x": 1.0, "z": 0.0}, {"k": 1.0, "n": 1.0})
+    r = m.solve([0, 1], record=True)
+    np.testing.assert_allclose(r.backward({"x": [0.0, 1.0], "z": [0.0, 0.0]}).parameters.k, -np.exp(-1), rtol=1e-4)

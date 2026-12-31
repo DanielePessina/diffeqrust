@@ -273,6 +273,7 @@ pub(crate) fn bdf_with<P: Problem>(
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
     let mut track = Track::new(p, t0, y);
     track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
+    track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0);
     // Nothing to solve: only save.
     if t0 == t1 {

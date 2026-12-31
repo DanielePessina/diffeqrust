@@ -256,6 +256,7 @@ A slope that really is infinite, such as that of `sqrt(x)` at 0, is reported wit
 - All steps stay in memory. If that would take more than half of the memory of the computer, for all solves of a call together, the solve ends with an error that says so.
 - `g.start` is by the first state as a number, also if the model worked it out.
 - It is the derivative of the very steps that were taken, so with loose tolerances it still fits the values.
+- These steps are shorter than those of a plain solve where the derivatives change faster than the state: [The steps of a recorded solve](sensitivities.md#the-steps-of-a-recorded-solve).
 - A weight at a time that the solve did not come to, because an event ended it, gives an error, or NaN in `solve_many`; a weight of 0 there is fine.
 - All times in the schedules count as movable. Where a dose turns a switch just after it, that time has no derivative, and gets NaN.
 - `r.forward(speeds)` solves again with one direction.

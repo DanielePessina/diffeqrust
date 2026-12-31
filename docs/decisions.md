@@ -2,6 +2,24 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: the steps of a recorded solve
+
+Trials on an M1 Pro, 8 threads. An error is the largest one in the gradient, divided by the largest entry of the gradient. How it works: [sensitivities.md](sensitivities.md#the-steps-of-a-recorded-solve).
+
+The cause: a recorded solve chose its steps for the state only. Columns that were forced over the same steps had the same error as the way back, and both agreed to 7e-7. So the steps were wrong, not the way back.
+
+| Decision | | Why |
+|---|---|---|
+| A recorded solve takes one column along, in a direction with a sign for each parameter, and its error counts for the steps | *open* | BDF at 1e-6 on a diffusion with 100 conductivities, soon after the start: the error falls from 1.5e-3 to 3.4e-7, and forwards has 2.4e-7. The gradient takes 2.4 instead of 1.6 ms, forwards 15 |
+| Its error counts 0.3 | *open* | with 1 the gradients are hardly better, for 1.4 to 1.7 times the time of before in the median. With 0.1 a network with 200 rate constants has 41 times the error of forwards |
+| One column | | 2 to 8 gain little and cost more. Ten other choices of the signs gave about the same errors |
+| No tighter tolerance instead | | 100 times tighter still has 2.6e-5 in that diffusion |
+| The direction has the sizes of the parameters, as the error test of the columns does | | parameters of 1e-12 and 1e6 in one model come out as exact as usual ones |
+| With `r.backward`, the first state is in the sum too. The `Simulator` leaves it out, and so does JAX if nobody asks for it | *open* | the derivative by the start of a diffusion had an error of 6e-3, now 6e-6. On egfr it was right before, and it costs: 75 ms, and 45 without |
+| The signs are those of SplitMix64 (Steele, Lea and Flood, OOPSLA 2014, 453), from the kind of the column and its number | | the same digits every time, in every batch and on any number of threads |
+| In Rust it is `Tape::along`, and nothing happens without it. Python has no option | *open* | only the caller can give the start of the column. In Python the gradient should be right without a choice |
+| `gradient="forward"` stays the default of the `Simulator` | | a question of its own |
+
 ## 31 December 2026: single precision in GMRES
 
 Trials on an M1 Pro, one thread, at equal error. The table and the paper are in [gmres.md](gmres.md).
