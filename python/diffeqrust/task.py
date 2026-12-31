@@ -33,5 +33,7 @@ class Task(NamedTuple):
 
 class Directions(NamedTuple):
     """Asks for one sensitivity along each direction, instead of one for each parameter. A direction says how fast each
-    parameter moves: solves x parameters, with one row for all or one for each."""
+    parameter moves: solves x parameters, with one row for all or one for each. `starts` says the same of the numbers of the first
+    state: solves x directions x states. None: only parameters move."""
     speeds: list
+    starts: np.ndarray | None = None

@@ -11,7 +11,7 @@ jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 from jax.test_util import check_grads
 
-from diffeqrust import BDF, Event, Model, Radau5, add
+from diffeqrust import BDF, Event, Model, Radau5, add, integral
 from diffeqrust.solvers import ALL
 from tables import TIGHT, by_p, each, table, tight
 from test_backward import turning
@@ -171,6 +171,93 @@ def test_many_moving_numbers_go_back_by_themselves():
     rates = np.linspace(0.5, 2, 40)
     assert len(rates) > own.FEW
     np.testing.assert_allclose(jax.grad(lambda p: decay.to_jax().solve([0, 1], p, **TIGHT).y[1].sum())(rates), -np.exp(-rates), rtol=1e-6)
+
+
+CELLS = 40
+
+
+def _field(t, y, p):
+    flow = np.concatenate([[0.0], p.k[1:] * (y.u[1:] - y.u[:-1]), [0.0]])
+    return {"u": flow[1:] - flow[:-1] - p.loss * y.u**2, "z": -y.z}
+
+
+# More numbers than `FEW`: a conductivity in each cell. The start depends on a parameter, and the outputs on both, and have an integral.
+FIELD = Model(_field, lambda p: {"u": np.ones(CELLS) * p.first, "z": p.first}, {"k": np.ones(CELLS), "loss": 0.5, "first": 1.0}, events={"dose": Event(add("z"))},
+              outputs=lambda t, y, p: {"some": y.u[:3] * p.k[:3] * y.z, "area": integral(y.u[0])})
+START, PUT = 1 + np.sin(np.arange(CELLS) / 9), np.array([(0.5, 1.0), (1.2, 0.5)])
+SPEEDS = np.random.default_rng(5).normal(size=(2, CELLS, 3)) * 0.1
+FEW_NUMBERS = np.array([[0.1, -0.2, 0.3], [0.0, 0.5, 0.1]])
+
+
+def field(k, u=START, first=1.0, plan=PUT):
+    r = FIELD.to_jax().solve([0, 0.5, 2], {"k": k, "first": first}, start={"u": u}, schedule={"dose": plan}, **TIGHT)
+    return jnp.concatenate([a.ravel() for a in jax.tree.leaves((r.y, r.outputs))])
+
+
+def by_columns(f, *given):
+    """The derivatives by all numbers that go in, one column for each, side by side."""
+    return np.concatenate([np.asarray(by).reshape(len(by), -1) for by in jax.jacfwd(f, argnums=tuple(range(len(given))))(*given)], axis=1)
+
+
+def test_many_moving_numbers_are_one_direction(calls):
+    given, speeds = (np.ones(CELLS), START, 1.0), (SPEEDS[0, :, 0], SPEEDS[1, :, 0], 0.7)
+    every = by_columns(field, *given)
+    assert calls == [(1, 0), (1, 2 * CELLS + 1)]
+    for which in ([0], [1], [0, 2], [0, 1, 2]):  # Parameters, the start, and together.
+        calls.clear()
+        still = lambda *some: field(*(some[which.index(i)] if i in which else given[i] for i in range(3)))
+        got = jax.jvp(still, tuple(given[i] for i in which), tuple(speeds[i] for i in which))[1]
+        assert calls == [(1, 0), (1, 1)]
+        columns = np.split(every, [CELLS, 2 * CELLS], axis=1)
+        np.testing.assert_allclose(got, sum(columns[i] @ np.ravel(speeds[i]) for i in which), atol=2e-7)
+
+
+def of_three(x):
+    """The field and its start from three numbers."""
+    return field(jnp.exp(SPEEDS[0] @ x), START * (1 + SPEEDS[1] @ x), 1 + x[0])
+
+
+def test_directions_and_vmap(calls):
+    each = jax.jit(jax.vmap(jax.jacfwd(of_three)))(FEW_NUMBERS)
+    assert calls == [(2, 3)]  # `jit` leaves out the solve without derivatives.
+    for x, got in zip(FEW_NUMBERS, each):
+        inner = np.concatenate([np.exp(SPEEDS[0] @ x)[:, None] * SPEEDS[0], START[:, None] * SPEEDS[1], [[1.0, 0.0, 0.0]]])
+        want = by_columns(field, np.exp(SPEEDS[0] @ x), START * (1 + SPEEDS[1] @ x), 1 + x[0]) @ inner
+        np.testing.assert_allclose(got, want, atol=2e-7)
+    # `vmap` over the speeds alone, in front of and behind the one over the solves.
+    calls.clear()
+    along = lambda x, v: jax.jvp(of_three, (x,), (v,))[1]
+    behind = jax.vmap(lambda x: jax.vmap(lambda v: along(x, v))(np.eye(3)))(FEW_NUMBERS)
+    front = jax.vmap(lambda v: jax.vmap(lambda x: along(x, v))(FEW_NUMBERS))(np.eye(3))
+    assert calls == [(2, 0), (2, 3)] * 2
+    np.testing.assert_allclose(behind, np.swapaxes(each, 1, 2), atol=1e-12)
+    np.testing.assert_allclose(front, np.moveaxis(each, 2, 0), atol=1e-12)
+
+
+def test_a_direction_of_a_schedule_uses_its_columns(calls):
+    k, by_k, by_plan = np.ones(CELLS), SPEEDS[0, :, 0], np.array([(0.1, 0.2), (0.3, 0.4)])
+    got = jax.jvp(lambda k, plan: field(k, plan=plan), (k, PUT), (by_k, by_plan))[1]
+    assert calls == [(1, 0), (1, CELLS + 4)]
+    want = by_columns(lambda k, plan: field(k, plan=plan), k, PUT) @ np.concatenate([by_k, by_plan.ravel()])
+    np.testing.assert_allclose(got, want, atol=1e-12)
+
+
+def test_a_direction_of_a_solve_that_cannot_be_tried():
+    got = jax.vmap(jax.jacfwd(of_three))(np.array([FEW_NUMBERS[0], [np.nan] * 3, FEW_NUMBERS[1]]))
+    assert np.isnan(got[1]).all()
+    np.testing.assert_array_equal(got[jnp.array([0, 2])], jax.vmap(jax.jacfwd(of_three))(FEW_NUMBERS))
+
+
+def test_a_direction_of_large_and_small_numbers():
+    # y' = g - k y, with k from 1e-6 to 1e6 and g = k: y = 1 - exp(-k t).
+    k = np.logspace(-6, 6, 40)
+    m = Model(lambda t, y, p: p.g - p.k * y, np.zeros(40), {"k": k, "g": k})
+    f = lambda k, g: m.to_jax().solve([0.0, 0.5, 3.0], {"k": k, "g": g}, **TIGHT).y
+    t = np.array([0.0, 0.5, 3.0])[:, None]
+    by_g, by_k = -np.expm1(-k * t) / k, t * np.exp(-k * t) + np.expm1(-k * t) / k
+    for v, w in ((k, k / 2), (np.ones(40), np.ones(40))):
+        want = by_k * v + by_g * w
+        np.testing.assert_allclose(jax.jvp(f, (k, k), (v, w))[1], want, atol=3e-8 * np.abs(want).max())
 
 
 def test_by_jax_itself():
