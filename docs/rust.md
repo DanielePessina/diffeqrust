@@ -1,6 +1,6 @@
 # Start with Rust
 
-The solver is a crate with the name `bde`. This page is for programs in Rust. From Python, begin with [Start with Python](python.md).
+The solver is a crate with the name `bde`. This page is for programs in Rust. From Python, begin with [Getting started](getting-started.md).
 
 ## Set up
 
@@ -14,7 +14,7 @@ cargo add --git https://github.com/DanielePessina/diffeqrust bde
 
 Put one of the programs below in `src/main.rs`, and start it with `cargo run --release`. Without `--release`, Cargo leaves the solver slow.
 
-On a processor of the kind x86-64, begin with `RUSTFLAGS="-C target-cpu=native"`, see [Install](python.md#linux-on-x86-64). There, the solver is not tested yet.
+On a processor of the kind x86-64, begin with `RUSTFLAGS="-C target-cpu=native"`, see [Install](getting-started.md#linux-on-x86-64). There, the solver is not tested yet.
 
 There are two ways to solve:
 

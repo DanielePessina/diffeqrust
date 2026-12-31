@@ -3,12 +3,20 @@
 namespace site
 
 /// What the menu shows: the file without `.md`, and its name there. An empty file starts a new group.
-priv const MENU: [(str, str); 16] = [
-    ("", "Guides"),
+priv const MENU: [(str, str); 24] = [
+    ("", "Start here"),
     ("README", "Overview"),
-    ("python", "Start with Python"),
+    ("getting-started", "Getting started"),
     ("examples", "Examples"),
     ("methods", "Methods and tolerances"),
+    ("", "How do I…"),
+    ("doses-and-events", "Doses and events"),
+    ("many-solves", "Many solves"),
+    ("fitting", "Fit a model to data"),
+    ("jax-and-pytorch", "JAX and PyTorch"),
+    ("failed-solves", "When a solve fails"),
+    ("", "Look up"),
+    ("python", "The Python package"),
     ("rust", "Start with Rust"),
     ("how-it-works", "How it works"),
     ("", "In detail"),

@@ -1,18 +1,38 @@
-# Documentation
+# diffeqrust: documentation
 
-`diffeqrust` solves ordinary differential equations (ODEs), and ODEs with constraints (DAEs), with events, many at once, and with exact derivatives. The solver is written in Rust, a compiled language. You can use it from Python without knowing Rust.
+`diffeqrust` solves ordinary differential equations (ODEs), and ODEs with constraints (DAEs), with events, many at once, and with exact derivatives. You write the equations as a Python function. The package derives exact derivatives, compiles the equations, and solves them with a solver written in Rust, a compiled language. You can use it without knowing Rust.
 
-New here? [Start with Python](python.md): install it, and solve a first model in a few minutes.
+```sh
+uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+```
 
-## Guides
+This needs Rust and a C compiler, and is tested on Macs with Apple silicon: [Install](getting-started.md#install). It is early, and names may still change.
+
+## Start here
+
+| | |
+|---|---|
+| [Getting started](getting-started.md) | Install it, solve a first model, and check its numbers |
+| [Examples](examples.md) | Seven complete programs to copy, and what they print |
+| [Methods and tolerances](methods.md) | Which of the 19 methods to take, and how accurate the result is |
+
+## How do I…
 
 | I want to | Read |
 |---|---|
-| Install it, and solve a model from Python | [Start with Python](python.md) |
-| Copy a program that is close to mine | [Examples](examples.md) |
-| Choose a method and a tolerance | [Methods and tolerances](methods.md) |
-| Solve a model from Rust | [Start with Rust](rust.md) |
-| Understand the code | [How it works](how-it-works.md) |
+| Give doses, or react when something crosses a limit | [Doses and events](doses-and-events.md) |
+| Solve one model for many parameters | [Many solves](many-solves.md) |
+| Find the parameters that explain measurements | [Fit a model to data](fitting.md) |
+| Use a solve inside JAX or PyTorch | [JAX and PyTorch](jax-and-pytorch.md) |
+| Find out why a solve fails, or looks wrong | [When a solve fails](failed-solves.md) |
+
+## Look up
+
+| | |
+|---|---|
+| [The Python package](python.md) | All parts of a model, a result and a solver |
+| [Start with Rust](rust.md) | The same solver in a Rust program |
+| [How it works](how-it-works.md) | What happens from a Python function to a result, and where the code is |
 
 ## In detail
 

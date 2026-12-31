@@ -1,4 +1,4 @@
-# Choosing a method and a tolerance
+# Methods and tolerances
 
 **Start with BDF.** It is the default in Python, and suits stiff models of any size. A model is **stiff** if some parts of it change much faster than others. An explicit method then needs very many small steps, even where the solution is smooth.
 
@@ -45,16 +45,4 @@ In each step the solver estimates its error, and keeps it below `atol + rtol * |
 
 **The error at the end can be larger than the tolerance**, because the errors of all steps add up. BDF is typically 10 to 50 times over it. To see how large it is, solve again with a tolerance 100 times smaller and compare. Measurements: [Error control](error-control.md).
 
-## If a solve fails
-
-In Python, `solve` raises a `SolveError` that says the reason, and `solve_many` puts it in `r.error`. In Rust, it is `report.status`.
-
-| Python says | Status in Rust | Usual reason | Try |
-|---|---|---|---|
-| too many steps | `MaxSteps` | a stiff model with an explicit method, or two events that keep causing each other | `BDF` |
-| no step was short enough | `StepTooSmall` | the solution goes to infinity or jumps, or the tolerance is too tight | look at the state at the time where it stopped |
-| became NaN or infinite | `NonFinite` | the equations gave NaN or infinity, such as the logarithm of a negative state | guard that expression |
-| the matrix of the method is singular | `Singular` | the matrix of the method cannot be factored, often because an equation is missing | check the equations |
-| no state in which every balance holds | `Inconsistent` | no state near the start, or after an event, satisfies the constraints | a better first guess |
-
-The rest is in [solve.rs](../crates/bde/src/solve.rs).
+What to do if a solve fails: [When a solve fails](failed-solves.md).

@@ -1,4 +1,7 @@
-"""Runs the programs of docs/examples.md from the page itself. Each has to run alone, as a reader would copy it."""
+"""Runs the programs of docs/examples.md from the page itself. Each has to run alone, as a reader would copy it.
+Also compares what a program prints with what its page says that it prints."""
+import contextlib
+import io
 import re
 from pathlib import Path
 
@@ -8,15 +11,40 @@ from scipy.integrate import solve_ivp
 
 from diffeqrust import SolveError, Tsit5
 
-PAGE = (Path(__file__).parents[1] / "docs" / "examples.md").read_text()
+DOCS = Path(__file__).parents[1] / "docs"
+PAGE = (DOCS / "examples.md").read_text()
 # The first program below each heading of level two.
 PROGRAMS = dict(re.findall(r"(?ms)^## ([^\n]+)\n(?:(?!^## ).)*?```python\n(.*?)```", PAGE))
 
 
 def run(heading):
     """The names that the program below a heading made."""
-    exec(PROGRAMS[heading], found := {"__name__": "example"})
+    check(PROGRAMS[heading], printed(PAGE)[PROGRAMS[heading]], found := {"__name__": "example"})
     return found
+
+
+def printed(page):
+    """What the page says that its programs print, by program."""
+    return dict(re.findall(r"(?s)```python\n((?:(?!```).)*)```\n\n(?:It prints:\n\n)?```text\n(.*?)```", page))
+
+
+def check(program, want, names):
+    """Runs a program, and compares what it prints: the words exactly, and the numbers to 1 in 1,000."""
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        exec(program, names)
+    number = r"\d+(?:\.\d*)?(?:e[+-]?\d+)?"
+    words = lambda text: re.sub(number, "", text).split()
+    assert words(out.getvalue()) == words(want)
+    # 1e-6 more, because an error of the solver that a program prints is not the same everywhere.
+    np.testing.assert_allclose(*([float(x) for x in re.findall(number, text)] for text in (out.getvalue(), want)), rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.parametrize("name, count", [("getting-started", 3), ("failed-solves", 2)])
+def test_pages_whose_programs_go_on_from_each_other(name, count):
+    page, names = (DOCS / f"{name}.md").read_text(), {}
+    assert page.count("```python") == len(printed(page)) == count
+    for program, want in printed(page).items():
+        check(program, want, names)
 
 
 def test_every_section_has_one_program():

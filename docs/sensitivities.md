@@ -1,6 +1,6 @@
 # Sensitivities
 
-A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [Start with Python](python.md#sensitivities). The code of this page is in `crates/bde/src/sens.rs`.
+A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [The Python package](python.md#sensitivities). The code of this page is in `crates/bde/src/sens.rs`.
 
 ## How to ask for them
 

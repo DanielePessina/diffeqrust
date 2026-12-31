@@ -32,6 +32,15 @@ def test_links_lead_somewhere(page):
     assert not wrong
 
 
+def test_the_front_page_leads_somewhere():
+    links = re.findall(r'href="([^"]+)"', (ROOT / "site" / "banner.html").read_text())
+    for link in links:
+        page, _, heading = link.partition("#")
+        file = ROOT / "docs" / page.replace(".html", ".md")
+        assert file.exists() and (not heading or heading in headings(file)), link
+    assert links
+
+
 def test_every_page_is_in_the_index():
     index = (ROOT / "docs" / "README.md").read_text()
     assert [p.name for p in (ROOT / "docs").glob("*.md") if p.name != "README.md" and f"]({p.name})" not in index] == []

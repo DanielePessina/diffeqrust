@@ -1,8 +1,9 @@
 <header class="banner"><div>
 <div>
-<h1>Differential equations, with events and derivatives</h1>
-<p>For stiff systems, doses, constraints, and many solves at once. From Python or from Rust.</p>
-<p class="start"><a href="python.html">Start with Python</a><a href="examples.html">Examples</a></p>
+<h1>diffeqrust</h1>
+<p class="lead">Solves differential equations, with events and exact derivatives.</p>
+<p>You write the model in Python. A solver in Rust does the work.</p>
+<p class="start"><a href="getting-started.html">Get started</a><a href="examples.html">Examples</a></p>
 </div>
 <div class="window">
 <p class="top"><b>Drug in the blood</b><span class="both">5.95 left at 48 h</span><span class="first">0.91 left at 48 h</span><span class="second">5.04 left at 48 h</span><span class="none">0.00 left at 48 h</span></p>
@@ -18,3 +19,11 @@
 </div>
 </div>
 </div></header>
+<section class="cards" aria-label="What it can do">
+<a href="methods.html"><b>Stiff systems</b><span>Models with very fast and very slow parts, from a few states to thousands. 19 methods, and one good default.</span></a>
+<a href="doses-and-events.html"><b>Doses and events</b><span>Give an amount at a time, or act when something crosses a limit. The solver stops exactly there.</span></a>
+<a href="examples.html#a-dae"><b>Constraints</b><span>Equations that always hold, such as a binding in balance. These systems are called DAEs.</span></a>
+<a href="many-solves.html"><b>Many solves at once</b><span>A thousand patients in one call, on all cores. One that fails does not stop the others.</span></a>
+<a href="fitting.html"><b>Exact derivatives</b><span>For fits and samplers: how the result changes with each parameter. Forwards for a few, backwards for many.</span></a>
+<a href="jax-and-pytorch.html"><b>JAX and PyTorch</b><span>A solve is one step in your program, and gradients go through it.</span></a>
+</section>

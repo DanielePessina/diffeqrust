@@ -2,7 +2,7 @@
 
 A user writes one Python function. SymEngine derives the formulas and makes machine code in memory. The solver runs that code many times without going back to Python.
 
-**[python.md](python.md) shows how to use the package.** This page has the details behind it: the exact rules, and the contract with the solver. The code is in `python/diffeqrust/` and `crates/capi/src/prepared.rs`.
+**[The Python package](python.md) shows how to use the package.** This page has the details behind it: the exact rules, and the contract with the solver. The code is in `python/diffeqrust/` and `crates/capi/src/prepared.rs`.
 
 ## Where things are
 
@@ -119,7 +119,7 @@ Outputs are worked out after the solve, at the times asked for. So they do not c
 
 ### The `Simulator`
 
-[python.md](python.md) shows how to use it. How it works:
+[Fit a model to data](fitting.md) shows how to use it. How it works:
 
 - All experiments are one call of the solver, each with its own times, doses, start and parameters. A thread takes the next one when it is done.
 - A row of `x` becomes one row of parameters for each experiment. A name in `log10` means that `x` has the logarithm, and all derivatives are by that logarithm.
@@ -148,7 +148,7 @@ If two measurements in one experiment have different scales, that experiment is 
 
 ### Problems from PEtab files
 
-[PEtab](https://petab.readthedocs.io) describes a fit in files: a model in SBML, and tables. The extra `[petab]` brings the packages that read them, see [Install](python.md#install).
+[PEtab](https://petab.readthedocs.io) describes a fit in files: a model in SBML, and tables. The extra `[petab]` brings the packages that read them, see [Install](getting-started.md#install).
 
 `petab.read("fujita/problem.yaml")` returns the `model`, an `Experiment` for each condition, the unknown numbers with their bounds and published values, and the measurements as plain dictionaries. A condition can name an unknown of its own. `workflows/fit_petab.py` makes a misfit of these and fits it. Boehm and Fujita work, and agree with the published likelihoods to 2e-5. What is not supported raises an error that names it.
 
@@ -172,7 +172,7 @@ jax.vmap(loss)(many_p)                        # one batch, on all threads
 - Name only the parameters and start values that differ. The others keep their usual values, and cost nothing.
 - Derivatives by `parameters` and `start`, with `jacfwd`, `jacrev` or `grad`. `jacfwd` needs one solve with a column for each number that moves. So does `grad` for up to 30 numbers. For more, it solves, solves again with a record, and goes back through the steps; `jacrev` goes back once for each number in the result.
 - Derivatives by the amounts and times of doses. Each number costs as much as a parameter. In a list, as in `schedule={"dose": [(0.0, a), (12.0, b)]}` or `list(zip(times, amounts))`, only what depends on JAX is computed. In one array, times and amounts both are.
-- `jax.hessian` through a solve is an error, see [the limits](python.md#limits-in-both).
+- `jax.hessian` through a solve is an error, see [the limits](jax-and-pytorch.md#limits-in-both).
 - `solver=` takes any method of `Model.solve`. `BDF` is the default.
 - `t` is fixed when JAX compiles. So is the number of doses: give those that are not used the time `inf`. An event before the start makes the solve fail, as JAX cannot raise an error there.
 

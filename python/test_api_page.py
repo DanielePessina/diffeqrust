@@ -1,4 +1,5 @@
-"""Runs the examples of docs/python.md from the page itself, so that it cannot say what does not work."""
+"""Runs the examples of the guides for Python from the pages themselves, so that they cannot say what does not work.
+The pages whose programs also show what they print are in test_examples_page.py."""
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,8 @@ from scipy import sparse
 
 from diffeqrust import BDF, Event, Model, add, balance, sparse_dot, table
 
-PAGE = (Path(__file__).parents[1] / "docs" / "python.md").read_text()
+DOCS = Path(__file__).parents[1] / "docs"
+PAGE = "\n".join((DOCS / f"{name}.md").read_text() for name in ("getting-started", "python", "doses-and-events", "many-solves", "fitting", "jax-and-pytorch"))
 
 
 def run(heading, known):
@@ -25,16 +27,20 @@ def run(heading, known):
 
 @pytest.fixture(scope="module")
 def first():
-    """The first model, with what the page later calls `plan`."""
-    return run("A first model", {"plan": {"dose": [(0, 100), (24, 50)]}})
+    """The first model, from which the other pages go on."""
+    return run("A first model", {})
 
 
 def test_first_model(first):
     r = first["model"].solve(first["t"], schedule=first["plan"])
     np.testing.assert_allclose(r.y.blood[-1], 5.9543, atol=5e-5)
     np.testing.assert_allclose(r.y.blood[-1], sum(a * (np.exp(-0.1 * s) - np.exp(-s)) / 0.9 for a, s in ((100, 48), (50, 24))), rtol=1e-5)
-    np.testing.assert_array_equal(first["r"].t, [1, 4, 12])  # The last example, which starts before its first time.
-    np.testing.assert_allclose(first["r"].y.blood, r.y.blood[[2, 8, 24]], rtol=1e-4)
+
+
+def test_a_model(first):
+    r = run("A model", first)["r"]
+    np.testing.assert_array_equal(r.t, [1, 4, 12])  # The last example, which starts before its first time.
+    np.testing.assert_allclose(r.y.blood, first["r"].y.blood[[2, 8, 24]], rtol=1e-4)
 
 
 def test_results(first):
@@ -48,10 +54,23 @@ def test_results(first):
 
 
 def test_many_solves(first):
-    found = run("Many solves", first)
+    found = run("Parameters", first)
     r = found["r"]
     assert r.y.blood.shape == (1000, 97) and r.ok.all() and r.error == [None] * 1000
     np.testing.assert_array_equal(r.y.blood[7], found["model"].solve(found["t"], {"ke": np.linspace(0.05, 0.5, 1000)[7]}, schedule=found["plan"]).y.blood)
+
+
+def test_a_start_and_doses_for_each_solve(first):
+    r = run("A start or doses for each solve", first)["r"]
+    alone = first["model"].solve(first["t"], start={"blood": 2.0}, schedule={"dose": [(0, 200)]})
+    np.testing.assert_array_equal(r.y.blood[2], alone.y.blood)
+    run("Solves that fail", {"r": r})
+    pairs = first["model"].solve_many([0, 1], {"ka": np.array([1.0, 2.0]), "ke": np.array([0.1, 0.2])}, start={"gut": 1.0})
+    np.testing.assert_array_equal(pairs.y.blood[1], first["model"].solve([0, 1], {"ka": 2.0, "ke": 0.2}, start={"gut": 1.0}).y.blood)
+
+
+def test_doses(first):
+    run("Doses", first)
 
 
 def test_the_solver(first):
@@ -65,7 +84,8 @@ def test_the_solver(first):
 def test_events(first):
     known = {**first, "start": {"gut": 0.0, "blood": 0.0}, "parameters": {"ka": 1.0, "ke": 0.1, "f": 0.5, "lag": 2.0, "limit": 30.0}, "Event": Event, "add": add, "p": SimpleNamespace(stop=3.0, rate=1.0)}
     known["model"] = None  # The page makes its own.
-    r = run("Events", known)["model"].solve(first["t"], schedule={"dose": [(0, 100), (24, 50)], "wash": [12.0, 36.0]})
+    r = run("All kinds of events", known)["model"].solve(first["t"], schedule={"dose": [(0, 100), (24, 50)], "wash": [12.0, 36.0]})
+    run("Rates that switch", {"t": 1.0, "p": known["p"]})
     assert r.event_times.dose.tolist() == [2, 26] and r.event_times.wash.tolist() == [12, 36] and r.event_times.limit.size and r.event_times.refill.size
     # One that takes an amount, but does not add it.
     bound = Model(lambda t, y, p: {"bound": 0.0}, {"bound": 1.0}, {"share": 0.5}, events={"e": Event(lambda t, y, p, amount: {"bound": y.bound + amount * p.share}, amount=True)})
@@ -107,7 +127,7 @@ def test_backwards(first):
 def test_optimisers(first):
     m = Model(lambda t, y, p: {"gut": -p.ka * y.gut, "blood": p.ka * y.gut / p.weight - p.ke * y.blood}, {"gut": 0.0, "blood": 0.0}, {"ka": 1.0, "ke": 0.1, "weight": 1.0}, events={"dose": Event(add("gut"))})
     known = {"model": m, "t_low": np.arange(0, 9.0), "t_high": np.arange(0, 25.0, 4), "data": 0.0, "x0": np.zeros(3), "least_squares": lambda f, x, jac: (f(x), jac(x))}
-    sim = run("For optimisers and samplers", known)["sim"]
+    sim = run("A simulator", known)["sim"]
     assert sim.names == ["ka", "ke_mouse", "ke_human"] and sim.jacobian(np.zeros(3)).shape == (16, 3)
 
 
@@ -153,8 +173,10 @@ def test_larger_models(tmp_path, monkeypatch):
     found = run("Larger models", known)
     parts = Model(lambda t, y, p: {"blood": -y.blood, "liver": {"drug": y.blood, "layers": -sparse_dot(matrix, y.liver.layers) + y.liver.drug}}, found["start"])
     assert parts.solve([0, 1, 2]).y.liver.layers.shape == (3, 20)
-    m = Model(found["rhs"], {"total": 8.0, "free": 1.0}, {"ke": 0.4, "target": 5.0, "kd": 0.1})
+    always = run("Equations that always hold", known)
+    m = Model(always["rhs"], {"total": 8.0, "free": 1.0}, {"ke": 0.4, "target": 5.0, "kd": 0.1})
     r = m.solve([0, 1, 5], solver=BDF(rtol=1e-9, atol=1e-9))
     np.testing.assert_allclose(r.y.total, r.y.free + 5 * r.y.free / (0.1 + r.y.free), rtol=1e-8)
+    found = run("Models from other code", known)
     np.testing.assert_allclose(found["model"].solve([0, 1], solver=BDF(rtol=1e-9, atol=1e-9)).y[1], [np.cos(1), -np.sin(1)], atol=1e-7)
     np.testing.assert_allclose(found["in_c"].solve([0, 1], solver=BDF(rtol=1e-9, atol=1e-9)).y.gut[1], 10 * np.exp(-1), rtol=1e-6)

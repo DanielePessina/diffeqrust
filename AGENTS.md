@@ -36,9 +36,10 @@ python3 bench/quick.py       # half a minute: slower or less accurate than the b
 
 ## Documentation
 
-- The guides `python.md`, `examples.md`, `rust.md`, `methods.md` and `how-it-works.md` say what is true now. A change that makes one wrong also changes it, in the same commit. History belongs in `decisions.md`.
-- Tests run the examples from the pages: `python/test_api_page.py` those of `python.md`, `python/test_examples_page.py` those of `examples.md`, and `cargo test` those of `rust.md`. `python/test_links.py` follows the links between all pages.
+- The guides, which are all pages above "In detail" in the index, say what is true now. A change that makes one wrong also changes it, in the same commit. History belongs in `decisions.md`.
+- Tests run the examples from the pages: `python/test_examples_page.py` those of `examples.md`, `getting-started.md` and `failed-solves.md`, with what they print; `python/test_api_page.py` those of the other guides for Python; and `cargo test` those of `rust.md`. `python/test_links.py` follows the links between all pages.
 - A measured time has its date and what measured it.
+- One page for each question of a user. `getting-started.md` stays short, and `python.md` is for looking things up.
 - A new page goes into the index, and into `MENU` in `site/main.blood` if it is a guide or a detail. Only those become web pages; links to others go to GitHub. Plain Markdown only, no HTML: the site escapes it.
 - `.github/workflows/pages.yml` publishes the site. It runs on a push to `main` that changes the pages, and by hand.
 

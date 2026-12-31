@@ -1,76 +1,23 @@
-# Start with Python
+# The Python package
 
-`diffeqrust` solves differential equations, with events, many at once, and with exact derivatives. It does not fit them to data, but gives an optimiser all that it needs. You write the equations as a Python function. The package derives exact derivatives, compiles the equations in memory, and solves them with a solver written in [Rust](https://rust-lang.org), a compiled language. You do not need to know Rust.
+What the package can do, part by part. New here? Begin with [Getting started](getting-started.md).
 
-## Install
+The examples go on from the model in [Getting started](getting-started.md#a-first-model): `model`, `rhs`, `t` and `plan` are those from there.
 
-In a project of [uv](https://docs.astral.sh/uv/):
+## A model
 
-```sh
-uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
-```
+A model has equations, a start and parameters, and if you like events and outputs:
 
-With pip: `pip install "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"`.
-
-This compiles the solver on your computer, which takes about a minute the first time. It needs:
-
-- **Rust 1.101**, from [rustup](https://rustup.rs). We test with this version; older ones are not tried.
-- **Clang**, or another C compiler, which Rust uses to put the library together. On a Mac: `xcode-select --install`.
-- **Python 3.11 or later**.
-
-| System | |
+| | |
 |---|---|
-| macOS 15 or later, Apple silicon | works, and is tested |
-| Linux, arm64 | should build, but is not tested |
-| Linux, x86-64 | the same. It is slow without the [option below](#linux-on-x86-64) |
-| Intel Macs, Windows | no |
+| `rhs(t, y, p)` | returns the rate of change of each state |
+| `start`, `parameters` | the names, and the usual values |
+| `events` | what happens at an instant: [Doses and events](doses-and-events.md) |
+| `outputs(t, y, p)` | what follows from the states: [Outputs](#outputs) |
 
-Put the first model below in a file `first.py`, and start it with `uv run first.py`. For a newer version: `uv lock --upgrade-package diffeqrust`, then `uv sync`.
+The package calls these functions once, with symbols, derives exact derivatives, and compiles the equations in memory. The exact rules: [Models from Python](models-from-python.md). Models can also come [from files](fitting.md#from-files-and-tables), which then have the names and the values too.
 
-Some parts need more packages. Name them in brackets: `"diffeqrust[jax] @ git+..."` for JAX, `[torch]` for PyTorch, and `[petab]` for files in SBML and PEtab, which needs Python 3.12.
-
-**It is early.** Names may still change, and there are no releases yet. What is missing: [the last section](#not-there-yet).
-
-### Linux on x86-64
-
-Without more information, Rust makes code that runs on every such processor, and leaves out the fast instructions of the newer ones. Let it make code for yours. The library may then not run on another computer:
-
-```sh
-RUSTFLAGS="-C target-cpu=native" uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
-```
-
-## A first model
-
-A drug goes from the gut to the blood, and leaves it.
-
-```python
-import numpy as np
-from diffeqrust import Event, Model, add
-
-def rhs(t, y, p):
-    absorbed = p.ka * y.gut
-    return {"gut": -absorbed, "blood": absorbed - p.ke * y.blood}
-
-model = Model(
-    rhs,
-    start={"gut": 0.0, "blood": 0.0},
-    parameters={"ka": 1.0, "ke": 0.1},
-    events={"dose": Event(add("gut"))},
-)
-
-t = np.linspace(0, 48, 97)
-r = model.solve(t, schedule={"dose": [(0, 100), (24, 50)]})
-print(r.y.blood[-1])          # the amount in the blood at the end: 5.9543
-```
-
-- `start` and `parameters` give the names and the usual values. Nothing else has to be declared. For a model from a file, both come from the file.
-- `rhs` returns the rate of change of each state.
-- `r.y.blood` has the amount in the blood at each time in `t`.
-- An event changes the state at once; this one adds to `gut`. The `schedule` says when and how much, so each solve can have its own.
-
-The examples below go on from this one: `model`, `t` and `rhs` are those above, and `plan` is its schedule, `{"dose": [(0, 100), (24, 50)]}`.
-
-**Other values.** Name only what differs. The rest keeps its usual value, and a name that the model does not have is an error.
+**Other values.** Name only what differs:
 
 ```python
 r = model.solve(t, {"ke": 0.2}, schedule=plan)
@@ -82,10 +29,6 @@ r = model.solve(t, start={"blood": 10.0})
 ```python
 r = model.solve([1.0, 4.0, 12.0], t0=0.0, schedule=plan)
 ```
-
-A dose before the start is an error. A dose at the last time or later is not given, so that a next solve can start with it.
-
-**Where to go next.** [Examples](examples.md) has a complete program for each common task. [Methods and tolerances](methods.md) helps to choose a solver. The rest of this page goes through the package part by part, and [Models from Python](models-from-python.md) has the exact rules behind it.
 
 ## Results
 
@@ -106,18 +49,7 @@ Every solve gives a `Solution`, whether it is one solve or thousands.
 
 At the time of a dose, the results hold the value just **after** it. `at_events="before"` gives the one before.
 
-## Many solves
-
-`solve_many` uses all cores. Give an array where there was a number:
-
-```python
-r = model.solve_many(t, {"ke": np.linspace(0.05, 0.5, 1000)}, schedule=plan)
-r.y.blood          # solves x times
-r.ok               # which of them worked
-```
-
-- One value serves all solves. One dictionary as `schedule` does too; a list of them has one for each solve.
-- `solve` raises a `SolveError` if it fails. `solve_many` does not, because one bad solve should not lose the others: it has NaN in the results, and its reason in `r.error`.
+Thousands of solves in one call: [Many solves](many-solves.md).
 
 ## The solver
 
@@ -139,40 +71,6 @@ model.solve(t, solver=Rodas5P())
 - `BDF` solves its linear equations by elimination (LU) or by GMRES, whichever takes less work. `BDF(linear="lu")` and `BDF(linear="gmres")` choose one. Models with a `balance` or a mass matrix, derivatives, and an infinite `atol` always use LU. `r.stats["products"]` is above 0 where GMRES was used. More: [LU or GMRES](gmres.md).
 - `BDF` and the ESDIRK methods can use the same Jacobian for several steps: `BDF(keep_jacobian=50)`. Without it, the solver decides. When that helps: [Keeping a Jacobian](jacobian-reuse.md).
 - Something that a method cannot do, such as a `balance` with `Rosenbrock23`, is an error before the solve starts.
-
-## Events
-
-An event is a callback: at some instant, the solver calls a function that changes the state. It needs two things: **what** changes, and **when**. A dose is nothing special: it is an event that adds to a state.
-
-```python
-events = {
-    # An amount at times that each solve gives. A part of it is absorbed, after a delay.
-    "dose": Event(add("gut", fraction=lambda p: p.f), delay=lambda p: p.lag),
-    # At times that each solve gives, without an amount.
-    "wash": Event(lambda t, y, p: {"blood": 0.5 * y.blood}),
-    # Where a function crosses zero.
-    "limit": Event(lambda t, y, p: {"blood": 0.0}, when=lambda t, y, p: y.blood - p.limit, way="up"),
-    # The same, but adding: a refill of 50 whenever the gut is nearly empty.
-    "refill": Event(add("gut", 50.0), when=lambda t, y, p: y.gut - 1.0, way="down"),
-}
-model = Model(rhs, start, parameters, events=events)
-model.solve(t, schedule={"dose": [(0, 100), (24, 50)], "wash": [12.0, 36.0]})
-```
-
-- **What:** `add(state)`, `add(state, amount)`, or a function that returns the new values.
-- **When:** where `when` crosses zero, or else at the times in the `schedule`.
-- `add(state)` leaves the amount open, so its schedule has pairs of a time and an amount. All other schedules have times only.
-- A change is worked out from the state just before. States that it does not name stay as they are. Without a change, `Event(when=...)` only notes when it happened.
-- `stop=True` ends the solve there.
-- An amount can also do something else than being added: `Event(lambda t, y, p, amount: {"bound": y.bound + amount * p.share}, amount=True)`. Its schedule has pairs too.
-
-**Rates that switch**, such as an infusion that ends, are written with `np.where`. The solver finds the switch and does not step over it:
-
-```python
-infusion = np.where(t < p.stop, p.rate, 0.0)
-```
-
-Use `np.where` for every choice in a model: `if` is an error, because the function is called only once, with symbols. If a choice only protects a formula, as in `safe_where(y.x > 0, np.log(y.x), 0.0)`, use `safe_where` of this package. The solver does not stop there.
 
 ## Outputs
 
@@ -243,95 +141,7 @@ g.parameters.ke, g.start.gut, g.schedule.dose
 
 The loss stays in your hands: the solver only needs to know how it changes with each saved state. For `outputs`, write `r.backward(outputs={"effect": off})`. `g.schedule.dose` has the same rows as the schedule: the derivatives by each time and by each amount. `record` needs memory for each step, and works in `solve_many` too.
 
-The opposite is `r.forward`, in the direction of time: how does the result change if the parameters move this way? `r.forward({"ke": 1.0}).y.blood`. It solves once more, and does not need `record`. **JAX, PyTorch and the `Simulator` below are all made of these two.** The literature calls them forward sensitivities and adjoints; JAX calls them `jvp` and `vjp`. In PyTorch, `backward` means the same as here, but `forward` means running the model, which is `solve` here.
-
-## For optimisers and samplers
-
-Optimisers such as Ipopt, pyPESTO, Ceres and SciPy want one row of numbers `x` in, and plain arrays out. A `Simulator` is that connection. It knows nothing about any of them, or about noise or likelihoods.
-
-```python
-from diffeqrust import Experiment
-
-experiments = [
-    Experiment(t_low, schedule={"dose": [(0, 50)]}, parameters={"weight": 0.02, "ke": "ke_mouse"}),
-    Experiment(t_high, schedule={"dose": [(0, 200)]}, parameters={"weight": 70.0, "ke": "ke_human"}),
-]
-sim = model.simulator(experiments, unknown=["ka", "ke_mouse", "ke_human"], observe=["blood"], log10=True)
-```
-
-An `Experiment` describes one solve: its times, doses, start, and what differs in its parameters. That is a number, or the name of an unknown that only some experiments share. As in `solve`, it starts at its first time, or at `t0=`. With `name="mouse"`, `sim.index` calls it so.
-
-| | Gives | For |
-|---|---|---|
-| `sim.names` | the order of `x` | |
-| `sim.values(x)` | all simulated values in one row | methods without derivatives, samplers |
-| `sim.jacobian(x)` | values x unknowns | least squares |
-| `sim.forward(x, v)` | how the values change if `x` moves along `v` | methods that use products only |
-| `sim.backward(x, w)` | the gradient of `w · values` | the same, backwards |
-| `sim.value_and_gradient(x, loss)` | a number and its gradient; `loss(values)` returns a number and its derivative | Ipopt, quasi-Newton methods, Hamiltonian Monte Carlo |
-| `sim.index` | experiment, time and name of each value | matching with a table of data |
-
-- All experiments are solved together, on all cores.
-- `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient="forward"`, the default, or `"backward"`, for many unknowns: try it from about 20 on.
-- `observe` names outputs or states. Without it, all outputs are observed, or all states of a model without outputs.
-- A solve that fails gives NaN, and `sim.errors` has the reason for each experiment.
-- One `Simulator` can be used from several threads.
-
-With SciPy, for example:
-
-```python
-least_squares(lambda x: sim.values(x) - data, x0, sim.jacobian)
-```
-
-## From files and tables
-
-```python
-from diffeqrust import petab, sbml, table
-
-model = sbml.read("model.xml")                     # a `Model`
-
-problem = petab.read("problem.yaml")               # reads the model and the experiments of a fitting problem
-problem.model, problem.experiments, problem.unknown
-
-experiments = table.read(frame, experiment="id", time="time", amount="dose", to="dose")     # from a data frame
-```
-
-Each of these gives a list of `Experiment`, for `model.simulator`. The table has one row for each measurement or dose; a row with an amount is a dose. An experiment starts at its first row. `sbml` and `petab` need the extra packages of `[petab]`, see [Install](#install). They know only a part of both formats; anything else is an error that names it.
-
-## In JAX
-
-```python
-jmodel = model.to_jax()
-
-def loss(p):
-    r = jmodel.solve(t, p, schedule=plan)
-    return jnp.sum((r.y.blood - data) ** 2)
-
-jax.grad(loss)({"ka": 1.0, "ke": 0.1})
-```
-
-`jmodel.solve` has the arguments of `model.solve`, and parameters that are left out keep their usual values. `r` has `y`, `outputs` and `ok`. `jit`, `vmap`, `grad` and `jacfwd` work, also by the start, and by the times and amounts of doses. `vmap` runs many solves at once, on all cores, so there is no `solve_many`. `grad` by more than 30 numbers goes backwards through the steps by itself.
-
-## In PyTorch
-
-```python
-tmodel = model.to_torch()
-
-r = tmodel.solve(t, {"ka": ka, "ke": ke}, schedule=plan)      # tensors go in and come out
-torch.sum((r.y.blood - data) ** 2).backward()
-```
-
-Parameters, start, and the times and amounts of doses can be tensors. `tmodel.solve_many` works in the same way. The results are 64-bit tensors.
-
-Under it are only `solve(..., record=True)` and `backward`, so other frameworks can be connected in the same way.
-
-### Limits in both
-
-- **The equations** are ordinary Python with NumPy, as everywhere here. They cannot contain functions of `jnp` or `torch`, and so no neural network: that is an error when the model is made. What goes into a solve and what is done with its result can be anything.
-- **On the CPU.** The solver runs there. JAX and PyTorch move the numbers, also from and to a GPU.
-- **First derivatives only.** `jax.hessian`, or `grad` of `grad`, through a solve is an error of JAX: "Pure callbacks do not support JVP". So is it in PyTorch with `create_graph=True`. No wrong number comes out. For a sum of squares, `J.T @ J` with `J = jax.jacfwd(residuals)(p)` is the usual replacement.
-- **JAX** needs 64-bit numbers, `jax.config.update("jax_enable_x64", True)`. The saved times are fixed when it compiles.
-- **`Model.from_function`** has no derivatives. `to_torch()` solves such models, but not if a tensor needs a gradient. `to_jax()` is an error.
+The opposite is `r.forward`, in the direction of time: how does the result change if the parameters move this way? `r.forward({"ke": 1.0}).y.blood`. It solves once more, and does not need `record`. **[JAX, PyTorch](jax-and-pytorch.md) and the [`Simulator`](fitting.md) are all made of these two.** The literature calls them forward sensitivities and adjoints; JAX calls them `jvp` and `vjp`. In PyTorch, `backward` means the same as here, but `forward` means running the model, which is `solve` here.
 
 ## Larger models
 
@@ -349,7 +159,9 @@ start = {"blood": 10.0, "liver": {"drug": 0.0, "layers": np.zeros(20)}}
 
 **Sparse matrices.** Write `sparse_dot(A, y.layers)` instead of `A @ y.layers`.
 
-**Equations that always hold.** Some states have no rate. They follow from an equation, such as a binding so fast that it is always in balance. `balance(a, b)` says that both sides are equal:
+## Equations that always hold
+
+Some states have no rate. They follow from an equation, such as a binding so fast that it is always in balance. `balance(a, b)` says that both sides are equal:
 
 ```python
 def rhs(t, y, p):
@@ -359,6 +171,8 @@ def rhs(t, y, p):
 ```
 
 The start of such a state is only a first guess.
+
+## Models from other code
 
 **Functions that cannot be traced,** such as a table or compiled code. Everything else stays the same, but there are no sensitivities, and each call is a call to Python:
 

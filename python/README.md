@@ -30,7 +30,7 @@ Python 3.11 or later. Installing compiles the solver, so it also needs Rust 1.10
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
 
-More in [the guide](https://github.com/DanielePessina/diffeqrust/blob/main/docs/python.md#install).
+More in [the guide](https://github.com/DanielePessina/diffeqrust/blob/main/docs/getting-started.md#install).
 
 | Extra | For |
 |---|---|

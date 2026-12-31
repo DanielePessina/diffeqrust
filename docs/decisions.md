@@ -8,6 +8,8 @@ What was decided about the design and the public names, newest first. *Open*: ma
 |---|---|---|
 | The web pages are made from `docs/` by a small program in Blood, in `site/` | | it builds in seconds, and gives plain files that need no server and no JavaScript |
 | Only that folder needs Blood. It is a workspace of its own | | the solver and its tests need Rust and Python only |
+| A short first page, one page for each question ("How do I…"), and [python.md](python.md) only for looking things up | | one long page was the way in and the manual at once |
+| The pages show what each complete program prints, and a test compares it | | a reader sees the result before installing, and it stays right |
 | `cargo test` runs the programs of [rust.md](rust.md), through `crates/models` | | the page cannot say what does not compile |
 
 ## 31 December 2026: cheaper steps

@@ -1,6 +1,6 @@
 # Examples
 
-Seven complete programs. Each one runs as it stands: copy it into a file and start it. You need the package, see [Install](python.md#install). What else a program needs is said above it.
+Seven complete programs, and below each what it prints. Each one runs as it stands: copy it into a file and start it. You need the package, see [Install](getting-started.md#install). What else a program needs is said above it.
 
 | I have | Section |
 |---|---|
@@ -34,7 +34,14 @@ print(r.stats["accepted"], "steps")
 
 # How large is the error? Solve again, with a smaller tolerance and another method.
 exact = model.solve(t, solver=Radau5(rtol=1e-10, atol=1e-14))
-print("largest error of A:", np.abs(r.y.a - exact.y.a).max())
+print(f"largest error of A: {np.abs(r.y.a - exact.y.a).max():.1e}")
+```
+
+```text
+[1.         0.98517211 0.90551876 0.71582744 0.4505182  0.18320227
+ 0.03898348]
+450 steps
+largest error of A: 4.7e-07
 ```
 
 - B stays below 0.00004. The default `atol` of 1e-9 would leave it only a few digits, so it gets a smaller one.
@@ -77,9 +84,16 @@ print("highest:", np.nanmax(r.outputs.concentration))
 print("ended at", r.t_end)          # after that, the results are NaN
 ```
 
+```text
+doses arrive at [ 0.5 12.5 24.5 36.5]
+alarm at [ 1.66349852 13.29955495 25.27335293 37.27101471]
+highest: 2.507546302043496
+ended at 52.15791612893001
+```
+
 - The solver stops exactly at each dose and each crossing. You do not have to save times around them.
 - An event without a change, such as `alarm`, only notes when it happened.
-- All that an event can do: [Events in Python](python.md#events). What happens in which order: [Events](events.md).
+- All that an event can do: [Doses and events](doses-and-events.md). What happens in which order: [Events](events.md).
 
 ## A DAE
 
@@ -101,7 +115,12 @@ r = model.solve(np.linspace(0, 20, 41))
 
 print("free at the start:", r.y.free[0])
 bound = 5.0 * r.y.free / (0.1 + r.y.free)
-print("largest gap in the balance:", np.abs(r.y.total - r.y.free - bound).max())
+print(f"largest gap in the balance: {np.abs(r.y.total - r.y.free - bound).max():.1e}")
+```
+
+```text
+free at the start: 5.096223724479842
+largest gap in the balance: 7.1e-07
 ```
 
 - The start of `free` is only a first guess. The solver finds the value that fits, and the first saved state has it.
@@ -131,6 +150,12 @@ print(r.y.blood.shape)                                     # patients x times
 print("failed:", np.sum(~r.ok))
 low, middle, high = np.percentile(r.y.blood, [5, 50, 95], axis=0)
 print("at 24 h:", low[48], middle[48], high[48])
+```
+
+```text
+(1000, 97)
+failed: 0
+at 24 h: 2.4646663733116427 10.308520335202436 24.638284616837204
 ```
 
 - What is given once, such as the schedule here, serves all solves. A list of schedules gives each solve its own.
@@ -176,7 +201,14 @@ def loss(values):
     return 0.5 * off @ off, off / (0.03 * data)      # the number, and its derivative by each value
 
 value, gradient = sim.value_and_gradient(fit.x, loss)
-print("at the best fit:", value, gradient)           # the gradient is nearly zero: as near as the tolerance allows
+print("at the best fit:", value)
+print("gradient nearly zero:", np.abs(gradient).max() < 0.02)      # as near as the tolerance allows
+```
+
+```text
+ka, ke: [0.70598729 0.14918631]
+at the best fit: 1.984896454983009
+gradient nearly zero: True
 ```
 
 - With `log10=True`, `x` has the logarithms of the rates. That keeps them positive, and suits rates of very different size.
@@ -214,6 +246,11 @@ print(value, by_ke, by_dose)                         # by_dose is value / 100: t
 print(jax.vmap(highest, in_axes=(0, None))(jnp.array([0.05, 0.1, 0.2]), 100.0))
 ```
 
+```text
+76.78123309093132 -161.62692567751432 0.7678123309093131
+[85.36004997 76.7811929  66.87303149]
+```
+
 ## PyTorch
 
 Needs PyTorch: `uv add "diffeqrust[torch] @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"`.
@@ -246,4 +283,8 @@ for _ in range(5):
 print("ke:", torch.exp(log_ke).item())
 ```
 
-What does not work in JAX and PyTorch, such as second derivatives: [Limits in both](python.md#limits-in-both).
+```text
+ke: 0.2999996213125937
+```
+
+What does not work in JAX and PyTorch, such as second derivatives: [Limits in both](jax-and-pytorch.md#limits-in-both).

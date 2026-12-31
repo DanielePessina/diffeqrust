@@ -375,7 +375,7 @@ def test_the_same_with_sensitivities(balanced):
 
 @pytest.mark.parametrize("few", [0, 30])
 def test_second_derivatives_are_an_error_and_not_a_wrong_number(monkeypatch, few):
-    """As docs/python.md says."""
+    """As docs/jax-and-pytorch.md says."""
     import diffeqrust.jax as own
 
     monkeypatch.setattr(own, "FEW", few)

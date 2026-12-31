@@ -6,7 +6,7 @@ A solver for ordinary differential equations (ODEs), and for ODEs with constrain
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
 
-This compiles the solver, so it needs [Rust](https://rustup.rs) 1.101 and a C compiler. It is tested on Macs with Apple silicon: [more about installing](docs/python.md#install). **It is early:** names may still change.
+This compiles the solver, so it needs [Rust](https://rustup.rs) 1.101 and a C compiler. It is tested on Macs with Apple silicon: [more about installing](docs/getting-started.md#install). **It is early:** names may still change.
 
 ```python
 import numpy as np
@@ -33,9 +33,10 @@ The guides are also web pages, at [danielepessina.github.io/diffeqrust](https://
 
 | I want to | Read |
 |---|---|
-| Install it, and solve a model from Python | [docs/python.md](docs/python.md) |
+| Install it, and solve a first model | [docs/getting-started.md](docs/getting-started.md) |
 | Copy a program that is close to mine | [docs/examples.md](docs/examples.md) |
 | Choose a method and a tolerance | [docs/methods.md](docs/methods.md) |
+| Look up a part of the Python package | [docs/python.md](docs/python.md) |
 | Solve a model from Rust | [docs/rust.md](docs/rust.md) |
 | Understand the code | [docs/how-it-works.md](docs/how-it-works.md) |
 
