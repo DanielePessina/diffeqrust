@@ -209,6 +209,8 @@ struct Prepared {
 /// What a model is made of.
 struct Parts {
     n: usize,
+    /// As in `Problem::work`.
+    work: Option<f64>,
     /// That of df/dy.
     pattern: Pattern,
     /// In the order of the pattern. Empty: the identity.
@@ -412,6 +414,9 @@ impl Problem for Model<'_> {
         self.live.at(t, y);
         self.parts.rhs.call(&self.live.x, out);
     }
+    fn work(&self) -> Option<f64> {
+        self.parts.work
+    }
     fn rhs_of(&mut self, t: f64, room: &mut [f64], write: impl FnOnce(&mut [f64]), out: &mut [f64]) {
         self.live.x[0] = t;
         write(&mut self.live.x[1..1 + room.len()]);
@@ -598,7 +603,7 @@ impl Problem for Model<'_> {
 }
 
 /// Studies a model with `n` states, once for many solves. `starts` and `rows` are the pattern of df/dy by columns, and
-/// `mass` is as in `Parts`.
+/// `mass` is as in `Parts`. `work` is as in `Problem::work`, or 0 if it is not known.
 /// Returns a handle for `bde_model_solve`, which any thread may use, but only one at a time. `bde_model_free` ends it.
 ///
 /// `functions` has the addresses of a function and of its data, for f, df/dy, df/dt and the event functions, and then
@@ -610,6 +615,7 @@ impl Problem for Model<'_> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bde_model_new(
     n: usize,
+    work: f64,
     starts: *const usize,
     starts_len: usize,
     rows: *const usize,
@@ -643,6 +649,7 @@ pub unsafe extern "C" fn bde_model_new(
         };
         let parts = Parts {
             n,
+            work: (work > 0.0).then_some(work),
             pattern: Pattern { starts: starts.to_vec(), rows: rows.to_vec() },
             mass: mass.to_vec(),
             rhs: functions[0],

@@ -7,6 +7,8 @@ struct Ring {
     spread: f64,
     /// Where `y[0]` has fallen to this, one is added to all states.
     level: Option<f64>,
+    /// What the model says about the work of its `f`.
+    work: Option<f64>,
     /// The last point has no rate, but is the mean of its neighbours.
     bound: bool,
     parameters: usize,
@@ -14,7 +16,7 @@ struct Ring {
 
 impl Ring {
     fn new(spread: f64) -> Ring {
-        Ring { n: 200, spread, level: None, bound: false, parameters: 0 }
+        Ring { n: 200, spread, level: None, work: None, bound: false, parameters: 0 }
     }
 
     fn wave(&self, k: usize, i: usize) -> f64 {
@@ -43,6 +45,9 @@ impl Problem for Ring {
         for i in 0..n {
             out[i] = self.spread * (y[(i + n - 1) % n] - 2.0 * y[i] + y[(i + 1) % n]);
         }
+    }
+    fn work(&self) -> Option<f64> {
+        self.work
     }
     fn pattern(&self) -> Pattern {
         let n = self.n;
@@ -127,13 +132,14 @@ fn it_solves_a_system_and_says_when_it_cannot() {
     let y = vec![0.0; p.n];
     l.differentiate(&mut p, 0.0, &y, &y, Options::default());
     let mut g = Gmres::default();
+    g.fit(p.n);
     g.renew(&l);
     // No two rows are alike, and the errors allowed differ.
     let b: Vec<f64> = (0..p.n).map(|i| (i as f64).sin()).collect();
     let per: Vec<f64> = (0..p.n).map(|i| 1.0 + (i % 7) as f64).collect();
     let c = 0.4;
     let mut x = b.clone();
-    assert!(g.solve(c, &mut x, &per, 1e-12));
+    assert!(g.solve(None::<Near<'_, Ring>>, c, &mut x, &per, 1e-12));
     // I / c - J times the solution is `b` again.
     assert!(l.factor(1.0 / c));
     let mut left = vec![0.0; p.n];
@@ -142,10 +148,10 @@ fn it_solves_a_system_and_says_when_it_cannot() {
     // Heat goes one point further with each product: too few to reach all points.
     let mut one = vec![0.0; p.n];
     one[0] = 1.0;
-    assert!(!g.solve(1e6, &mut one, &per, 1e-12));
+    assert!(!g.solve(None::<Near<'_, Ring>>, 1e6, &mut one, &per, 1e-12));
     // Without a right side there is nothing to do.
     let mut nothing = y.clone();
-    assert!(g.solve(c, &mut nothing, &per, 1e-12) && nothing == y);
+    assert!(g.solve(None::<Near<'_, Ring>>, c, &mut nothing, &per, 1e-12) && nothing == y);
 }
 
 #[test]
@@ -167,6 +173,19 @@ fn rows_of_any_length_are_multiplied() {
     a.times(&x, &by, &mut out);
     let exact: Vec<f64> = (0..n).map(|i| by[i] * (0..n).map(|j| full[j * n + i] * x[j]).sum::<f64>()).collect();
     assert!(furthest(&out, &exact) < 1e-13);
+}
+
+#[test]
+fn a_full_matrix_is_multiplied() {
+    let mut number = random();
+    for n in [1, 4, 7, 30] {
+        let full: Vec<f64> = (0..n * n).map(|_| number()).collect();
+        let (x, by): (Vec<f64>, Vec<f64>) = (0..n).map(|_| (number(), number())).unzip();
+        let mut out = vec![f64::NAN; n];
+        full_times(&full, &x, &by, &mut out);
+        let exact: Vec<f64> = (0..n).map(|i| by[i] * (0..n).map(|j| full[j * n + i] * x[j]).sum::<f64>()).collect();
+        assert!(furthest(&out, &exact) < 1e-13);
+    }
 }
 
 /// Numbers between 0.1 and 1 that look random.
@@ -263,14 +282,60 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
 }
 
 #[test]
-fn few_states_and_full_matrices_use_the_lu() {
-    for n in [20, 200] {
-        let mut l = Linear::new(&Ring { n, ..Ring::new(1.0) });
-        assert_eq!(Turns::new(&mut l, with(LinearSolver::Auto), false).gmres, n == 200);
-        assert!(Turns::new(&mut l, with(LinearSolver::Gmres), false).gmres);
-        assert!(!Turns::new(&mut l, with(LinearSolver::Lu), false).gmres);
-        l.model = Pattern::full(n);
-        l.jac = vec![1.0; n * n];
-        assert!(!Turns::new(&mut l, with(LinearSolver::Auto), false).gmres);
+fn who_begins() {
+    let turns = |ring: Ring, full: bool, linear| {
+        let mut w = Stiff::new(&ring);
+        if full {
+            w.linear.model = Pattern::full(ring.n);
+            w.linear.jac = vec![1.0; ring.n * ring.n];
+        }
+        let turns = Turns::new(&ring, &mut w, with(linear), false);
+        (turns.gmres, turns.free())
+    };
+    let of = |n, work| Ring { n, work, ..Ring::new(1.0) };
+    use LinearSolver::*;
+    // Few states: LU. More: GMRES, by the Jacobian or by an `f` that is said to be cheap.
+    assert_eq!(turns(of(20, Some(60.0)), false, Auto), (false, false));
+    assert_eq!(turns(of(200, None), false, Auto), (true, false));
+    assert_eq!(turns(of(200, Some(1e5)), false, Auto), (true, false));
+    assert_eq!(turns(of(200, Some(600.0)), false, Auto), (true, true));
+    // The same with a full Jacobian.
+    assert_eq!(turns(of(200, None), true, Auto), (true, false));
+    assert_eq!(turns(of(200, Some(1e5)), true, Auto), (true, false));
+    assert_eq!(turns(of(200, Some(3e4)), true, Auto), (true, true));
+    assert!(turns(of(50, None), true, Auto).0 && !turns(of(50, None), false, Auto).0 && !turns(of(20, None), true, Auto).0);
+    // What was asked for.
+    assert_eq!(turns(of(20, None), true, Gmres), (true, false));
+    assert_eq!(turns(of(200, Some(600.0)), false, Lu), (false, false));
+}
+
+#[test]
+fn products_by_differences_need_no_jacobian() {
+    // With an event, and with times to save, whose error is estimated by one more system.
+    let start = |work| Ring { level: Some(6.0), work, ..Ring::new(20.0) };
+    let times: Vec<f64> = (1..=9).map(|i| f64::from(i) / 5.0).collect();
+    let mut found = vec![];
+    for work in [None, Some(600.0)] {
+        let mut p = start(work);
+        let mut y = p.exact(0.0);
+        let mut saves = Saves::at(&times);
+        let r = run(&mut p, &mut y, 2.0, LinearSolver::Gmres, &mut saves);
+        assert!(r.events > 0 && r.products > 0 && r.factorisations == 0);
+        assert_eq!(r.jacobians == 0, work.is_some());
+        found.push((saves.states, r));
     }
+    assert!(furthest(&found[0].0, &found[1].0) < 1e-6);
+    // The differences are nearly exact, so there are not more products, and each one is an `f`.
+    let (by_jacobian, by_differences) = (&found[0].1, &found[1].1);
+    assert!(by_differences.products <= by_jacobian.products * 11 / 10);
+    assert!(by_differences.evals >= by_differences.products + by_differences.accepted);
+}
+
+#[test]
+fn lu_takes_over_from_products_by_differences() {
+    let mut p = Ring { work: Some(600.0), ..Ring::new(1e5) };
+    let mut y = p.exact(0.0);
+    let r = run(&mut p, &mut y, 0.02, LinearSolver::Auto, &mut Saves::none());
+    assert!(r.products > 0 && r.factorisations > 0 && r.jacobians > 0);
+    assert!(furthest(&y, &p.exact(0.02)) < 1e-6);
 }

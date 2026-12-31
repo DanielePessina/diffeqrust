@@ -5,7 +5,8 @@
 //! method, with the norm of the error test and a tolerance that follows from it: P. N. Brown and A. C. Hindmarsh, Applied
 //! Mathematics and Computation 31 (1989), 40.
 //!
-//! The space is the same for `J` as for `I - c J`, so it is built from `J` alone.
+//! The space is the same for `J` as for `I - c J`, so it is built from `J` alone. And `J` is only ever multiplied, so a difference of two `f` can
+//! stand for a product, and then nobody has to make `J`: see `Near`.
 
 use super::*;
 
@@ -118,14 +119,73 @@ impl Run<'_> {
     }
 }
 
+/// `out = J x` for a full `J`, column after column, each row multiplied by its number in `by`. Without indices to read, that is more than twice as fast.
+fn full_times(jac: &[f64], x: &[f64], by: &[f64], out: &mut [f64]) {
+    let n = x.len();
+    out.fill(0.0);
+    // Four columns at a time, so that `out` is read and written less often.
+    let whole = n - n % 4;
+    for (columns, x) in jac.chunks_exact(4 * n).zip(x.as_chunks::<4>().0) {
+        let (a, rest) = columns.split_at(n);
+        let (b, rest) = rest.split_at(n);
+        let (c, d) = rest.split_at(n);
+        for ((((out, a), b), c), d) in out.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+            *out = d.mul_add(x[3], c.mul_add(x[2], b.mul_add(x[1], a.mul_add(x[0], *out))));
+        }
+    }
+    for (column, x) in jac[whole * n..].chunks_exact(n).zip(&x[whole..]) {
+        for (out, a) in out.iter_mut().zip(column) {
+            *out = a.mul_add(*x, *out);
+        }
+    }
+    for (out, by) in out.iter_mut().zip(by) {
+        *out *= by;
+    }
+}
+
+/// The model near a state, for products by its `J` without a Jacobian: `J x` is about `(f(y + s x) - f(y)) / s`.
+///
+/// Source: Brown and Hindmarsh, as above. SUNDIALS does the same, also with a change as large as the allowed error: `cvLsDQJtimes` in
+/// src/cvodes/cvodes_ls.c of CVODE 7.9.0, BSD-3-Clause, https://github.com/LLNL/sundials. The idea is theirs, the code is ours.
+pub(crate) struct Near<'a, P> {
+    pub(crate) p: &'a mut P,
+    pub(crate) t: f64,
+    pub(crate) y: &'a [f64],
+    /// `f(t, y)`.
+    pub(crate) f: &'a [f64],
+    /// Counts the evaluations.
+    pub(crate) evals: &'a mut usize,
+}
+
+impl<P: Problem> Near<'_, P> {
+    /// `out = J x`, each number multiplied by its own in `by`. `x` is a direction of GMRES, with length 1 in units of the allowed error.
+    fn times(&mut self, x: &[f64], by: &[f64], room: &mut [f64], out: &mut [f64]) {
+        // So far that the root mean square of the change is the allowed error: `f` is nearly straight there, and rounding does not show yet.
+        let s = (x.len() as f64).sqrt();
+        let write = |moved: &mut [f64]| {
+            for ((moved, y), x) in moved.iter_mut().zip(self.y).zip(x) {
+                *moved = s.mul_add(*x, *y);
+            }
+        };
+        self.p.rhs_of(self.t, room, write, out);
+        *self.evals += 1;
+        for ((out, f), by) in out.iter_mut().zip(self.f).zip(by) {
+            *out = (*out - f) * by / s;
+        }
+    }
+}
+
 /// The memory of GMRES for one model.
 #[derive(Clone, Default)]
 pub(crate) struct Gmres {
+    /// The Jacobian, in one of these.
     jac: ByRows,
+    full: Vec<f64>,
     /// The directions, one state after another. They have length 1 and are perpendicular.
     v: Vec<f64>,
     x: Vec<f64>,
     product: Vec<f64>,
+    room: Vec<f64>,
     /// One over `per`: the allowed error in each number.
     allowed: Vec<f64>,
     /// How many products were made, and with how many directions each of them was compared, all together.
@@ -134,14 +194,25 @@ pub(crate) struct Gmres {
 }
 
 impl Gmres {
+    /// Makes room for `n` states.
+    pub(crate) fn fit(&mut self, n: usize) {
+        if self.x.len() != n {
+            self.v = vec![0.0; (DIRECTIONS + 1) * n];
+            for part in [&mut self.x, &mut self.product, &mut self.room, &mut self.allowed] {
+                *part = vec![0.0; n];
+            }
+        }
+    }
+
     /// Takes over a new Jacobian.
     pub(crate) fn renew(&mut self, l: &Linear) {
-        if self.x.len() != l.n || self.jac.from.len() != l.jac.len() {
+        self.full.clear();
+        if l.model.is_full() {
+            self.full.extend_from_slice(&l.jac);
+            return;
+        }
+        if self.jac.starts.len() != l.n + 1 || self.jac.from.len() != l.jac.len() {
             self.jac = ByRows::new(l.n, &l.model);
-            self.v = vec![0.0; (DIRECTIONS + 1) * l.n];
-            self.x = vec![0.0; l.n];
-            self.product = vec![0.0; l.n];
-            self.allowed = vec![0.0; l.n];
         }
         for (v, &e) in self.jac.values.iter_mut().zip(&self.jac.from) {
             *v = l.jac[e as usize];
@@ -150,7 +221,8 @@ impl Gmres {
 
     /// Solves `(I / c - J) x = b` in place, until what is left of the right side of `(I - c J) x = c b` is below `enough`. That is measured as the error
     /// of a step is: the root mean square, with each number multiplied by the one in `per`. False if it takes too many directions.
-    pub(crate) fn solve(&mut self, c: f64, b: &mut [f64], per: &[f64], enough: f64) -> bool {
+    /// The products are by the Jacobian of `renew`, or with `near` by differences.
+    pub(crate) fn solve<P: Problem>(&mut self, mut near: Option<Near<'_, P>>, c: f64, b: &mut [f64], per: &[f64], enough: f64) -> bool {
         let n = b.len();
         let enough = enough * (n as f64).sqrt();
         // The first direction is the right side, in units of the allowed error.
@@ -172,7 +244,11 @@ impl Gmres {
             for i in 0..n {
                 self.x[i] = self.v[k * n + i] * self.allowed[i];
             }
-            self.jac.times(&self.x, per, &mut self.product);
+            match &mut near {
+                Some(near) => near.times(&self.x, per, &mut self.room, &mut self.product),
+                None if self.full.is_empty() => self.jac.times(&self.x, per, &mut self.product),
+                None => full_times(&self.full, &self.x, per, &mut self.product),
+            }
             self.products += 1;
             self.pairs += k + 1;
             let mut along = [0.0; DIRECTIONS + 1];
@@ -183,8 +259,8 @@ impl Gmres {
             let left = length(&new[..n]);
             along[k + 1] = left;
             good = small.add(c, &along) <= enough;
-            // If nothing new is left, the solution is exact, and `good`.
-            if left == 0.0 {
+            // If nothing new is left, the solution is exact, and `good`. If it is no number, more directions do not help.
+            if left == 0.0 || !left.is_finite() {
                 break;
             }
             stretch(&mut new[..n], 1.0 / left);

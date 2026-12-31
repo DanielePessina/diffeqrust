@@ -15,6 +15,11 @@ impl Pattern {
     pub fn full(n: usize) -> Pattern {
         Pattern { starts: (0..=n).map(|j| j * n).collect(), rows: (0..n * n).map(|e| e % n).collect() }
     }
+    /// Whether every entry may be there, each column from top to bottom.
+    pub(crate) fn is_full(&self) -> bool {
+        let n = self.starts.len() - 1;
+        self.rows.len() == n * n && self.rows.iter().enumerate().all(|(e, &row)| row == e % n)
+    }
     /// No entries, in a matrix with `columns` columns.
     pub fn empty(columns: usize) -> Pattern {
         Pattern { starts: vec![0; columns + 1], rows: vec![] }
@@ -45,6 +50,11 @@ pub trait Problem {
     fn size(&self) -> usize;
     /// Puts `f(t, y)` in `out`.
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]);
+    /// About how many additions and multiplications one `rhs` takes, where an `exp` counts as 15 and a division as 5. BDF then knows whether an
+    /// `rhs` is cheaper than a product by the Jacobian: see turns.rs. None: the model does not say.
+    fn work(&self) -> Option<f64> {
+        None
+    }
     /// The same for the state that `write` puts in an array. A model that keeps the state in an array of its own can let it write there, which
     /// saves a copy; the others get it in `room`.
     fn rhs_of(&mut self, t: f64, room: &mut [f64], write: impl FnOnce(&mut [f64]), out: &mut [f64]) {

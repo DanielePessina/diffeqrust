@@ -73,7 +73,7 @@ class BDF(_KeepsJacobian):
 
     linear_solver  How the linear equations of each step are solved. "auto": elimination (LU) or GMRES, whichever takes less work; that can
                    change during a solve. GMRES makes no factors, only products by the Jacobian, which is often faster for 100 states and
-                   more. "lu" and "gmres": always that one, but models with a `balance` or a mass matrix, derivatives, and an infinite
+                   more, or 40 if all act on all. "lu" and "gmres": always that one, but models with a `balance` or a mass matrix, derivatives, and an infinite
                    `atol` always use LU.
     """
     linear_solver: str = "auto"

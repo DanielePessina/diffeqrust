@@ -112,6 +112,7 @@ Each function below is optional. [problem.rs](../crates/bde/src/problem.rs) desc
 |---|---|---|
 | `pattern` | which states each equation reads | the solver assumes that each reads all. Slow for large models |
 | `jacobian` | the derivatives of the rates by the states | the solver takes differences |
+| `work` | how many operations one `rhs` takes, roughly | BDF does not know whether it could do without a Jacobian: see [LU or GMRES](gmres.md) |
 | `mass` | the matrix `M` in `M y' = f(t, y)`. A singular one makes a DAE | `M` is the identity |
 | `events`, `event`, `on_event` | functions to watch, and what to do where one crosses zero | no events |
 | `next_stop`, `on_stop` | times at which the state changes, such as doses | no stops |

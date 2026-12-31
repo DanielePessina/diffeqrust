@@ -12,6 +12,19 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | The pages show what each complete program prints, and a test compares it | | a reader sees the result before installing, and it stays right |
 | `cargo test` runs the programs of [rust.md](rust.md), through `crates/models` | | the page cannot say what does not compile |
 
+## 31 December 2026: full matrices
+
+Trials on an M1 Pro, one thread. The reasons are in [gmres.md](gmres.md).
+
+| Decision | | Why |
+|---|---|---|
+| BDF makes no Jacobian where an `f` is cheaper than a product by it: products by differences | *open* | coagulation, with 500 states that all act on all, takes 34 instead of 95 ms at 1e-9, with an error of 1.7e-8 instead of 2.0e-8. Grids gain 9 to 23 %, and egfr, a reaction network, 42 % |
+| `Problem::work` says how many operations one `f` takes. Nobody has to give it | *open* | the costs of `f` are not known otherwise, and measuring them by the clock would give other digits in each solve. Only models with loops give it: the steps on their tape |
+| A rough count is enough: 5 for a division, 15 for an `exp`, 0.15 ns for each. Differences are taken below 0.8 of the cost of a product by the Jacobian | | the estimate is right within a factor of about 2, and near the limit both ways take about as long. It picked the faster one on all eight models where both were tried |
+| Full matrices get GMRES from 40 states on, sparse ones still from 100 | *open* | with 50 states it takes 0.55 to 0.85 of the time of LU, with 30 up to a fifth less, with 20 or fewer nothing changes |
+| A full Jacobian is multiplied without indices, and kept for 30 steps as with LU | | 86 to about 36 us for a product with 500 states. So it never makes more Jacobians than LU, whatever they cost |
+| A full matrix goes straight into the library for full matrices | | the order of elimination and its copies took 0.4 ms for each factorisation of 500 states, now 0.2. Rodas5P takes 13 % less, Kvaerno5 5 % |
+
 ## 31 December 2026: step size and factors
 
 Trials on an M1 Pro, one thread. Work is counted in instructions of the processor.
@@ -62,5 +75,5 @@ Trials on an M1 Pro, one thread.
 | `r.stats["products"]` counts the products by the Jacobian, `Report.products` in Rust | *open* | shows whether GMRES was used |
 | The rule counts operations, not seconds | | the same solve gives the same digits every time |
 | No preconditioner | | GMRES with ILU(0) lost to the better of plain GMRES and LU on every model, or gained at most 4 %; blocks of the diagonal saved at most 8 % of the products |
-| Products by the sparse Jacobian, not by differences | | exact, and as fast or faster on five of six models. On `cahn_hilliard` differences were about 15 % faster |
+| Products by the sparse Jacobian, not by differences | | exact, and as fast or faster on five of six models. On `cahn_hilliard` differences were about 15 % faster. Changed since: see full matrices |
 | DAEs, mass matrices and derivatives stay with LU | | derivatives need the factors anyway |

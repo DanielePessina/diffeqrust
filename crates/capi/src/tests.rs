@@ -155,7 +155,7 @@ fn decaying() -> u64 {
     unsafe {
         #[rustfmt::skip]
         let handle = bde_model_new(
-            1, starts.as_ptr(), 2, rows.as_ptr(), 1, null(), 0, functions.as_ptr().cast(), functions.len(),
+            1, 0.0, starts.as_ptr(), 2, rows.as_ptr(), 1, null(), 0, functions.as_ptr().cast(), functions.len(),
             null(), 0, null(), 0, null(), 0, null(), 0,
         );
         handle

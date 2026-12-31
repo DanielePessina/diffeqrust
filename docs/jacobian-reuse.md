@@ -11,7 +11,7 @@ With `Options.keep_jacobian = k`, BDF and the ESDIRK methods keep `J` until one 
 - It is `k` steps old.
 - An event, a stop, or the start of a solve.
 
-`k = 0` means a new `J` for all new factors. **By default** `k` is 50 if `J` comes from differences and takes more than 10 evaluations, and otherwise 0. DAEs always get a new one. While BDF uses [GMRES](gmres.md), there are no factors, and a model's own `J` is made anew after 10 steps instead of 30. Rosenbrock methods need the current `J` for their order, and Radau has its own rule.
+`k = 0` means a new `J` for all new factors. **By default** `k` is 50 if `J` comes from differences and takes more than 10 evaluations, and otherwise 0. DAEs always get a new one. While BDF uses [GMRES](gmres.md), there are no factors, and a model's own `J` is made anew after 10 steps instead of 30 if it is sparse. Where `f` is cheap, BDF needs no `J` at all. Rosenbrock methods need the current `J` for their order, and Radau has its own rule.
 
 ## Why that default
 

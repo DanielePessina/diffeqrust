@@ -75,3 +75,36 @@ def test_derivatives_use_lu_whatever_was_asked():
 def test_only_bdf_has_gmres():
     with pytest.raises(TypeError, match="linear_solver"):
         Rodas5P(linear_solver="gmres")
+
+
+def crowd(n, rate=1.0, **more):
+    """All states act on all, through a full matrix."""
+    mix = np.random.default_rng(4).uniform(0, 1, (n, n)) - n / 2 * np.eye(n)
+    return Model(lambda t, y, p: p.k * (mix @ y) - y * y.sum(), np.ones(n), {"k": rate}, **more)
+
+
+@pytest.mark.parametrize("n", [20, 60, 150])
+def test_full_matrices(n):
+    """GMRES from 40 states on. A model that does not say how much work its `f` is gets products by the Jacobian."""
+    found = {(linear, how): crowd(n, compile=how).solve([0.0, 0.1, 1.0], solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("auto", "lu") for how in ("auto", "quick")}
+    for (linear, _), r in found.items():
+        assert (r.stats["products"] > 0) == (linear == "auto" and n >= 40)
+        np.testing.assert_allclose(r.y, found["lu", "auto"].y, rtol=1e-6, atol=1e-10)
+    assert found["auto", "quick"].stats["jacobians"] > 0
+
+
+def test_all_pairs_need_no_jacobian():
+    """Smoluchowski's equations: an `f` is cheaper than a product by the full Jacobian."""
+    n = 200
+    pairs = Model(lambda t, y, p: p.k * (np.concatenate([np.zeros(1), np.convolve(y, y)[: n - 1]]) - 2 * y * y.sum()), np.eye(1, n)[0], {"k": 1.0})
+    auto, lu = (pairs.solve([0.0, 1.0, 10.0], solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("auto", "lu"))
+    assert auto.stats["products"] > 0 and auto.stats["jacobians"] == 0 and auto.stats["factorisations"] == 0
+    np.testing.assert_allclose(auto.y, lu.y, atol=1e-9)
+
+
+def test_products_by_differences_with_events_and_doses():
+    events = {"dose": Event(lambda t, y, p: y + 0.1), "low": Event(lambda t, y, p: y + 0.05, when=lambda t, y, p: y[0] - 0.05, way="down")}
+    found = [crowd(150, events=events).solve([0.0, 0.05, 0.3], schedule={"dose": [0.03]}, solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("auto", "lu")]
+    assert found[0].stats["products"] > 0 and len(found[0].event_times.low) > 0
+    np.testing.assert_allclose(found[0].event_times.low, found[1].event_times.low, rtol=1e-5)
+    np.testing.assert_allclose(found[0].y, found[1].y, atol=1e-7)

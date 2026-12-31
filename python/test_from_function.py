@@ -164,7 +164,8 @@ def test_sparse_jacobian_against_scipy(method):
         evals.append(s.stats["evals"])
     # A Jacobian saves evaluations, and so does a pattern for the differences.
     assert evals[0] < evals[1] < evals[3]
-    assert evals[0] == evals[2]
+    if method is not BDF:  # It solves with the full matrix by GMRES, and with this sparse one by LU.
+        assert evals[0] == evals[2]
 
 
 @each(STIFF)

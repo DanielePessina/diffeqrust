@@ -123,6 +123,15 @@ class Trace:
             now = np.unique(read[(read >= 0) & ~reached[read]])
         return reached[:-1]
 
+    def work(self):
+        """About how many operations the steps take: one for an addition or a product, 5 for a division, and 15 for a function such as `exp`. In a long
+        sum, a product and its addition are one. The solver chooses by this how it solves its linear equations: see docs/gmres.md."""
+        op = np.where(self.inner, T.CONST, self.op)  # Those that nobody needs do not count.
+        exponent = self.b[op == T.POW]
+        hard = np.count_nonzero(op >= T.EXP) + np.count_nonzero((op[exponent] != T.CONST) | (self.value[exponent] % 1 != 0))
+        terms = np.diff(self.first)
+        return float(np.count_nonzero(op > T.SUM) + terms[terms < 64].sum() + 4 * np.count_nonzero(op == T.DIV) + 14 * hard)
+
     def terms_of(self, rows):
         """All terms of these sums, one sum after another, and the place in `rows` that each belongs to."""
         counts = self.first[rows + 1] - self.first[rows]

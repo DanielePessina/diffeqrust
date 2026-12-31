@@ -621,7 +621,7 @@ class _Handle:
         self.has_derivatives = self.has_curves = False
         functions = [v for f in model._functions for v in ((f.code.address, f.code.data) if f else (0, 0))]
         caused = [(i, e) for i, e in enumerate(model.events.values()) if e.when is not None]
-        self.number = _core.lib.bde_model_new(len(model._y), *_core.arrays(
+        self.number = _core.lib.bde_model_new(len(model._y), model.f.work, *_core.arrays(
             *model.f.by_y.pattern, model._mass(), np.array(functions, np.uint64), model._at_equal, np.array([WAYS[e.way] for _, e in caused], np.int32),
             np.array([i for i, _ in caused], np.uint64), np.array([e.stop for _, e in caused], np.int32)))
         _core.raise_trap()

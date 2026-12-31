@@ -51,7 +51,7 @@ lib.bde_solve.argtypes = [
 ]
 lib.bde_solve.restype = ctypes.c_int32
 lib.bde_model_new.argtypes = [
-    ctypes.c_uint64, *_array(np.uint64), *_array(np.uint64), *_array(np.float64),  # size, pattern, mass
+    ctypes.c_uint64, ctypes.c_double, *_array(np.uint64), *_array(np.uint64), *_array(np.float64),  # size, work, pattern, mass
     *_array(np.uint64), *_array(np.int32), *_array(np.int32), *_array(np.uint64), *_array(np.int32),  # functions, at_equal, ways, caused, ends
 ]
 lib.bde_model_new.restype = ctypes.c_uint64

@@ -267,7 +267,7 @@ pub(crate) fn bdf_with<P: Problem>(
     let mut c_of = 0.0;
     let mut age = 0;
     // Whose turn it is to solve the linear systems, and whether what we have is for GMRES.
-    let mut turns = Turns::new(&mut w.linear, o, wanted);
+    let mut turns = Turns::new(p, w, o, wanted);
     let mut iterative = false;
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;
@@ -382,27 +382,35 @@ pub(crate) fn bdf_with<P: Problem>(
 
         let mut converged = false;
         let mut singular = false;
-        let mut fresh = false;
+        // Without a Jacobian there is nothing that could be newer.
+        let mut fresh = turns.free();
+        // Whether `w.f` belongs to the guess.
+        let mut known = false;
         // Solving the columns has just made a Jacobian for the last state, which is as good as one for the guess.
         let keep = if sens.m > 0 { 2 } else { w.linear.keep(o) };
         turns.attempt(c);
         // Correct the prediction; if that fails, once more with a new Jacobian.
         loop {
             // Factor the matrix M / c - J, if the old factors are too far off or too old.
-            let oldest = if iterative && !w.linear.differenced { RENEW } else { AGE };
+            let oldest = if iterative && !w.linear.differenced { turns.oldest } else { AGE };
             if !have || iterative != turns.gmres || (c / c_of - 1.0).abs() > DRIFT || age >= oldest {
                 // First a new Jacobian J = df/dy, if it is time for one.
-                if new_j || j_age >= keep {
+                if turns.free() {
+                    new_j = true;
+                } else if new_j || j_age >= keep {
                     p.rhs(t_new, &guess[..n], &mut w.f);
                     r.evals += 1;
                     w.linear.differentiate(p, t_new, &guess[..n], &w.f, o);
                     new_j = false;
                     j_age = 0;
                     fresh = true;
+                    known = true;
                 }
                 iterative = turns.gmres;
                 if iterative {
-                    w.gmres.renew(&w.linear);
+                    if !turns.free() {
+                        w.gmres.renew(&w.linear);
+                    }
                 } else if !w.linear.factor(1.0 / c) {
                     // No usable factors: try a new Jacobian, or give up this step.
                     have = false;
@@ -440,14 +448,15 @@ pub(crate) fn bdf_with<P: Problem>(
             let mut previous = 0.0;
             for round in 0..4 {
                 // f at the present guess, unless it is known already.
-                if !(round == 0 && age == 0 && fresh) {
+                if !std::mem::take(&mut known) {
                     p.rhs(t_new, &w.y1[..n], &mut w.f);
                     r.evals += 1;
                 }
                 // Solve the linear system for a correction, and measure it.
                 for_size!(n, newton_side::<>(w, &corr, &psi, 1.0 / c));
                 if iterative {
-                    solved = turns.solve(&mut w.gmres, c, &mut w.b, &per[..n], LINEAR * newton / error_part(k));
+                    let near = Near { p, t: t_new, y: &w.y1[..n], f: &w.f, evals: &mut w.linear.evals };
+                    solved = turns.solve(&mut w.gmres, near, c, &mut w.b, &per[..n], LINEAR * newton / error_part(k));
                     if !solved {
                         break;
                     }
@@ -519,10 +528,15 @@ pub(crate) fn bdf_with<P: Problem>(
                 add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
                 track.defect(p, &w.linear, t, dir * h, &inside, &w.r);
                 r.evals += 1;
+                if iterative && turns.differences {
+                    p.rhs(t_new, &w.y1[..n], &mut w.f);
+                    r.evals += 1;
+                }
+                let near = Near { p, t: t_new, y: &w.y1[..n], f: &w.f, evals: &mut w.linear.evals };
                 between = if !iterative {
                     w.linear.solve(&mut track.d);
                     c / c_of
-                } else if turns.solve(&mut w.gmres, c, &mut track.d, &per[..n], LINEAR) {
+                } else if turns.solve(&mut w.gmres, near, c, &mut track.d, &per[..n], LINEAR) {
                     1.0
                 } else {
                     f64::INFINITY

@@ -53,6 +53,7 @@ class _Function:
     """As `model.Function`, with derivatives that are C functions too."""
 
     formulas = ()
+    work = 0.0  # Not known.
 
     def __init__(self, model, code, pattern=None, **derivatives):
         self._model, self.code, self.pattern, self._diagonal = model, code, pattern, ()

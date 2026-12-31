@@ -99,6 +99,17 @@ fn a_dense_matrix_needs_swaps_and_more_than_one_panel() {
 }
 
 #[test]
+fn the_rows_of_a_dense_matrix_may_come_in_any_order() {
+    let n = 64;
+    let mut m = random(n, 40 * n, 0.0, n);
+    for column in 0..n {
+        m.rows[column * n..(column + 1) * n].reverse();
+        m.vals[column * n..(column + 1) * n].reverse();
+    }
+    assert!(residual(n, &m, &natural(n)) < 1e-8);
+}
+
+#[test]
 fn any_order_of_elimination_gives_the_solution() {
     let n = 90;
     let m = random(n, 3, 8.0, 5);

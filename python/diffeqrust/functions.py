@@ -21,6 +21,7 @@ class Function:
     `by_y` and `by_p` are its derivatives, made when first asked for. A matrix has a `pattern`, the starts of its columns
     and the rows of its entries, and only those entries as values. `by_t` has every value. `more` are inputs behind those of the model.
     """
+    work = 0.0  # Not known. Counting the operations of large formulas takes long, and small models do not need it.
 
     def __init__(self, model, formulas, pattern=None, diagonal=(), more=()):
         self.formulas, self.pattern, self._model, self._more = formulas, pattern, model, more
@@ -91,6 +92,11 @@ class LoopFunction(Function):
     def __init__(self, model, way, out, diagonal=(), more=()):
         self.pattern, self._model, self._way, self._out, self._diagonal, self._more = None, model, way, out, diagonal, more
         self._trace = way.trace(out)
+
+    @property
+    def work(self):
+        """About how many operations one call takes."""
+        return self._trace.work()
 
     @cached_property
     def formulas(self):
