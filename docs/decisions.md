@@ -52,6 +52,16 @@ Trials on an M1 Pro with BDF at 1e-6, for diffusion with a conductivity in each 
 | The times and amounts of doses keep one sensitivity for each number | *open* | the library has no direction for them, and they are few |
 | The absolute tolerance of a direction is that of the parameter in it that changes fastest for its size. It was the sum over all of them. This also holds for `Solution.forward` and `Simulator.forward` | *open* | with the sum, the tolerance grows with the number of parameters: the error was 2.0e-5 for 1,000 of them, and is 3.0e-7 now. That takes up to twice as many steps. A direction of one parameter stays as it was |
 | `FEW` stays 30, for `jvp` and `grad` | *open* | the best limit depends on the model: more than 30 numbers with 4 states, 10 to 20 with 40 states, and about 5 with 300. One other number would only move the loss |
+## 31 December 2026: a Jacobian with few solves uses more cores
+
+Trials on an M1 Pro with `BDF(rtol=1e-6)`.
+
+| Decision | | Why |
+|---|---|---|
+| For `Simulator.jacobian`, fewer than five solves with 41 columns or more are made several times, each with a part of the columns. There are at most eight solves in all | *open* | one experiment kept one core busy: 100 states with 200 unknowns take 30 instead of 118 ms on eight threads |
+| How many parts there are follows from the problem, not from the number of cores | | a fit gives the same digits everywhere. On one thread the 13 trials took between 9 % less time and 8 % more |
+| A part has at least 24 columns, and is split only where nearly all parts are full, in blocks of eight | *open* | with parts of 16, one thread takes up to 17 % longer. With parts that are not full, up to 37 %: 50 columns stay together for this reason |
+| The values belong to the first part | | one solve gives them all. With fewer columns it takes fewer steps, so their error can be up to three times larger, but is still that of `values` at the same tolerance |
 
 ## 31 December 2026: documentation for the public
 
