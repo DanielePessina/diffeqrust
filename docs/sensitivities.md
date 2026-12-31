@@ -64,6 +64,22 @@ The loop is in `crates/bde/src/explicit.rs`. A stage of these methods is one of 
 
 **A recorded solve of a model that is a little stiff takes shorter steps.** If a part of the solution fades fast, a plain solve ends up with steps at the edge of where the method is stable. The state does not suffer: whenever an error grows, the step size gives way. But the derivative takes the step sizes as given, so it does grow. Without a limit, with a decay at rate 900, it was off by 1e38 and more, although it was exact for the steps taken. So a step times the largest eigenvalue of `J` stays below 1.5. The eigenvalue is estimated from `J` at the end of each step, which costs one Jacobian and three products. On that model it takes about 3000 steps instead of 1300. Solves with columns do not need the limit, as the errors of the columns keep the steps short enough.
 
+## The steps of a recorded solve
+
+A derivative can have fast parts that the state has not. Steps that suit only the state are then too long for it. This happens soon after the start of a diffusion with a conductivity in each cell: with 100 cells and `BDF(rtol=1e-6)`, the gradient was off by 1.5e-3 of its largest entry, while the state was right. The way back is exact for the steps that were taken, so it cannot repair this.
+
+So a recorded solve from Python takes one column along: the derivative by all parameters at once, each times its size and a sign, `sum_j ± |p_j| dy/dp_j`. Its error counts for the steps, times 0.3. What is wrong in any of the derivatives most likely shows in this sum. That a random direction tells the size of many derivatives comes from Kenney and Laub, SIAM Journal on Scientific Computing 15 (1994), 36; Cao and Petzold, the same journal 26 (2004), 359, estimate the error of a finished solve with it. To choose the steps with it is our adaptation. The code is in `crates/bde/src/along.rs`.
+
+- **It is a column like the others.** It starts with `dy0/dp` in this direction. It jumps at events and doses, also with their times and amounts, and in a DAE it starts on the constraints. If the derivatives by the first state are wanted, as always with `r.backward` and PyTorch, they are in the sum too. For all of them, the size is the largest number in the first state.
+- **The signs only look random.** The same solve gives the same digits every time, on any number of threads, and in a batch as alone.
+- **A sum can hide a small part.** If one parameter changes the solution far less than the others, its own derivative can be less exact than forwards. This also holds for the gradient by sensors that see little of the change. At `rtol=1e-4` the gradient near a dose or event was still about 20 times less exact than forwards. With a smaller tolerance the difference shrinks.
+- **It costs time.** The steps are up to five times as many where the derivatives are fast, and up to a fifth more elsewhere. A derivative by the start needs more of them.
+- **The saved states differ a little** from those of a plain solve, within the tolerance, as the steps are others.
+- **Numbers that are not finite** are left out of the sum. The way back finds them again, and says so. Only an explicit method ends the solve if the slope of an equation is infinite.
+- **An event function that only touches zero** has no derivative. The column then goes on as if the time of the event were fixed, and the way back says so.
+
+In Rust the direction is `saves.tape.along`, with one number for each parameter, and the column stands behind the state. Without it, the steps suit only the state. The time and the errors: [decisions.md](decisions.md).
+
 ## At events and doses
 
 The time `T` of an event can depend on the parameters. Then the columns jump, even if the state does not. With `f-` and `f+` just before and just after, both exactly at `T`, and the state going to `h(t, y, p)`:

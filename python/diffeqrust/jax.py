@@ -257,7 +257,7 @@ class _Host:
         fine = self._usable(p, y0, plans)
         if fine.any():
             task = self._task(p[fine], y0[fine], self._schedules(plans, fine))
-            recorded = self.model._run(task, self.model._everything(task, moving[2]), True).recorded
+            recorded = self.model._run(task, self.model._everything(task, moving[2], bool(moving[1])), True).recorded
             for out, by_y, by_outputs in zip(found, *weights):
                 by_p, by_start, by_schedule, _ = recorded.back(by_y[fine], by_outputs[fine] if by_outputs.size else None)
                 out[fine] = self._in_a_row(shapes, moving, by_p, by_start, by_schedule)

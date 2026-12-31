@@ -849,6 +849,7 @@ impl Batch<'_> {
         let mut saves = if self.limits.is_empty() { Saves::at(times) } else { Saves::recorded(times) };
         if let Some(&limit) = self.limits.get(i) {
             saves.tape.limit = (limit > 0).then_some(limit as usize);
+            saves.tape.along = wanted.sizes.clone();
         }
         let mut live = Live::new(parts, part(self.p, i, self.p.len() / count), wanted, plan);
         let mut model = Model { parts, live: &mut live };
@@ -876,8 +877,8 @@ impl Batch<'_> {
 /// would return.
 ///
 /// `recorded` is empty, or has the most numbers that each solve may remember. Then it gets a number for each solve, for `bde_model_back`: 0 if the
-/// solve failed. Then the columns only say what
-/// the way back is for, and `y` has none. `bde_recorded_free` ends it.
+/// solve failed. Then the columns say what the way back is for. `y` can have one column, that by all of them at once, each times its number in `column_sizes`,
+/// which can be negative; see `bde::Tape::along`. The saved states have none. `bde_recorded_free` ends it.
 ///
 /// # Safety
 /// See `lib.rs`.
@@ -1000,6 +1001,8 @@ pub unsafe extern "C" fn bde_model_solve(
         let (n, width) = (y.len() / count, batch.times.len() / count);
         MODELS.with(handle, |ready| {
             let Prepared { work, parts, jumped, jumped_at } = ready;
+            // What each saved state has.
+            let shown = if limits.is_empty() { n } else { parts.n };
             // The first time, for all threads and all later solves.
             work.ready(method);
             work.set_library(library);
@@ -1011,10 +1014,10 @@ pub unsafe extern "C" fn bde_model_solve(
             for (i, one) in all.into_iter().enumerate() {
                 y[i * n..(i + 1) * n].copy_from_slice(&one.y);
                 let saved = &one.saves.states;
-                states[i * width * n..][..saved.len()].copy_from_slice(saved);
+                states[i * width * shown..][..saved.len()].copy_from_slice(saved);
                 let counters = &mut counters[COUNTERS * i..][..COUNTERS];
                 codes[i] = tell(&one.report, &mut ends[i], counters);
-                counters[5] = saved.len() / n.max(1);
+                counters[5] = saved.len() / shown.max(1);
                 counters[6] = one.live.switches;
                 counters[7] = one.live.jumped.len();
                 jumped.extend(&one.live.jumped);

@@ -29,42 +29,59 @@ pub(crate) struct Sens {
     pub(crate) rate: f64,
     /// `correct` may leave this part of the allowed error.
     pub(crate) enough: f64,
+    /// Of a recorded solve: one column for all parameters.
+    pub(crate) along: Along,
 }
 
 impl Sens {
     /// For an array of `all` numbers: `n` states, and as many for each parameter. None: these do not fit the model.
-    pub(crate) fn new<P: Problem>(p: &P, mass: Vec<f64>, n: usize, all: usize, enough: f64) -> Option<Sens> {
+    pub(crate) fn new<P: Problem>(p: &P, along: Along, mass: Vec<f64>, n: usize, all: usize, enough: f64) -> Option<Sens> {
         // No columns: no sensitivities were asked for.
         if all == n {
             return Some(Sens::none(n, enough));
         }
-        let m = p.parameters();
+        let m = along.columns(p);
         // There must be one column for each parameter.
         if all != n * (m + 1) {
             return None;
         }
         // Room for df/dp, and the size of each parameter.
-        let pattern = p.parameter_pattern();
+        let pattern = along.pattern(n, p.parameter_pattern());
         let by_p = vec![0.0; pattern.rows.len()];
         let size = (0..m)
             .map(|j| {
-                let v = p.parameter(j).abs();
+                let v = if along.on() { 1.0 } else { p.parameter(j).abs() };
                 if v > 0.0 && v.is_finite() { v } else { 1.0 }
             })
             .collect();
-        Some(Sens { n, m, pattern, by_p, mass, size, wide: vec![0.0; SIDES * n], rate: 1.0, enough })
+        Some(Sens { n, m, pattern, by_p, mass, size, wide: vec![0.0; SIDES * n], rate: 1.0, enough, along })
     }
 
     pub(crate) fn none(n: usize, enough: f64) -> Sens {
-        Sens { n, m: 0, pattern: Pattern::default(), by_p: vec![], mass: vec![], size: vec![], wide: vec![], rate: 1.0, enough }
+        Sens {
+            n,
+            m: 0,
+            pattern: Pattern::default(),
+            by_p: vec![],
+            mass: vec![],
+            size: vec![],
+            wide: vec![],
+            rate: 1.0,
+            enough,
+            along: Along::default(),
+        }
     }
 
     /// The start of every solve: `y` has `all` numbers, so are there columns, and can the model have derivatives? If not,
-    /// this says why. They need a mass matrix that is diagonal, forward in columns or back over a tape, but not both at once.
+    /// this says why. They need a mass matrix that is diagonal, forward in columns or back over a tape. With a tape there
+    /// can be one column, see `Tape::along`.
     pub(crate) fn ready<P: Problem>(p: &P, l: &Linear, tape: &Tape, all: usize, enough: f64) -> Result<Sens, Status> {
         let mass = if tape.on || all > l.n { l.diagonal_mass().ok_or(Status::NoSensitivities)? } else { vec![] };
-        let s = Sens::new(p, mass, l.n, all, enough).ok_or(Status::BadInput)?;
-        if tape.on && s.m > 0 { Err(Status::BadInput) } else { Ok(s) }
+        let along = if tape.on && all > l.n { Along::new(p, tape.along.clone()) } else { Along::default() };
+        if along.on() && tape.along.len() != p.parameters() {
+            return Err(Status::BadInput);
+        }
+        Sens::new(p, along, mass, l.n, all, enough).ok_or(Status::BadInput)
     }
 
     /// The solve starts from `y`, at first or after an event or a stop. Finds the columns of the states without a rate, and notes the start
@@ -126,7 +143,7 @@ impl Sens {
     pub(crate) fn differentiate<P: Problem>(&mut self, p: &mut P, l: &mut Linear, t: f64, y: &[f64]) -> bool {
         l.jacobians += 1;
         l.differenced = false;
-        p.jacobian(t, y, &mut l.jac) && p.by_parameters(t, y, &mut self.by_p)
+        p.jacobian(t, y, &mut l.jac) && self.along.by_parameters(p, t, y, &mut self.by_p)
     }
 
     /// The slopes of all columns `at`: `J s + df/dp`. For a state without a rate it is what the constraint misses.
@@ -296,6 +313,9 @@ impl Sens {
         corr: &mut [f64],
         per: &[f64],
     ) -> f64 {
+        if self.along.on() {
+            return self.correct_one(l, c, relax, guess, psi, corr, per);
+        }
         let n = self.n;
         self.wide.fill(0.0);
         // J times the columns.
@@ -333,8 +353,27 @@ impl Sens {
         (most / n as f64).sqrt()
     }
 
+    /// The same for the column of a recorded solve: eight at a time would only cost time.
+    fn correct_one(&mut self, l: &mut Linear, c: f64, relax: f64, guess: &[f64], psi: &[f64], corr: &mut [f64], per: &[f64]) -> f64 {
+        let (at, side) = self.wide[..2 * self.n].split_at_mut(self.n);
+        for i in 0..self.n {
+            at[i] = guess[i] + corr[i];
+            side[i] = self.by_p[i] - self.mass[i] * (psi[i] + corr[i]) / c;
+        }
+        add_jac_times(&l.model, &l.jac, at, side);
+        l.solve(side);
+        for (corr, v) in corr.iter_mut().zip(&mut *side) {
+            *v *= relax;
+            *corr += *v;
+        }
+        rms(side, per)
+    }
+
     /// Solves with the factors in `l`, for all columns at once.
     pub(crate) fn solve(&mut self, l: &mut Linear, columns: &mut [f64]) {
+        if self.along.on() {
+            return l.solve(columns);
+        }
         let n = self.n;
         for some in columns.chunks_mut(SIDES * n) {
             self.wide.fill(0.0);
@@ -355,10 +394,11 @@ impl Sens {
     /// One over the error allowed in each number of the columns `at`. The change that a parameter makes when it grows by
     /// its own size gets the tolerance of the state.
     pub(crate) fn allowed(&self, at: &[f64], o: Options<'_>, per: &mut [f64]) {
+        let share = if self.along.on() { SHARE } else { 1.0 };
         for j in 0..self.m {
             for i in 0..self.n {
                 let at_i = at[j * self.n + i];
-                per[j * self.n + i] = 1.0 / (o.floor(i) / self.size[j] + o.rtol * at_i.abs());
+                per[j * self.n + i] = share / (o.floor(i) / self.size[j] + o.rtol * at_i.abs());
             }
         }
     }
@@ -397,11 +437,13 @@ pub(crate) struct Speeds {
     pub(crate) rtol: f64,
     pub(crate) atol: f64,
     pub(crate) atols: Vec<f64>,
+    /// As in `Sens`.
+    pub(crate) along: Along,
 }
 
 impl Speeds {
     pub(crate) fn new(massed: bool, span: f64, o: Options<'_>) -> Speeds {
-        Speeds { massed, own: vec![], span, rtol: o.rtol, atol: o.atol, atols: o.atols.to_vec() }
+        Speeds { massed, own: vec![], span, rtol: o.rtol, atol: o.atol, atols: o.atols.to_vec(), along: Along::default() }
     }
 
     pub(crate) fn at<P: Problem>(&mut self, p: &mut P, t: f64, y: &[f64]) -> Vec<f64> {
@@ -435,7 +477,7 @@ impl Speeds {
         }
         let l = &mut self.own[0].linear;
         let mass = l.diagonal_mass().unwrap_or_default();
-        let Some(mut s) = Sens::new(p, mass, n, y.len(), NEWTON) else { return false };
+        let Some(mut s) = Sens::new(p, self.along.clone(), mass, n, y.len(), NEWTON) else { return false };
         let (state, columns) = y.split_at_mut(n);
         s.differentiate(p, l, t, state) && s.settle(l, columns)
     }
@@ -457,12 +499,12 @@ impl Instant {
     /// Moves the columns along with event `i`. If the event function crosses zero with less than the slope `least`, the
     /// time of the event has no derivative that can be trusted, and the columns become NaN.
     pub(crate) fn of_event<P: Problem>(r: &mut Speeds, p: &mut P, i: usize, t: f64, n: usize, least: f64, y: &mut [f64]) -> Instant {
-        let m = p.parameters();
+        let m = r.along.columns(p);
         // f just before the event, and the derivatives of the event function.
         let (state, columns) = y.split_at_mut(n);
         let f = r.at(p, t, state);
         let mut g = vec![0.0; 1 + n + m];
-        p.event_slope(i, t, state, &mut g);
+        r.along.slopes(1 + n, &mut g, |g| p.event_slope(i, t, state, g));
         let (by_y, by_p) = g[1..].split_at(n);
         // How fast the event function changes along the solution.
         let mut along = g[0];
@@ -470,7 +512,8 @@ impl Instant {
             along += by_y[k] * f[k];
         }
         // How the time of the event moves with each parameter.
-        let mut shift = vec![f64::NAN; m];
+        // The column of a recorded solve then stays with the instant: on the way back, all derivatives become NaN.
+        let mut shift = vec![if r.along.on() { 0.0 } else { f64::NAN }; m];
         if along.abs() > least {
             for j in 0..m {
                 let mut sum = by_p[j];
@@ -483,23 +526,23 @@ impl Instant {
         // Move the columns along, then through the change of the state.
         let k = Instant { n, shift, f };
         k.move_by(1.0, columns);
-        p.after_event(i, t, state, &k.shift, &mut columns[..n * m]);
+        r.along.through(&k.shift, &mut columns[..n * m], |shift, columns| p.after_event(i, t, state, shift, columns));
         k
     }
 
     /// The same for the next answer to a stop.
     pub(crate) fn of_stop<P: Problem>(r: &mut Speeds, p: &mut P, t: f64, n: usize, y: &mut [f64]) -> Instant {
-        let m = p.parameters();
+        let m = r.along.columns(p);
         let mut k = Instant { n, shift: vec![0.0; m], f: vec![] };
         // How the time of the stop moves with each parameter.
-        p.stop_slope(t, &mut k.shift);
+        r.along.slopes(0, &mut k.shift, |shift| p.stop_slope(t, shift));
         let (state, columns) = y.split_at_mut(n);
         if k.moves() {
             k.f = r.at(p, t, state);
         }
         // Move the columns along, then through the change of the state.
         k.move_by(1.0, columns);
-        p.after_stop(t, state, &k.shift, &mut columns[..n * m]);
+        r.along.through(&k.shift, &mut columns[..n * m], |shift, columns| p.after_stop(t, state, shift, columns));
         k
     }
 

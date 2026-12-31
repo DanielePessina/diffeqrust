@@ -575,8 +575,10 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
         Ok(sens) => sens,
         Err(status) => return Report::new(status, t0),
     };
+    let along = sens.along.clone();
     let mut x = Bends::new(p, sens);
     let mut g = Progress::new::<M, P>(p, y, t0, t1, o, w, save);
+    g.track.speeds.along = along;
     // Each round is one attempt at a step.
     while g.prepare::<M, P>(&mut x, p, y, o, w, save) {
         let mut err = try_step::<M, P>(&mut g, p, &y[..w.linear.n], o, w);

@@ -4,7 +4,7 @@ use super::*;
 use std::mem::take;
 
 /// The states at the times `times`, which run in the direction of the solve. State `i` is
-/// `states[i * n..(i + 1) * n]`; after an early end there are fewer. `tape` has what is needed to go back.
+/// `states[i * n..(i + 1) * n]`, and if it is not recorded, the columns are behind each; after an early end there are fewer. `tape` has what is needed to go back.
 #[derive(Clone)]
 pub struct Saves {
     pub times: Vec<f64>,
@@ -122,7 +122,7 @@ impl Track {
             z: vec![0.0; y.len()],
             y: y.to_vec(),
             d: vec![0.0; n],
-            speeds: Speeds { massed: false, own: vec![], span: 0.0, rtol: 0.0, atol: 0.0, atols: vec![] },
+            speeds: Speeds { massed: false, own: vec![], span: 0.0, rtol: 0.0, atol: 0.0, atols: vec![], along: Along::default() },
             moves: f64::NAN,
             settles: false,
             lost: false,
@@ -350,10 +350,11 @@ impl Track {
     /// Saves the states up to `t1`, the end of a step from `t0` where the state is `y1`.
     pub(crate) fn save<P: Problem>(&mut self, p: &mut P, s: &mut Saves, dir: f64, t0: f64, t1: f64, y1: &[f64], inside: &impl Fn(f64, &mut [f64])) {
         // Each saved time up to `t1`: the end state, or a state from inside the step.
+        let width = if s.tape.on { self.n } else { y1.len() };
         while self.next < s.times.len() && dir * (s.times[self.next] - t1) <= 0.0 {
             let t = s.times[self.next];
             if t == t1 {
-                s.states.extend_from_slice(y1);
+                s.states.extend_from_slice(&y1[..width]);
                 s.tape.saved();
             } else {
                 inside((t - t0) / (t1 - t0), &mut self.z);
@@ -363,7 +364,7 @@ impl Track {
                 {
                     self.lost = true;
                 }
-                s.states.extend_from_slice(&self.z);
+                s.states.extend_from_slice(&self.z[..width]);
             }
             self.next += 1;
         }
@@ -374,12 +375,12 @@ impl Track {
         if o.before {
             return;
         }
-        let n = y.len();
+        let n = if s.tape.on { self.n } else { y.len() };
         let mut i = self.next;
         // Overwrite the states saved at this instant.
         while i > 0 && (s.times[i - 1] - t).abs() <= 1e-14 * t.abs() {
             i -= 1;
-            s.states[i * n..(i + 1) * n].copy_from_slice(y);
+            s.states[i * n..(i + 1) * n].copy_from_slice(&y[..n]);
             s.tape.moved(i);
         }
     }

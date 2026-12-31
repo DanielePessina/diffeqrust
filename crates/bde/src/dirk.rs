@@ -234,6 +234,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
     let mut track = Track::new(p, t0, y);
     track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
+    track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0);
     let has_bare = w.linear.bare.contains(&true);
     let table = dirk_table::<M>(has_bare);
