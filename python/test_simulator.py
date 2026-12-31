@@ -1,10 +1,13 @@
 """`Model.simulator`: experiments and a row of unknown numbers go in, and the plain arrays that a fit needs come out."""
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
 
-from diffeqrust import Event, Experiment, Kvaerno5, Model, add, balance
+from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, add, balance, simulator
 from diffeqrust.table import read
 from tables import TIGHT, by_p, table
 from test_events import DOSES, GIVEN
@@ -83,6 +86,52 @@ def test_unknowns_that_never_meet_share_a_column(monkeypatch):
     monkeypatch.setattr(Model, "_run", lambda self, task, wanted, *a: seen.append(wanted.count) or own(self, task, wanted, *a))
     two().jacobian(X)
     assert seen == [3]  # For four unknowns: the one of the mouse shares.
+
+
+# Few solves with many columns: each solve is made several times.
+
+RING = Model(lambda t, y, p: -p.k * y * y + p.k * np.roll(y, 1), np.linspace(0.5, 1.5, 60), {"k": np.linspace(0.5, 2.0, 60), "scale": 2.0, "x": 1.0},
+             events={"dose": Event(add(0))}, outputs=lambda t, y, p: {"y": p.scale * y[:7]})
+# The first has a dose, the second fewer times and a number of its own.
+RINGS = [Experiment([0, 1, 3], schedule={"dose": [(0.5, 2.0)]}, parameters={"x": 0.0}), Experiment([0, 2], parameters={"k": np.linspace(1.0, 2.0, 60)})]
+ALL_K = ["scale", *(f"k[{i}]" for i in range(60))]
+
+
+def ring(experiments=RINGS[:1], **more):
+    sim = RING.simulator(experiments, ALL_K, **{**TIGHT, **more})
+    return sim, np.append(2.0, np.linspace(0.5, 2.0, 60))
+
+
+@pytest.mark.parametrize("experiments", [RINGS[:1], RINGS], ids=["one", "two"])
+def test_a_jacobian_in_parts_is_that_of_one_solve(experiments, monkeypatch):
+    sim, x = ring(experiments)
+    monkeypatch.setattr(simulator, "JOBS", 1)
+    whole, _ = ring(experiments)
+    assert (sim._parts, whole._parts) == (2, 1)
+    np.testing.assert_allclose(sim.jacobian(x), whole.jacobian(x), atol=1e-6)
+    np.testing.assert_allclose(sim._values_and_jacobian(x)[0], sim.values(x), atol=1e-6)
+    assert sim.errors == [None] * len(experiments)
+
+
+def test_solves_are_made_in_parts_only_where_there_are_few_with_many_columns():
+    parts = lambda count, unknown: RING.simulator([Experiment([0, 1])] * count, ALL_K[:unknown])._parts
+    # `scale` is only for the outputs, and costs no column.
+    assert [parts(1, 1), parts(1, 41), parts(1, 42), parts(4, 61), parts(5, 61), parts(100, 61)] == [1, 1, 2, 2, 1, 1]
+
+
+def test_the_parts_of_a_failed_solve(monkeypatch):
+    sim, x = ring(solver=BDF(rtol=1e-8, atol=1e-8, max_steps=25))
+    values, jacobian = sim._values_and_jacobian(x)
+    assert "too many steps" in sim.errors[0] and len(sim.errors) == 1
+    # The same times are missing in all parts, and those before have numbers.
+    gone = np.isnan(values)
+    assert gone[-7:].all() and not gone[:7].any() and (np.isnan(jacobian[:, 1:]) == gone[:, None]).all()
+
+
+def test_the_number_of_threads_does_not_change_a_digit():
+    code = "import test_simulator as t; sim, x = t.ring(t.RINGS); v, j = sim._values_and_jacobian(x); print(v.tobytes().hex(), j.tobytes().hex())"
+    one, eight = (subprocess.run([sys.executable, "-c", code], env={**os.environ, "DIFFEQRUST_THREADS": n}, capture_output=True, text=True, check=True).stdout for n in ("1", "8"))
+    assert one == eight and len(one) > 1000
 
 
 def test_arrays_and_states_instead_of_outputs():

@@ -30,7 +30,7 @@ An `Experiment` describes one solve: its times, doses, start, and what differs i
 | `sim.value_and_gradient(x, loss)` | a number and its gradient; `loss(values)` returns a number and its derivative | Ipopt, quasi-Newton methods, Hamiltonian Monte Carlo |
 | `sim.index` | experiment, time and name of each value | matching with a table of data |
 
-- All experiments are solved together, on all cores.
+- All experiments are solved together, on all cores. Where there are fewer than five, with many unknowns, `jacobian` also spreads the unknowns over the cores. The digits do not depend on how many cores there are.
 - `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient="forward"`, the default, or `"backward"`, for many unknowns: try it from about 20 on.
 - `observe` names outputs or states. Without it, all outputs are observed, or all states of a model without outputs.
 - A solve that fails gives NaN, and `sim.errors` has the reason for each experiment.

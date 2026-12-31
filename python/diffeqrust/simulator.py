@@ -8,6 +8,10 @@ import numpy as np
 from .solvers import checked
 from .task import Directions, Task
 
+# For a Jacobian with few solves, each is made several times, with a part of the columns, so that more cores have work. There are at most `JOBS` solves
+# in all. The solver takes columns in blocks of `SIDES`, and each part has at least `BLOCKS` of them, as it solves the state once more.
+SIDES, BLOCKS, JOBS = 8, 3, 8
+
 
 @dataclass(frozen=True)
 class Experiment:
@@ -161,6 +165,20 @@ class Simulator:
             used[c] |= self._active[:, j]
             self._column[j] = c
         self._columns = len(used)
+        self._split_columns(solves)
+
+    def _split_columns(self, solves):
+        """Each solve is made `_parts` times for a Jacobian, with `_width` columns each. `_part` and `_slot` say where that of each unknown number is."""
+        _, place, number = self._entries
+        solved = np.unique(self._column[number[self._model._matters[place]]])
+        rest = np.setdiff1d(np.arange(self._columns), solved)  # Only `outputs` uses these, and they cost the solver nothing: all in the first part.
+        blocks = -(-len(solved) // SIDES)
+        self._parts = _parts(blocks, solves)
+        width = max(1, len(solved) if self._parts == 1 else SIDES * -(-blocks // self._parts))
+        rank = np.argsort(np.append(solved, rest))[self._column]
+        alone = rank >= len(solved)
+        self._part, self._slot = np.where(alone, 0, rank // width), np.where(alone, width + rank - len(solved), rank % width)
+        self._width = width + len(rest)
 
     def _expand(self, names, what):
         found = []
@@ -187,21 +205,27 @@ class Simulator:
 
     # The solves.
 
-    def _solved(self, x, wanted=None, record=False):
+    def _solved(self, x, wanted=None, record=False, parts=1):
         p, (solve, place, number) = self._fixed.copy(), self._entries
         p[solve, place] = self._numbers(x)[number]
-        task = self._task._replace(p=p)
+        task = self._task._replace(p=p).repeated(parts)
         wanted = self._model._everything(task, ()) if record else wanted or self._model._columns(None, len(p))
         raw = self._model._run(task, wanted, record)
-        self._last.errors = raw.errors
+        self._last.errors = [next(filter(None, raw.errors[k::len(p)]), None) for k in range(len(p))]
         return raw, task
 
     def _values_and_jacobian(self, x):
-        speeds, (solve, place, number) = np.zeros((self._columns, *self._fixed.shape)), self._entries
-        speeds[self._column[number], solve, place] = self._slopes(x)[number]
-        raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), len(self._fixed)))
+        (solve, place, number), solves, parts = self._entries, len(self._fixed), self._parts
+        speeds = np.zeros((self._width, parts * solves, self._fixed.shape[1]))
+        speeds[self._slot[number], self._part[number] * solves + solve, place] = self._slopes(x)[number]
+        raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), parts * solves), parts=parts)
         values, columns = self._table(raw, task, wanted)
-        jacobian = np.where(self._active[self._solve_of][:, None], columns[self._filled][..., self._column], 0.0)
+        # The values are those of the first part. If another one failed, they are not to be trusted either.
+        lost = np.isnan(values).reshape(parts, solves, *values.shape[1:]).any(axis=0)
+        values = np.where(lost, np.nan, values[:solves])
+        found = columns.reshape(parts, solves, *columns.shape[1:])[:, self._filled]
+        found = np.moveaxis(found[self._part, :, :, self._slot], 0, -1)
+        jacobian = np.where(self._active[self._solve_of][:, None], found, 0.0)
         return self._row(values), jacobian.reshape(-1, len(self.names))
 
     def _back(self, raw, x, w):
@@ -255,6 +279,16 @@ class Simulator:
         if w.shape != self.index.time.shape:
             raise ValueError(f"there are {len(self.index.time)} values, and the derivative by them has the shape {w.shape}")
         return w
+
+
+def _parts(blocks, solves):
+    """Into how many parts to split the columns of each solve. All parts are equally wide, so one that is not full costs time for nothing. The number of cores
+    does not count, as it must not change the results."""
+    for parts in range(JOBS // solves, 1, -1):
+        width = -(-blocks // parts)
+        if width >= BLOCKS and parts * width - blocks <= blocks // 12:
+            return parts
+    return 1
 
 
 def _numbers(shape, given, start, path, named):
