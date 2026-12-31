@@ -405,3 +405,28 @@ fn a_library_for_the_large_blocks_gives_the_same_solution() {
         }
     }
 }
+
+#[test]
+fn a_full_matrix_goes_the_short_way() {
+    let library = Library { from: 8, blocks: std::sync::Arc::new(Plain) };
+    for n in [5, 9, 40, 121] {
+        // The diagonal is no larger than the rest, so rows are swapped.
+        let vals: Vec<f64> = (0..n * n).map(|e| (e as f64 * 12.9898).sin() * 43758.5453).map(|v| v.fract()).collect();
+        let starts: Vec<usize> = (0..=n).map(|j| j * n).collect();
+        let rows: Vec<usize> = (0..n * n).map(|e| e % n).collect();
+        let p = plan(n, &starts, &rows, &best_order(n, &starts, &rows));
+        let exact: Vec<f64> = (0..n).map(|i| 1.0 + i as f64 / n as f64).collect();
+        let b: Vec<f64> = (0..n).map(|i| (0..n).map(|j| vals[j * n + i] * exact[j]).sum()).collect();
+        let mut f = Factors::new(&p);
+        for library in [None, Some(&library)] {
+            assert!(f.factor_with(&p, &vals, library));
+            let mut x = b.clone();
+            f.solve(&p, &mut x);
+            assert!(x.iter().zip(&exact).all(|(x, e)| (x - e).abs() < 1e-9));
+        }
+        // A column of zeros.
+        let mut bad = vals.clone();
+        bad[(n - 1) * n..].fill(0.0);
+        assert!(!f.factor(&p, &bad) && !f.factor_with(&p, &bad, Some(&library)));
+    }
+}

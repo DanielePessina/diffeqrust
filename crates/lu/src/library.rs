@@ -63,18 +63,31 @@ impl Factors {
         }
         // The square part comes back.
         turn(u, step, square, w, w);
-        for (k, inv) in self.inv[col..col + w].iter_mut().enumerate() {
-            *inv = 1.0 / u[k * step + k];
-            if !inv.is_finite() {
-                return false;
-            }
+        invert_pivots(&mut self.inv[col..col + w], u, step)
+    }
+
+    /// A full matrix `a`, column after column, is already as the library wants it.
+    pub(crate) fn eliminate_full(&mut self, p: &Plan, a: &[f64], library: &dyn FullBlocks) -> bool {
+        self.square.clear();
+        self.square.extend_from_slice(a);
+        if !library.eliminate(&mut self.square, &mut self.swap) {
+            return false;
         }
-        true
+        turn(&mut self.u, p.n, &self.square, p.n, p.n);
+        invert_pivots(&mut self.inv, &self.u, p.n)
     }
 }
 
+/// Puts one over each pivot of U, whose rows begin `step` numbers apart, in `inv`. False if one is not finite.
+fn invert_pivots(inv: &mut [f64], u: &[f64], step: usize) -> bool {
+    inv.iter_mut().enumerate().all(|(k, inv)| {
+        *inv = 1.0 / u[k * step + k];
+        inv.is_finite()
+    })
+}
+
 /// Turns an `n` by `n` matrix: rows become columns. Small squares at a time, which is kinder to the cache.
-fn turn(out: &mut [f64], out_step: usize, a: &[f64], a_step: usize, n: usize) {
+pub(crate) fn turn(out: &mut [f64], out_step: usize, a: &[f64], a_step: usize, n: usize) {
     const SIDE: usize = 8;
     for i0 in (0..n).step_by(SIDE) {
         for j0 in (0..n).step_by(SIDE) {

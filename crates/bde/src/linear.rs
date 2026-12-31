@@ -306,11 +306,21 @@ impl Linear {
 
     /// Puts `c M - J` in `w`.
     pub(crate) fn fill(&mut self, c: f64) {
-        self.w.fill(0.0);
+        // If the model has the whole diagonal, its entries are all there are, in the same order.
+        let same = self.jac.len() == self.w.len();
+        if !same {
+            self.w.fill(0.0);
+        }
         // Without a mass matrix, M is the identity.
         if self.mass.is_empty() {
-            for (&at, &j) in self.at.iter().zip(&self.jac) {
-                self.w[at] = -j;
+            if same {
+                for (w, &j) in self.w.iter_mut().zip(&self.jac) {
+                    *w = -j;
+                }
+            } else {
+                for (&at, &j) in self.at.iter().zip(&self.jac) {
+                    self.w[at] = -j;
+                }
             }
             for &d in &self.diagonal {
                 self.w[d] += c;

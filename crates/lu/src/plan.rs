@@ -37,6 +37,8 @@ pub struct Plan {
     pub(crate) to: Vec<usize>,
     pub(crate) widest: usize,
     pub(crate) tallest: usize,
+    /// Every entry is there, and the columns are eliminated in their own order: the matrix, column after column, is the only block.
+    pub(crate) full: bool,
 }
 
 impl Plan {
@@ -416,6 +418,7 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
         }
         live.retain(|&(_, _, block)| up[block] != b);
     }
+    let full = rows.len() == n * n && blocks == 1 && perm.iter().copied().eq(0..n);
     Plan {
         n,
         entries: rows.len(),
@@ -436,5 +439,6 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
         to,
         widest,
         tallest,
+        full,
     }
 }

@@ -64,6 +64,15 @@ impl Factors {
             }
             return eliminate_tiny(&mut self.u, &mut self.swap, &mut self.inv);
         }
+        if p.full {
+            return match library {
+                Some(library) if library.takes(p.n, 0) => self.eliminate_full(p, a, &*library.blocks),
+                _ => {
+                    turn(&mut self.u, p.n, a, p.n, p.n);
+                    self.eliminate(p, 0)
+                }
+            };
+        }
         // Collect the numbers of each block, then eliminate its columns.
         (0..p.blocks).all(|b| {
             self.assemble(p, a, b);
