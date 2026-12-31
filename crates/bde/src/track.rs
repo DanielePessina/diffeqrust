@@ -98,6 +98,10 @@ pub(crate) struct Track {
     /// And whether that failed.
     pub(crate) answered: f64,
     pub(crate) broken: bool,
+    /// What each event function reads, see `Problem::event_reads`, and the functions in the order of their groups, see `groups`.
+    pub(crate) reads: Pattern,
+    pub(crate) group: Vec<usize>,
+    pub(crate) order: Vec<usize>,
 }
 
 impl Track {
@@ -109,6 +113,10 @@ impl Track {
         if m > 0 {
             p.event(t0, &y[..n], &mut g0);
         }
+        let reads = p.event_reads();
+        let group = groups(&reads, n, m);
+        let mut order: Vec<usize> = (0..m).collect();
+        order.sort_by_key(|&i| group[i]);
         Track {
             next: 0,
             n,
@@ -128,6 +136,9 @@ impl Track {
             lost: false,
             answered: f64::NAN,
             broken: false,
+            reads,
+            group,
+            order,
         }
     }
 
@@ -385,7 +396,7 @@ impl Track {
     }
 
     /// Whether a state inside this step will be needed, for a saved time or an event. `inside(x)` is the state at
-    /// `t0 + x (t1 - t0)`.
+    /// `t0 + x (t1 - t0)`, and `some(x, which, out)` puts only the states `which` in their places, the same to the last bit.
     pub(crate) fn inside<P: Problem>(
         &mut self,
         p: &mut P,
@@ -395,6 +406,7 @@ impl Track {
         t1: f64,
         y1: &[f64],
         inside: &impl Fn(f64, &mut [f64]),
+        some: &impl Fn(f64, &[usize], &mut [f64]),
     ) -> bool {
         // Is there a saved time inside the step?
         let saves = self.next < s.times.len() && dir * (s.times[self.next] - t1) < 0.0;
@@ -402,12 +414,20 @@ impl Track {
             return saves;
         }
         // Is there an event?
-        self.look(p, t0, t1, y1, inside);
+        self.look(p, t0, t1, y1, inside, some);
         saves || self.found.iter().any(|f| f.a <= 1.0)
     }
 
     /// Looks at the event functions along the step, and notes for each where its first event is, if there is one.
-    pub(crate) fn look<P: Problem>(&mut self, p: &mut P, t0: f64, t1: f64, y1: &[f64], inside: &impl Fn(f64, &mut [f64])) {
+    pub(crate) fn look<P: Problem>(
+        &mut self,
+        p: &mut P,
+        t0: f64,
+        t1: f64,
+        y1: &[f64],
+        inside: &impl Fn(f64, &mut [f64]),
+        some: &impl Fn(f64, &[usize], &mut [f64]),
+    ) {
         let m = self.g0.len();
         // The start; a function that is zero there is looked at just after it.
         self.seen[..m].copy_from_slice(&self.g0);
@@ -427,9 +447,7 @@ impl Track {
         // The end of the step.
         p.event(t1, &y1[..self.n], &mut self.seen[PARTS * m..(PARTS + 1) * m]);
         // Search for the first event of each function.
-        for i in 0..m {
-            self.found[i] = self.search(p, i, t0, t1, inside);
-        }
+        self.search(p, t0, t1, inside, some);
     }
 
     /// Puts the event functions at the point `x` of the step in `gm`.
@@ -445,84 +463,120 @@ impl Track {
         (x, self.seen[j * self.g0.len() + i])
     }
 
-    /// The first event of function `i`: between two points on different sides of zero, or where it dips over zero and
-    /// comes back before the next point.
-    pub(crate) fn search<P: Problem>(&mut self, p: &mut P, i: usize, t0: f64, t1: f64, inside: &impl Fn(f64, &mut [f64])) -> Bracket {
-        let way = p.crossing(i);
-        let mut known = self.g0[i] != 0.0;
-        for j in 0..PARTS {
-            // Two neighbouring points.
-            let (a, ga) = self.point(i, j);
-            let (b, gb) = self.point(i, j + 1);
-            // Go on while it is not known on which side the function started.
-            if !known && ga.abs() <= self.doubt[i] {
-                continue;
-            }
-            known = true;
-            // It crossed zero between them.
-            if counts(way, ga, gb) {
-                return Bracket { a, b, ga, gb };
-            }
-            // Otherwise, did it dip over zero and come back?
-            for middle in j..=j + 1 {
-                if middle == 0 || middle == PARTS {
-                    continue;
-                }
-                let dip = self.dip(p, i, middle, a, b, t0, t1, inside);
-                if dip.a <= 1.0 {
-                    return dip;
-                }
-            }
-        }
-        NONE
+    /// Whether `next` would find no event of function `i`, nor a point to look at: it stays on one side of zero, and no parabola through three
+    /// neighbouring points turns between them. If that is in doubt, by much more than rounding, the answer is no.
+    fn is_plain(&self, i: usize) -> bool {
+        let m = self.g0.len();
+        let g: [f64; PARTS + 1] = std::array::from_fn(|j| self.seen[j * m + i]);
+        self.g0[i] != 0.0
+            && g.windows(2).all(|g| g[0] * g[1] > 0.0)
+            && g.windows(3).all(|g| {
+                // The slopes of the parabola at its ends have the same sign.
+                let (begin, end) = (4.0 * g[1] - 3.0 * g[0] - g[2], 3.0 * g[2] + g[0] - 4.0 * g[1]);
+                begin * end > 0.0 && begin.abs().min(end.abs()) > 1e-9 * (g[0].abs() + g[1].abs() + g[2].abs())
+            })
     }
 
-    /// Follows parabolas, first through point `middle` and its neighbours, to where function `i` comes closest to zero
-    /// between `low` and `high`. An event if it is on the other side there.
-    pub(crate) fn dip<P: Problem>(
+    /// Puts the first event of each function in `found`: between two points on different sides of zero, or where it dips over zero and comes
+    /// back before the next point.
+    ///
+    /// Functions of one group read different states, so one call answers for all of them, though each looks at its own point of the step. The
+    /// idea is that of A. R. Curtis, M. J. D. Powell and J. K. Reid, IMA Journal of Applied Mathematics 13 (1974), 117, for Jacobians by
+    /// differences.
+    pub(crate) fn search<P: Problem>(
         &mut self,
         p: &mut P,
-        i: usize,
-        middle: usize,
-        low: f64,
-        high: f64,
         t0: f64,
         t1: f64,
         inside: &impl Fn(f64, &mut [f64]),
-    ) -> Bracket {
-        // Three neighbouring points. There is a dip only if all are on the same side.
-        let (mut a, mut ga) = self.point(i, middle - 1);
-        let (mut b, mut gb) = self.point(i, middle);
-        let (mut c, mut gc) = self.point(i, middle + 1);
-        if !(ga * gb > 0.0 && gb * gc > 0.0) {
-            return NONE;
+        some: &impl Fn(f64, &[usize], &mut [f64]),
+    ) {
+        self.found.fill(NONE);
+        let (group, order) = (take(&mut self.group), take(&mut self.order));
+        // The searches of a group that have to look at a point.
+        let mut open: Vec<Search> = vec![];
+        for together in order.chunk_by(|&i, &j| group[i] == group[j]) {
+            for &i in together {
+                if !self.is_plain(i) {
+                    let s = Search { i, way: p.crossing(i), known: self.g0[i] != 0.0, ..Search::default() };
+                    open.extend(self.next(s));
+                }
+            }
+            while !open.is_empty() {
+                self.at_each(p, &open, t0, t1, inside, some);
+                let still = open.drain(..).filter_map(|s| self.go_on_searching(s)).collect();
+                open = still;
+            }
         }
-        for _ in 0..3 {
-            // Where the parabola through them turns.
-            let slope = (gb - ga) / (b - a);
-            let bend = ((gc - gb) / (c - b) - slope) / (c - a);
-            let x = 0.5 * (a + b) - 0.5 * slope / bend;
-            if !(bend * gb > 0.0 && x > low && x < high && x != a && x != b && x != c) {
-                return NONE;
-            }
-            self.at(p, x, t0, t1, inside);
-            let g = self.gm[i];
-            // The two points around `x`.
-            if x < b {
-                c = b;
-                gc = gb;
-            } else {
-                a = b;
-                ga = gb;
-            }
-            // It crossed: the event is on the way into the dip, or on the way out.
-            if counts(Crossing::Both, ga, g) {
-                return if counts(p.crossing(i), ga, g) { Bracket { a, b: x, ga, gb: g } } else { Bracket { a: x, b: c, ga: g, gb: gc } };
-            }
-            b = x;
-            gb = g;
+        (self.group, self.order) = (group, order);
+    }
+
+    /// Puts the event functions in `gm`, those of `open` each at its own point.
+    fn at_each<P: Problem>(
+        &mut self,
+        p: &mut P,
+        open: &[Search],
+        t0: f64,
+        t1: f64,
+        inside: &impl Fn(f64, &mut [f64]),
+        some: &impl Fn(f64, &[usize], &mut [f64]),
+    ) {
+        if let [s] = open {
+            return self.at(p, s.x, t0, t1, inside);
         }
-        NONE
+        let mut t = t0;
+        for s in open {
+            let reads = &self.reads.rows[self.reads.column(s.i)];
+            let states = reads.strip_suffix(&[self.n]).unwrap_or(reads);
+            if states.len() < reads.len() {
+                t = t0 + s.x * (t1 - t0);
+            }
+            some(s.x, states, &mut self.z);
+        }
+        p.event(t, &self.z[..self.n], &mut self.gm);
+    }
+
+    /// The function of `s` is in `gm`. Returns the search if it has to look at another point.
+    fn go_on_searching(&mut self, mut s: Search) -> Option<Search> {
+        self.found[s.i] = s.see(self.gm[s.i]);
+        if self.found[s.i].a <= 1.0 {
+            return None;
+        }
+        if s.turn() { Some(s) } else { self.next(s) }
+    }
+
+    /// Goes on with a search up to the next point where it has to look. None: it is over, and an event is in `found`.
+    fn next(&mut self, mut s: Search) -> Option<Search> {
+        while s.next < 2 * PARTS {
+            // Two neighbouring points, and the first or the second of them as the middle of a dip.
+            let (j, second) = (s.next / 2, s.next % 2);
+            let (a, b) = (self.point(s.i, j), self.point(s.i, j + 1));
+            s.next += 1;
+            if second == 0 {
+                // Go on while it is not known on which side the function started.
+                if !s.known && a.1.abs() <= self.doubt[s.i] {
+                    s.next += 1;
+                    continue;
+                }
+                s.known = true;
+                // It crossed zero between them.
+                if counts(s.way, a.1, b.1) {
+                    self.found[s.i] = Bracket { a: a.0, b: b.0, ga: a.1, gb: b.1 };
+                    return None;
+                }
+            }
+            // Otherwise, did it dip over zero and come back?
+            let middle = j + second;
+            if middle == 0 || middle == PARTS {
+                continue;
+            }
+            s.points = [self.point(s.i, middle - 1), self.point(s.i, middle), self.point(s.i, middle + 1)];
+            (s.low, s.high, s.rounds) = (a.0, b.0, 0);
+            if s.turn() {
+                return Some(s);
+            }
+        }
+        None
     }
 
     /// The states inside a step are a polynomial `u`, and nothing in the step control says how good it is. Puts in
@@ -785,6 +839,74 @@ impl Track {
     }
 }
 
+/// The search for the first event of function `i` in a step. It follows parabolas, first through a point of the step and its neighbours, to where
+/// the function comes closest to zero between `low` and `high`.
+#[derive(Default)]
+struct Search {
+    i: usize,
+    way: Crossing,
+    /// Whether it is known on which side of zero the function started.
+    known: bool,
+    /// Where `Track::next` goes on.
+    next: usize,
+    /// Three neighbouring points with the values there.
+    points: [(f64, f64); 3],
+    low: f64,
+    high: f64,
+    rounds: usize,
+    /// Where to look now.
+    x: f64,
+}
+
+impl Search {
+    /// Puts in `x` where the parabola turns. False: there is no dip, as that needs all points on the same side, or it was followed far enough.
+    fn turn(&mut self) -> bool {
+        let [(a, ga), (b, gb), (c, gc)] = self.points;
+        if self.rounds == 3 || !(ga * gb > 0.0 && gb * gc > 0.0) {
+            return false;
+        }
+        let slope = (gb - ga) / (b - a);
+        let bend = ((gc - gb) / (c - b) - slope) / (c - a);
+        self.x = 0.5 * (a + b) - 0.5 * slope / bend;
+        let x = self.x;
+        bend * gb > 0.0 && x > self.low && x < self.high && x != a && x != b && x != c
+    }
+
+    /// The function is `g` at `x`. If it crossed zero, the event is on the way into the dip, or on the way out.
+    fn see(&mut self, g: f64) -> Bracket {
+        let (x, [a, b, c]) = (self.x, self.points);
+        // The two points around `x`.
+        let (a, c) = if x < b.0 { (a, b) } else { (b, c) };
+        self.points = [a, (x, g), c];
+        self.rounds += 1;
+        if !counts(Crossing::Both, a.1, g) {
+            NONE
+        } else if counts(self.way, a.1, g) {
+            Bracket { a: a.0, b: x, ga: a.1, gb: g }
+        } else {
+            Bracket { a: x, b: c.0, ga: g, gb: c.1 }
+        }
+    }
+}
+
+/// A group for each of `m` event functions, so that those of one group read different things: `reads` is that of the model with `n` states. If it
+/// does not say, each has its own.
+fn groups(reads: &Pattern, n: usize, m: usize) -> Vec<usize> {
+    if reads.starts.is_empty() {
+        return (0..m).collect();
+    }
+    // For each state and the time, the first group in which nobody reads it.
+    let mut free = vec![0; n + 1];
+    (0..m)
+        .map(|i| {
+            let own = &reads.rows[reads.column(i)];
+            let group = own.iter().map(|&state| free[state]).max().unwrap_or(0);
+            own.iter().for_each(|&state| free[state] = group + 1);
+            group
+        })
+        .collect()
+}
+
 /// Whether going from `a` to `b` is an event.
 #[inline]
 pub(crate) fn counts(way: Crossing, a: f64, b: f64) -> bool {
@@ -794,6 +916,10 @@ pub(crate) fn counts(way: Crossing, a: f64, b: f64) -> bool {
 #[cfg(test)]
 #[path = "track_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod search_tests;
 
 #[cfg(test)]
 #[path = "instant_tests.rs"]

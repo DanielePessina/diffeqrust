@@ -1,10 +1,11 @@
 """Events and switches of a `Model`, against solutions by hand."""
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, add, safe_where
+from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, Tsit5, add, functions, safe_where, ways
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table, tight
 
@@ -212,3 +213,39 @@ def test_mistakes_in_an_event_are_explained():
     ]:
         with pytest.raises((ValueError, TypeError), match=message):
             call()
+
+
+@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByLoops])
+def test_many_conditions_searched_at_once(monkeypatch, way):
+    """The solver is told what each condition reads. Without that it searches one after another, and must find the same."""
+    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByLoops else 10**6)
+    n, w = 60, np.linspace(1, 2, 60)
+
+    def when(i):
+        # Peaks that just reach the threshold or just do not, of one state, of two, and with the time.
+        return lambda t, y, p: y[i] + (y[i + 1] if i % 4 == 1 else 0) + (0.1 * np.cos(t) if i % 4 == 2 else 0) - (1 - 1e-4 * (i % 3 - 1)) * p.top
+
+    def model():
+        rates = lambda t, y, p: np.concatenate([y[n:], -w**2 * np.sin(y[:n])]) * np.where(y[0] > 0.5, 1.1, 1.0)
+        return Model(rates, np.concatenate([np.zeros(n), w]), {"top": 1.0}, events={f"e{i}": Event(when=when(i)) for i in range(n - 1)})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # It would say so if there were no loops.
+        told, untold = model(), model()
+    assert isinstance(told.conditions, functions.LoopFunction) == (way is ways.ByLoops)
+    starts, rows = (a.tolist() for a in told._condition_reads)
+    reads = [rows[a:b] for a, b in zip(starts, starts[1:])]
+    assert reads[:5] == [[0], [0], [1, 2], [2, 2 * n], [3]]  # First the switch in the equations.
+    untold._condition_reads = None
+    for solver in (BDF(rtol=1e-4), Tsit5(rtol=1e-4), Rodas5P(rtol=1e-4), KenCarp4(rtol=1e-4), Radau5(rtol=1e-4)):
+        a, b = (m.solve([0, 3, 9], solver=solver) for m in (told, untold))
+        np.testing.assert_array_equal(a.y, b.y)
+        assert a.stats == b.stats and sum(map(len, a.event_times.values())) > 20
+        for name, times in a.event_times.items():
+            np.testing.assert_array_equal(times, b.event_times[name])
+
+
+def test_a_condition_that_reads_many_states_is_not_told():
+    m = Model(lambda t, y, p: -y, np.ones(60), events={"all": Event(when=lambda t, y, p: np.sum(y) - 6), "one": Event(when=lambda t, y, p: y[0] - 0.5)})
+    assert m._condition_reads is None
+    np.testing.assert_allclose([m.solve([0, 5], solver=BDF(rtol=1e-8, atol=1e-10)).event_times[name][0] for name in ("all", "one")], np.log([10, 2]), rtol=1e-6)

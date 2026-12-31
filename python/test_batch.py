@@ -4,8 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Model, Rodas5P, SolveError, add, balance, model
-from diffeqrust import BDF, Event, Experiment, Model, Rodas5P
+from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, add, balance, model
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand

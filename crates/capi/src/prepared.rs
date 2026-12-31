@@ -224,6 +224,8 @@ struct Parts {
     still: bool,
     /// Fills in the event functions: one for each switch, then one for each jump that has a condition.
     conditions: Code,
+    /// As in `Problem::event_reads`. Empty until `bde_model_event_reads`.
+    event_reads: Pattern,
     /// For each event function: positive if only going up counts, negative if only going down, 0 for both.
     ways: Vec<i32>,
     /// For each switch: whether the comparison also holds at equality. It holds where its function is above zero.
@@ -457,6 +459,9 @@ impl Problem for Model<'_> {
         self.live.at(t, y);
         self.parts.conditions.call(&self.live.x, out);
     }
+    fn event_reads(&self) -> Pattern {
+        self.parts.event_reads.clone()
+    }
     fn crossing(&self, i: usize) -> Crossing {
         crossing(self.parts.ways[i])
     }
@@ -658,6 +663,7 @@ pub unsafe extern "C" fn bde_model_new(
             time_slope: functions[2],
             still: !functions[2].exists() && functions[2].data == 0,
             conditions: functions[3],
+            event_reads: Pattern::default(),
             // A switch turns in both directions.
             ways: [&vec![0; at_equal.len()], ways].concat(),
             at_equal: at_equal.iter().map(|&v| v != 0).collect(),
@@ -671,6 +677,20 @@ pub unsafe extern "C" fn bde_model_new(
         let work = Stiff::new(&Model { parts: &parts, live: &mut live });
         MODELS.add(Prepared { work, parts, jumped: vec![], jumped_at: vec![] })
     })
+}
+
+/// Tells which states each event function reads: function `i` those in `rows[starts[i]..starts[i + 1]]`, and `n` if it reads the time. See
+/// `Problem::event_reads`.
+///
+/// # Safety
+/// As for `bde_model_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bde_model_event_reads(handle: u64, starts: *const usize, starts_len: usize, rows: *const usize, rows_len: usize) {
+    guard(|| {
+        // SAFETY: the caller promises that the arrays are as long as given.
+        let (starts, rows) = unsafe { (slice(starts, starts_len), slice(rows, rows_len)) };
+        MODELS.with(handle, |ready| ready.parts.event_reads = Pattern { starts: starts.to_vec(), rows: rows.to_vec() });
+    });
 }
 
 /// Takes matrices one after another from the arrays of `bde_model_slopes`.

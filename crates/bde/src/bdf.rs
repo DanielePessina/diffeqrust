@@ -192,6 +192,14 @@ fn add_up(c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
     }
 }
 
+/// The same for the numbers `which`.
+fn add_up_some(which: &[usize], c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
+    sum_up_some(which, out, zero, d, c);
+    for &i in which {
+        out[i] += c[c.len() - 1] * corr[i];
+    }
+}
+
 /// Puts `f - M (psi + corr) / c` in `b`.
 fn newton_side<const N: usize>(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) {
     let n = if N > 0 { N } else { w.b.len() };
@@ -554,7 +562,8 @@ pub(crate) fn bdf_with<P: Problem>(
         let mut between = 0.0;
         if err <= 1.0 {
             let inside = |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
-            if track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
+            let some = |x: f64, which: &[usize], out: &mut [f64]| add_up_some(which, &weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
+            if track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
                 let slopes = weights_in_step(LOOK, k).1.map(|v| v / (dir * h));
                 add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
                 track.defect(p, &w.linear, t, dir * h, &inside, &w.r);

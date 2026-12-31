@@ -43,6 +43,18 @@ Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same wi
 | The pages show what each complete program prints, and a test compares it | | a reader sees the result before installing, and it stays right |
 | `cargo test` runs the programs of [rust.md](rust.md), through `crates/models` | | the page cannot say what does not compile |
 
+## 31 December 2026: many event functions
+
+Trials on an M1 Pro, median of 10 solves. The model has 2,000 states and 1,000 conditions that are never met, unless another one is named.
+
+| Decision | | Why |
+|---|---|---|
+| Event functions that read different states share a call when a step is searched, each at its own point. The groups are made as for Jacobians by differences | | each look was a state of 2,000 numbers and a call of all functions, for one value. Tsit5 takes 9.1 instead of 61 ms, BDF 25 instead of 79. The events are the same to the last bit, which a random trial tests |
+| `Problem::event_reads` says what each function reads, and `bde_model_event_reads` in the C interface. Nobody has to give it | *open* | the solver cannot find it out: a state may count only for some values |
+| Functions that clearly stay on one side, without a dip, are left out first: `is_plain` | | with the groups alone it takes 14 ms, and BDF gets 10 % slower with 100 conditions on 200 states. With this alone it takes 63 ms |
+| No rule that leaves out dips which look too far from zero | | it could miss an event |
+| Python says nothing if a condition reads more than 50 states: `FEW` | | there is little to share then, and the lists could get as large as the square of the model |
+
 ## 31 December 2026: BDF of order 6
 
 Trials on an M1 Pro, one thread, at equal error. Work is counted in instructions of the processor, and order 5 is 1.
