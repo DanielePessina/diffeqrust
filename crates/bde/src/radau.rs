@@ -81,6 +81,14 @@ pub(crate) fn weights(x: f64) -> [f64; 3] {
     ]
 }
 
+/// Their derivatives by `x`.
+fn weight_slopes(x: f64) -> [f64; 3] {
+    let [a, b, _] = RADAU_AT;
+    // The derivative of `x (x - p) (x - q)`.
+    let slope = |p: f64, q: f64| 3.0 * x * x - 2.0 * (p + q) * x + p * q;
+    [slope(b, 1.0) / (a * (a - b) * (a - 1.0)), slope(a, 1.0) / (b * (b - a) * (b - 1.0)), slope(a, b) / ((1.0 - a) * (1.0 - b))]
+}
+
 /// The same for the change since the end of the last step, where its third stage was, `x` of its step sizes after that end.
 pub(crate) fn weights_ahead(x: f64) -> [f64; 3] {
     let mut c = weights(1.0 + x);
@@ -100,6 +108,15 @@ fn collocation_all(out: &mut [f64], n: usize, y: &[f64], z: &[f64], columns: &[f
     collocation(state, &y[..n], z, x);
     if !behind.is_empty() {
         collocation(behind, &y[n..], columns, x);
+    }
+}
+
+/// `out = a + b`.
+fn sum_of<const N: usize>(a: &[f64], b: &[f64], out: &mut [f64]) {
+    let n = if N > 0 { N } else { a.len() };
+    let (a, b, out) = (&a[..n], &b[..n], &mut out[..n]);
+    for i in 0..n {
+        out[i] = a[i] + b[i];
     }
 }
 
@@ -156,9 +173,7 @@ impl Stages {
             self.rounds = round;
             // f at the three stages.
             for (i, (z, f)) in self.z.chunks_exact(n).zip(self.f.chunks_exact_mut(n)).enumerate() {
-                for j in 0..n {
-                    w.y1[j] = y[j] + z[j];
-                }
+                for_size!(n, sum_of::<>(y, z, &mut w.y1));
                 p.rhs(t + RADAU_AT[i] * h, &w.y1[..n], f);
             }
             self.evals += 3;
@@ -361,9 +376,7 @@ pub(crate) fn radau_with<P: Problem>(
                 r.status = Status::NonFinite;
                 break;
             }
-            for i in 0..n {
-                s.per[i] = 1.0 / (inner.floor(i) + inner.rtol * y[i].abs());
-            }
+            for_size!(n, allow_state::<>(&y[..n], inner, &mut s.per));
             sens.allowed(&y[n..], inner, &mut x.per);
         }
         // Start afresh: at the beginning, and after an event or a stop.
@@ -445,7 +458,8 @@ pub(crate) fn radau_with<P: Problem>(
             // Where a state inside the step is needed, that has to be good enough too.
             let inside = |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at);
             if track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
-                track.defect(p, &w.linear, t, signed, &inside);
+                sum_up(&mut w.r, &w.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
+                track.defect(p, &w.linear, t, signed, &inside, &w.r);
                 r.evals += 1;
                 w.linear.solve(&mut track.d);
                 err = larger(err, BETWEEN * RADAU_D[0].abs() * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));

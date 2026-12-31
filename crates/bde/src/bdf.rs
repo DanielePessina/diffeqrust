@@ -47,9 +47,15 @@ pub(crate) fn error_part(k: usize) -> f64 {
     KAPPA[k] * HARMONIC[k] + 1.0 / (k + 1) as f64
 }
 
+/// Root of the mean square of `x`, each number times its part of `per`.
 #[inline]
 pub(crate) fn rms(x: &[f64], per: &[f64]) -> f64 {
-    let n = x.len();
+    for_size!(x.len(), rms_of::<>(x, per))
+}
+
+fn rms_of<const N: usize>(x: &[f64], per: &[f64]) -> f64 {
+    let n = if N > 0 { N } else { x.len() };
+    let (x, per) = (&x[..n], &per[..n]);
     // Sum of squares, four numbers at a time.
     let mut lanes = F64x4::splat(0.0);
     let mut i = 0;
@@ -131,33 +137,40 @@ pub(crate) fn look_back(s: f64, d: &[f64], k: usize, zero: &[f64], out: &mut [f6
     sum_up(out, zero, d, &c[..=k]);
 }
 
-/// The same at `x` in 0..1 of a step that is not in the differences yet, only `corr`, its correction.
-pub(crate) fn look_ahead(x: f64, d: &[f64], corr: &[f64], k: usize, zero: &[f64], out: &mut [f64]) {
-    // The weight of each difference, and in `sum` that of the correction.
-    let mut c = [0.0; 6];
-    let mut term = 1.0;
-    let mut sum = 1.0;
+/// The same at `x` in 0..1 of a step that is not in the differences yet, only `corr`, its correction: the weight of each difference, and
+/// the derivatives of the weights by `x`. The correction has the weight of the last difference.
+fn weights_in_step(x: f64, k: usize) -> ([f64; 6], [f64; 6]) {
+    let (mut c, mut slopes) = ([0.0; 6], [0.0; 6]);
+    let (mut term, mut slope) = (1.0, 0.0);
     c[0] = 1.0;
     for j in 1..=k {
-        term *= (x + j as f64 - 2.0) / j as f64;
-        sum += term;
-        c[j] = sum;
+        let by = (x + j as f64 - 2.0) / j as f64;
+        slope = slope * by + term / j as f64;
+        term *= by;
+        c[j] = c[j - 1] + term;
+        slopes[j] = slopes[j - 1] + slope;
     }
-    // Add up the differences, then the correction.
-    sum_up(out, zero, d, &c[..=k]);
+    (c, slopes)
+}
+
+/// The sum of the differences in `d` and the correction, with the weights `c`.
+fn add_up(c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
+    sum_up(out, zero, d, c);
+    let last = c[c.len() - 1];
     for (v, e) in out.iter_mut().zip(corr) {
-        *v += sum * e;
+        *v += last * e;
     }
 }
 
 /// Puts `f - M (psi + corr) / c` in `b`.
-pub(crate) fn newton_side(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) {
-    let n = w.b.len();
+fn newton_side<const N: usize>(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) {
+    let n = if N > 0 { N } else { w.b.len() };
     let (corr, psi, f) = (&corr[..n], &psi[..n], &w.f[..n]);
     // Without a mass matrix there is nothing to multiply.
     if w.linear.mass.is_empty() {
+        let b = &mut w.b[..n];
         for i in 0..n {
-            w.b[i] = f[i] - per_c * (psi[i] + corr[i]);
+            b[i] = f[i] - per_c * (psi[i] + corr[i]);
         }
     } else {
         for i in 0..n {
@@ -167,6 +180,16 @@ pub(crate) fn newton_side(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) 
         for i in 0..n {
             w.b[i] = f[i] - w.b[i];
         }
+    }
+}
+
+/// Adds `by` to the correction, and puts the state that it leads to in `y1`.
+fn apply<const N: usize>(by: &[f64], guess: &[f64], corr: &mut [f64], y1: &mut [f64]) {
+    let n = if N > 0 { N } else { by.len() };
+    let (by, guess, corr, y1) = (&by[..n], &guess[..n], &mut corr[..n], &mut y1[..n]);
+    for i in 0..n {
+        corr[i] += by[i];
+        y1[i] = guess[i] + corr[i];
     }
 }
 
@@ -422,7 +445,7 @@ pub(crate) fn bdf_with<P: Problem>(
                     r.evals += 1;
                 }
                 // Solve the linear system for a correction, and measure it.
-                newton_side(w, &corr, &psi, 1.0 / c);
+                for_size!(n, newton_side::<>(w, &corr, &psi, 1.0 / c));
                 if iterative {
                     solved = turns.solve(&mut w.gmres, c, &mut w.b, &per[..n], LINEAR * newton / error_part(k));
                     if !solved {
@@ -441,10 +464,7 @@ pub(crate) fn bdf_with<P: Problem>(
                     break;
                 }
                 // Apply the correction.
-                for i in 0..n {
-                    corr[i] += w.b[i];
-                    w.y1[i] = guess[i] + corr[i];
-                }
+                for_size!(n, apply::<>(&w.b, &guess, &mut corr, &mut w.y1));
                 // How fast do the corrections shrink? Stop if they grow.
                 if round > 0 {
                     rate = if w.linear.singular && round == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
@@ -493,9 +513,11 @@ pub(crate) fn bdf_with<P: Problem>(
         // Where a state inside the step is needed, that has to be good enough too.
         let mut between = 0.0;
         if err <= 1.0 {
-            let inside = |x: f64, out: &mut [f64]| look_ahead(x, &w.k, &corr, k, &w.zero, out);
+            let inside = |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
             if track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
-                track.defect(p, &w.linear, t, dir * h, &inside);
+                let slopes = weights_in_step(LOOK, k).1.map(|v| v / (dir * h));
+                add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
+                track.defect(p, &w.linear, t, dir * h, &inside, &w.r);
                 r.evals += 1;
                 between = if !iterative {
                     w.linear.solve(&mut track.d);
@@ -563,7 +585,7 @@ pub(crate) fn bdf_with<P: Problem>(
         age += 1;
         j_age += 1;
         equal += 1;
-        advance(&mut w.k, &corr, k);
+        for_size!(all, advance::<>(&mut w.k, &corr, k));
         // Save states, and find the first event in the step, if there is one.
         let inside = |x: f64, out: &mut [f64]| look_back(x - 1.0, &w.k, k, &w.zero, out);
         let (after, at) = track.go_on(p, save, dir, t, t_new, &w.y1, &inside);
@@ -641,15 +663,23 @@ pub(crate) fn bdf_with<P: Problem>(
 /// Puts one over the error allowed in each number of `y`, the state and its columns, in `per`.
 pub(crate) fn allow(sens: &Sens, y: &[f64], o: Options<'_>, per: &mut [f64]) {
     let n = sens.n;
-    for i in 0..n {
-        per[i] = 1.0 / (o.floor(i) + o.rtol * y[i].abs());
-    }
+    for_size!(n, allow_state::<>(&y[..n], o, &mut per[..n]));
     sens.allowed(&y[n..], o, &mut per[n..]);
 }
 
+/// The part of `allow` for the state.
+pub(crate) fn allow_state<const N: usize>(y: &[f64], o: Options<'_>, per: &mut [f64]) {
+    let n = if N > 0 { N } else { y.len() };
+    let (y, per) = (&y[..n], &mut per[..n]);
+    for i in 0..n {
+        per[i] = 1.0 / (o.floor(i) + o.rtol * y[i].abs());
+    }
+}
+
 /// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`.
-fn advance(d: &mut [f64], corr: &[f64], k: usize) {
-    let n = corr.len();
+fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
+    let n = if N > 0 { N } else { corr.len() };
+    let corr = &corr[..n];
     // Add the correction to the history, then update the lower differences.
     for i in 0..n {
         let v = corr[i];

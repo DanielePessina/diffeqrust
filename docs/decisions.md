@@ -12,6 +12,15 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | The pages show what each complete program prints, and a test compares it | | a reader sees the result before installing, and it stays right |
 | `cargo test` runs the programs of [rust.md](rust.md), through `crates/models` | | the page cannot say what does not compile |
 
+## 31 December 2026: step size and factors
+
+Trials on an M1 Pro, one thread. Work is counted in instructions of the processor.
+
+| Decision | | Why |
+|---|---|---|
+| BDF and Radau5 have loops of their own for up to 8 states too, by `for_size!` | | BDF takes 5 to 13 % fewer instructions there, Radau5 2 to 3 %, for the same steps |
+| `Track::defect` gets the exact slope of the polynomial from each method, and no longer estimates it from four states | | less work: with it, BDF takes 1 to 5 % fewer instructions on larger models too. The estimate was not exact for BDF of order 5 and for Rodas6P, so their steps change a little, by up to 2 % |
+
 ## 31 December 2026: cheaper steps
 
 Trials on an M1 Pro, one thread.

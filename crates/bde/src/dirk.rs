@@ -436,7 +436,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         let inside = |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out);
         if err <= 1.0 && track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
             table.slope_within(LOOK, &w.zero[..n], &w.k, &mut w.r);
-            track.defect_of(p, &w.linear, t, signed, &inside, &w.r);
+            track.defect(p, &w.linear, t, signed, &inside, &w.r);
             r.evals += 1;
             w.linear.solve(&mut track.d);
             err = larger(err, BETWEEN * (signed / (h_of * M::gamma())).abs() * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));

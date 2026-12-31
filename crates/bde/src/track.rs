@@ -526,25 +526,11 @@ impl Track {
     }
 
     /// The states inside a step are a polynomial `u`, and nothing in the step control says how good it is. Puts in
-    /// `d` by how much it misses the equation, `M u' - f(t, u)`, at one point of the step. Takes one evaluation.
+    /// `d` by how much it misses the equation, `M u' - f(t, u)`, at `LOOK`, where `u'` is `slope`. Takes one evaluation.
     ///
     /// If the error of `u` is `e`, this is about `M e' - J e`. Solving with the matrix `c M - J` of the method then
     /// gives `e` where `J` is large, and `e' / c` where it is small; see `BETWEEN`.
-    pub(crate) fn defect<P: Problem>(&mut self, p: &mut P, l: &Linear, t0: f64, h: f64, inside: &impl Fn(f64, &mut [f64])) {
-        let n = self.n;
-        // The slope of `u`: this difference is exact up to degree 4.
-        let mut slope = vec![0.0; n];
-        for (at, by) in [(-0.2, 1.0), (-0.1, -8.0), (0.1, 8.0), (0.2, -1.0)] {
-            inside(LOOK + at, &mut self.z[..n]);
-            for i in 0..n {
-                slope[i] += by / (1.2 * h) * self.z[i];
-            }
-        }
-        self.defect_of(p, l, t0, h, inside, &slope);
-    }
-
-    /// The same for a method that knows the `slope` of `u` at `LOOK`.
-    pub(crate) fn defect_of<P: Problem>(&mut self, p: &mut P, l: &Linear, t0: f64, h: f64, inside: &impl Fn(f64, &mut [f64]), slope: &[f64]) {
+    pub(crate) fn defect<P: Problem>(&mut self, p: &mut P, l: &Linear, t0: f64, h: f64, inside: &impl Fn(f64, &mut [f64]), slope: &[f64]) {
         // f at that point, and how much the equation is missed by.
         let n = self.n;
         inside(LOOK, &mut self.z[..n]);

@@ -124,19 +124,29 @@ pub(crate) fn stages<M: Rosenbrock, P: Problem>(w: &mut Stiff, p: &mut P, t: f64
     true
 }
 
-/// The state at `x` in 0..1 of a step from `y0` to `y1`.
-pub(crate) fn between<M: Rosenbrock>(x: f64, y0: &[f64], y1: &[f64], k: &[f64], out: &mut [f64]) {
+/// The weight of each stage in the state at `x` in 0..1 of a step, and the derivatives of the weights by `x`.
+#[inline(always)]
+fn weights_in_step<M: Rosenbrock>(x: f64) -> ([f64; MOST_STAGES], [f64; MOST_STAGES]) {
     let s = M::stages();
     let terms = M::dense_terms();
-    let mut c = [0.0; MOST_STAGES];
-    // The weight of each stage at `x`.
+    let (mut c, mut slopes) = ([0.0; MOST_STAGES], [0.0; MOST_STAGES]);
     for j in 0..s {
-        let mut sum = 0.0;
+        // A polynomial and its derivative, from the highest power down.
+        let (mut sum, mut slope) = (0.0, 0.0);
         for back in 0..terms {
+            slope = slope * x + sum;
             sum = sum * x + M::dense((terms - 1 - back) * s + j);
         }
         c[j] = x * (1.0 - x) * sum;
+        slopes[j] = (1.0 - 2.0 * x) * sum + x * (1.0 - x) * slope;
     }
+    (c, slopes)
+}
+
+/// The state at `x` in 0..1 of a step from `y0` to `y1`.
+pub(crate) fn between<M: Rosenbrock>(x: f64, y0: &[f64], y1: &[f64], k: &[f64], out: &mut [f64]) {
+    let s = M::stages();
+    let (c, _) = weights_in_step::<M>(x);
     // The stages, plus a straight line between both states.
     sum_up(out, y0, k, &c[..s]);
     for (out, (y0, y1)) in out.iter_mut().zip(y0.iter().zip(y1)) {
@@ -144,7 +154,17 @@ pub(crate) fn between<M: Rosenbrock>(x: f64, y0: &[f64], y1: &[f64], k: &[f64], 
     }
 }
 
-/// The same for the columns behind the state too, if `out` has room for them. Their stages are behind those of the state in `k`.
+/// The slope of that state in a step of size `h`. `zero` is a state of zeros.
+fn slope_between<M: Rosenbrock>(x: f64, h: f64, y0: &[f64], y1: &[f64], k: &[f64], zero: &[f64], out: &mut [f64]) {
+    let s = M::stages();
+    let c = weights_in_step::<M>(x).1.map(|c| c / h);
+    sum_up(out, zero, k, &c[..s]);
+    for (out, (y0, y1)) in out.iter_mut().zip(y0.iter().zip(y1)) {
+        *out += (y1 - y0) / h;
+    }
+}
+
+/// The state at `x` as `between` has it, and the columns behind it too, if `out` has room for them. Their stages are behind those of the state in `k`.
 #[inline(always)]
 pub(crate) fn between_all<M: Rosenbrock>(x: f64, n: usize, y0: &[f64], y1: &[f64], k: &[f64], out: &mut [f64]) {
     if out.len() == n {
@@ -444,18 +464,20 @@ pub(crate) fn try_step<M: Rosenbrock, P: Problem>(g: &mut Progress, p: &mut P, y
 impl Progress {
     /// Where a state inside the step is needed, that has to be good enough too. If so, this puts in `track.d` what
     /// has to be solved with the factors of this attempt, and then goes to `error_between`.
-    pub(crate) fn look_between<M: Rosenbrock, P: Problem>(&mut self, p: &mut P, y: &[f64], err: f64, w: &Stiff, save: &Saves) -> bool {
+    pub(crate) fn look_between<M: Rosenbrock, P: Problem>(&mut self, p: &mut P, y: &[f64], err: f64, w: &mut Stiff, save: &Saves) -> bool {
         if !(err <= 1.0) {
             return false;
         }
-        let state = |x: f64, out: &mut [f64]| between_all::<M>(x, w.linear.n, y, &w.y1, &w.k, out);
+        let n = w.linear.n;
+        let state = |x: f64, out: &mut [f64]| between_all::<M>(x, n, y, &w.y1, &w.k, out);
         // Is a state inside the step needed, or can the usual estimate miss an error?
         let needed = self.track.inside(p, save, self.dir, self.t, self.t_new, &w.y1, &state);
         if !needed && (p.autonomous() || !M::blind_to_time()) {
             return false;
         }
         // If so, see how much the polynomial inside the step misses the equation.
-        self.track.defect(p, &w.linear, self.t, self.step, &state);
+        slope_between::<M>(LOOK, self.step, &y[..n], &w.y1[..n], &w.k, &w.zero[..n], &mut w.r);
+        self.track.defect(p, &w.linear, self.t, self.step, &state, &w.r);
         self.r.evals += 1;
         true
     }

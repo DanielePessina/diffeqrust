@@ -63,7 +63,6 @@ The last two rows do the same work in both columns, so differences of up to 8 % 
 
 ## Open
 
-- BDF on models of 2 to 5 states takes 3 % more instructions than before, though they never use GMRES. Keeping the new code out of the loop did not change that.
 - The ESDIRK methods solve systems of the same kind and could use the same rule. Not built.
 - Full matrices never try GMRES.
 - The LU is planned even if GMRES does all the work, as the rule needs its size. For brusselator-128 that is most of the first solve.

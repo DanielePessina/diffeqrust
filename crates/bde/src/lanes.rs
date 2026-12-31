@@ -202,7 +202,7 @@ impl<P: Problem + Send> Lane<P> {
         }
         // Is a state inside the step needed?
         let error = self.error.unwrap_or(f64::INFINITY);
-        self.look = self.g.look_between::<M, P>(&mut self.p, &self.y, error, &self.w, &self.saves);
+        self.look = self.g.look_between::<M, P>(&mut self.p, &self.y, error, &mut self.w, &self.saves);
         if self.look {
             give(&mut x.b, m, &self.g.track.d);
         }
