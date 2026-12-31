@@ -40,6 +40,7 @@ A user writes one Python function. SymEngine derives the formulas and makes mach
 **Compiled models stay on disk**, in `~/Library/Caches/diffeqrust`, on Linux in `~/.cache/diffeqrust` (`cache.py`). The same model in another session loads its code. What is left to do is running and differentiating the function.
 
 - Code is found by a hash of the formulas with all digits of their numbers, the option, the processor, and the versions of Python and SymEngine. So a changed model never gets old code.
+- Only what a solve calls is compiled. The Jacobian is, at the first solve with an implicit method, with sensitivities or with `record=True`. A start that is only numbers never is.
 - What compiles in less than 0.05 s is not saved. Beyond 1 GB, what was not used for the longest time goes.
 - `diffeqrust.cache.clear()` deletes all. The variable `DIFFEQRUST_CACHE` names another folder, and `off` keeps nothing.
 - The files are machine code that is run as it is. So a folder that belongs to another user is not read, and you should not copy files from others into it.

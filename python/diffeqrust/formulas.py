@@ -1,6 +1,7 @@
 """Exact sparse derivatives of formulas, and machine code for them, both by SymEngine."""
 import ctypes
 from collections import defaultdict
+from functools import cached_property
 
 import numpy as np
 import symengine as se
@@ -128,6 +129,30 @@ def roots(formulas):
         return done[f]
 
     return [new(f) if any(half(p.args[1]) not in (None, 0) for p in f.atoms(se.Pow)) else f for f in formulas]
+
+
+class Numbers:
+    """In place of machine code for a function whose values are all numbers, such as most starts, or that has none. Python takes the numbers as they are.
+    `compile()` only makes machine code if the solver needs the `address`."""
+
+    def __init__(self, values, compile):
+        self.size, self._values, self._compile = len(values), np.array(values, np.float64), compile
+
+    @cached_property
+    def _code(self):
+        return self._compile()
+
+    address = property(lambda self: self._code.address)
+    data = property(lambda self: self._code.data)
+
+    def __call__(self, x):
+        return np.tile(self._values, (len(x), 1)) if x.ndim == 2 else self._values.copy()
+
+
+def code(inputs, formulas, optimise):
+    """`Code` for these formulas, or their `Numbers`."""
+    compile = lambda: Code(inputs, formulas, optimise)
+    return Numbers([float(f) for f in formulas], compile) if all(isinstance(f, (se.Integer, se.RealDouble)) for f in formulas) else compile()
 
 
 class Code:

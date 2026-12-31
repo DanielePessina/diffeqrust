@@ -2,6 +2,18 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: compile only what a solve calls
+
+Trials on an M1 Pro, import included, nothing on disk. No public name is new, and all results stay the same to the last bit.
+
+| Decision | | Why |
+|---|---|---|
+| The Jacobian gets its machine code when a solve first needs it: an implicit method, sensitivities or `record=True`. `Model._handle` knows that | *open* | explicit methods never call it. A session with one Tsit5 solve takes 235 instead of 369 ms for egfr, and 164 instead of 295 ms for a random network of 200 states. With the code on disk, 143 instead of 167 and 100 instead of 110 ms |
+| Its loops or formulas are still worked out when the model is made | | a warning that there are no loops comes where the model is written, not at some later solve |
+| A thread that goes from an explicit to an implicit method gets a new solver, with the Jacobian | | the first one stays as it was made, and Rust needs no way to add one |
+| Functions whose values are all numbers, as in most starts, are answered by NumPy: `Numbers`. They get machine code only if the solver calls them, as for an event that sets numbers | | the start of a grid of 128 by 128 took a fifth of a second to compile. With BDF, that model takes 1.07 instead of 1.32 s |
+| A Jacobian without entries does get code | | the solver takes a missing one as "take differences", and then gives no derivatives |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |
