@@ -1,0 +1,75 @@
+"""Who eliminates the large blocks of the matrix: `linear` of the methods."""
+import sys
+
+import numpy as np
+import pytest
+
+from diffeqrust import BDF, Event, Kvaerno5, Model, Radau5, Rodas5P, _core
+
+N = 60
+rng = np.random.default_rng(3)
+MIX = rng.uniform(0, 1, (N, N)) - N / 2 * np.eye(N)
+
+
+def model():
+    """All states act on all, so the matrix is one full block."""
+    return Model(lambda t, y, p: p.k * (MIX @ y) - y**2, np.ones(N), {"k": 1.5})
+
+
+@pytest.mark.parametrize("method", [BDF, Kvaerno5, Radau5, Rodas5P])
+def test_auto_and_own_give_the_same(method):
+    found = []
+    for linear in ("auto", "own"):
+        r = model().solve([0.1, 1.0], solver=method(rtol=1e-9, atol=1e-11, linear=linear), record=True)
+        found.append((r.y, r.backward(np.ones_like(r.y)).parameters["k"]))
+    np.testing.assert_allclose(found[0][0], found[1][0], rtol=1e-6, atol=1e-10)
+    np.testing.assert_allclose(found[0][1], found[1][1], rtol=1e-5)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Accelerate is part of macOS")
+def test_a_mac_has_the_library():
+    assert len(_core.dense(BDF())) == 4 and len(_core.dense(BDF(linear="own"))) == 0
+
+
+def test_other_words_are_refused():
+    with pytest.raises(ValueError, match="linear"):
+        BDF(linear="fast")
+
+
+def ring(**more):
+    """Heat around a ring of 150 points, which slowly gets lost."""
+    around = lambda y: np.roll(y, 1) + np.roll(y, -1) - 2 * y
+    return Model(lambda t, y, p: p.spread * around(y) - p.loss * y**2, 1 + np.sin(np.arange(150) / 7) ** 2, {"spread": 20.0, "loss": 0.3}, **more)
+
+
+TIGHT = {"rtol": 1e-9, "atol": 1e-11}
+
+
+def test_gmres_gives_the_same_as_lu():
+    gmres, lu, auto = (ring().solve([0.0, 0.1, 1.0], solver=BDF(linear=linear, **TIGHT)) for linear in ("gmres", "lu", "auto"))
+    assert gmres.stats["products"] > 0 and gmres.stats["factorisations"] == 0
+    assert lu.stats["products"] == 0 and lu.stats["factorisations"] > 0
+    assert auto.stats["products"] > 0
+    np.testing.assert_allclose(gmres.y, lu.y, rtol=1e-6)
+    np.testing.assert_allclose(auto.y, lu.y, rtol=1e-6)
+
+
+def test_gmres_with_events_and_doses():
+    events = {"dose": Event(lambda t, y, p: y + 1.0), "low": Event(lambda t, y, p: y + 0.5, when=lambda t, y, p: y[0] - 0.8, way="down")}
+    found = [ring(events=events).solve([0.0, 0.5, 1.0, 4.0], schedule={"dose": [0.3]}, solver=BDF(linear=linear, **TIGHT)) for linear in ("gmres", "lu")]
+    assert found[0].stats["products"] > 0 and len(found[0].event_times.low) > 0
+    np.testing.assert_allclose(found[0].event_times.low, found[1].event_times.low, rtol=1e-6)
+    np.testing.assert_allclose(found[0].y, found[1].y, rtol=1e-6)
+
+
+def test_derivatives_use_lu_whatever_was_asked():
+    r = ring().solve([0.0, 1.0], solver=BDF(linear="gmres", **TIGHT), record=True)
+    assert r.stats["products"] == 0
+    back = r.backward(np.ones_like(r.y)).parameters
+    ahead = ring().solve([0.0, 1.0], solver=BDF(linear="gmres", **TIGHT), sensitivities=["loss"])
+    np.testing.assert_allclose(back["loss"], ahead.sensitivities.y.loss.sum(), rtol=1e-5)
+
+
+def test_only_bdf_has_gmres():
+    with pytest.raises(ValueError, match="linear"):
+        Rodas5P(linear="gmres")

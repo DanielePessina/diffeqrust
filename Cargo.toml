@@ -1,0 +1,25 @@
+# A solver for ODEs and DAEs. docs/how-it-works.md says how the crates fit together.
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[workspace.lints.clippy]
+# Loops with an index read like the formulas in the papers, and the solvers pass many things along.
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+excessive_precision = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+# Tests solve real problems, which is slow without optimisation; more than this makes the build slow. Overflow checks stay on.
+[profile.test]
+opt-level = 1
+debug = 1

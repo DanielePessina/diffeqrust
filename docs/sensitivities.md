@@ -1,0 +1,133 @@
+# Sensitivities
+
+A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [Start with Python](python.md#sensitivities). The code of this page is in `crates/bde/src/sens.rs`.
+
+## How to ask for them
+
+The state array gets one column for each parameter behind it: first the `n` states, then `dy/dp` of the first parameter, and so on. At the start the columns hold `dy0/dp`. Saved states have the columns too. The model gives these functions, see `crates/bde/src/problem.rs`:
+
+| Function | What | Needed |
+|---|---|---|
+| `jacobian` | df/dy, exact | always |
+| `parameters`, `parameter_pattern`, `by_parameters` | how many, and df/dp | always |
+| `parameter` | the size of each parameter, for the error test | if it is far from 1 |
+| `event_slope` | dg/dt, dg/dy, dg/dp of an event function | if there are events |
+| `after_event`, `after_stop` | how the columns change when the state jumps | if it does |
+| `stop_slope` | the derivatives of the time of a dose | if that depends on a parameter |
+| `curve`, `curve_pattern`, `curve_by_parameters`, `curve_parameter_pattern` | second derivatives | for the Rosenbrock methods |
+| `time_slope` | df/dt, exact | for the Rosenbrock methods, if `f` depends on the time |
+
+A Jacobian made by differences is refused. With one, the columns of Robertson's problem had an error of 1e-4 at a tolerance of 1e-9; with the exact one it was 5e-9.
+
+If one of these is missing, the solve ends with `NoSensitivities`. The explicit methods need the Jacobian too, but only for derivatives.
+
+**DAEs**, with a diagonal mass matrix. A state without a rate has no start of its own: its sensitivity comes from the constraint, at the start and after each event or dose. On the way back, its weight moves to the other states and the parameters. So the derivative by its start is 0. One case has no derivative, see below: a dose switches the equations *through a constraint*, and its time can move.
+
+## How it works
+
+The column of a parameter follows `s' = J s + df/dp`. This is linear, and its matrix is that of the state. So one factorisation serves the state and all columns.
+
+1. BDF makes its step for the state alone. Only if that is good enough come the columns.
+2. The Jacobian is computed at the new state. The columns are then corrected with the factors that the state used, although these belong to a slightly older Jacobian. The residual has the exact one, so the result is right, and mostly one or two rounds do. If not, new factors are made. This is the *staggered corrector* of Feehery, Tolsma and Barton, Applied Numerical Mathematics 25 (1997), 41.
+3. The error of every column counts for the step size, each by itself. Otherwise a state that rests would allow huge steps while its columns grow. The absolute tolerance of a column is that of the state divided by the size of the parameter, as in CVODES.
+
+Eight columns are solved at once (`crates/lu/src/many.rs`), because one solve alone leaves most of the processor waiting.
+
+### ESDIRK
+
+The code is in `crates/bde/src/dirk_sens.rs`. Each implicit stage has the state `Y = base + h gamma k` with `M k = f(Y)`, so a change of `base` and of the parameters moves it by the solution of one linear system, with `J` at that stage. The same corrector solves it, with the factors that the state used. The tape needs `J` and df/dp of every implicit stage, so it is larger than that of BDF for the same number of steps.
+
+**In a DAE, a saved state inside a step is moved onto the constraints**, if derivatives are asked for. A plain solve corrects the slopes there with old factors instead, which has no exact derivative. So the saved values of the two differ a little, within the tolerance.
+
+### Radau
+
+The code is in `crates/bde/src/radau_sens.rs`. The three stages of a step depend on each other, so their derivatives come from one system three times as large as the state, with `J` at each stage. Nobody factors it: the real and the complex factors that the state used solve it nearly, and a few rounds of correction with the exact `J` do the rest. The way back does the same with the transposed system. The way back needs `J` and df/dp of the three stages.
+
+Inside a step the state is a polynomial through its start and the three stages. That is a fixed sum, also in a DAE, so there saved states need no move onto the constraints.
+
+### Rosenbrock
+
+The code is in `crates/bde/src/rosenbrock_sens.rs`, with the formulas at the top. These methods have `J` in the formula of the step itself. So the derivative of a step has the derivative of `J` in it, a second derivative of the model. Without it the order falls to 1 or 2, so a model that lacks it is refused.
+
+The second derivatives are needed only along known numbers. For `k`, one number for each state, and `tau`, let `D = df/dy k + tau df/dt`. The model gives dD/dy (`curve`) and dD/dp (`curve_by_parameters`). For the reaction A + B -> C with the rate constant `p`, the speed is `v = p A B`, and
+
+    D      = p (k_A B + A k_B)
+    dD/dA  = p k_B      dD/dB = p k_A      dD/dp = k_A B + A k_B
+
+Forward, one factorisation serves the state and all columns. On the way back each step gets new factors, because all its stages have the same matrix. The way back needs `J`, df/dp and both second derivatives of every stage.
+
+Systems with columns are solved one by one, not four at a time in SIMD lanes.
+
+### Explicit Runge-Kutta
+
+The loop is in `crates/bde/src/explicit.rs`. A stage of these methods is one of ESDIRK with `gamma = 0`: its slope is `f` at a known state, and nothing is solved. So the polynomial inside a step, the tape and the way back are those of ESDIRK. They take no mass matrix, and refuse one with `NotForDaes`.
+
+**A recorded solve of a model that is a little stiff takes shorter steps.** If a part of the solution fades fast, a plain solve ends up with steps at the edge of where the method is stable. The state does not suffer: whenever an error grows, the step size gives way. But the derivative takes the step sizes as given, so it does grow. Without a limit, with a decay at rate 900, it was off by 1e38 and more, although it was exact for the steps taken. So a step times the largest eigenvalue of `J` stays below 1.5. The eigenvalue is estimated from `J` at the end of each step, which costs one Jacobian and three products. On that model it takes about 3000 steps instead of 1300. Solves with columns do not need the limit, as the errors of the columns keep the steps short enough.
+
+## At events and doses
+
+The time `T` of an event can depend on the parameters. Then the columns jump, even if the state does not. With `f-` and `f+` just before and just after, both exactly at `T`, and the state going to `h(t, y, p)`:
+
+    s+ = dh/dy (s- + f- dT/dp) + dh/dt dT/dp + dh/dp - f+ dT/dp
+
+    dT/dp = - (dg/dy s- + dg/dp) / (dg/dy f- + dg/dt)        for an event where g = 0
+
+So a column is moved along with the instant, then through the change of the state, and then back with the new equations. For a dose with a lag time the model gives `dT/dp` itself; for a dose at a fixed time it is zero. A switch in the equations, such as the end of an infusion, does not change the state, and only `(f- - f+) dT/dp` is left.
+
+- **Several at one instant** are answered one after the other, in the order of [events.md](events.md). If a small change of a parameter would swap their order, the derivative is that for this order.
+- **Doses at the same time with different lag parameters** must be given one by one: `on_stop` is called again while `next_stop` still says this time.
+- **A dose that turns a switch just after it**, while its time can move with a parameter: it puts an event function exactly at zero, or in a DAE it turns the switch only through a constraint. The formula above then has the wrong `f+`. So the derivative by the time of the dose is not known. With columns, the solve ends with `NoDerivative`. A recorded solve goes on, and `Tape.back` gives NaN for the parameters that move this dose; all others are right. If an event does the same, both kinds of solve end with `NoDerivative`, because the time of an event depends on the states and so on everything.
+- **An event function that only touches zero** has no `dT/dp`. The solve ends with `NoDerivative`.
+- **A saved time that is exactly at an event** has two derivatives, one for each side. It gets the one after, as the state does; with `before: true` the one before. If the event moves with a parameter, compare with small changes of it only away from the event.
+- **If an event ends the solve**, the columns are the derivatives at that fixed time, not along with the moving end.
+
+## Checks
+
+For every method that has derivatives, `crates/bde/src/all_sens_tests.rs` checks:
+
+- On a model that is linear in its start and parameters, the derivatives times those give the saved state, to 1e-11, at tolerances from 1e-3 to 1e-7. That holds only for the derivative of the very steps that were taken.
+- Forward and back agree to 1e-8 on Robertson's problem, Van der Pol's oscillator and a DAE with events and doses.
+- Both agree with exact solutions or small changes, with adaptive steps.
+- With equal steps, the derivatives have the order of the method. If the problem is very stiff, only order 2 is left for the derivative by the start.
+- Without second derivatives, a Rosenbrock method refuses.
+
+`crates/bde/src/sens_tests.rs`, against exact solutions: a dose with a lag time and an infusion whose end is a parameter, also both at the same instant; events that the state causes; a state that rests while its column grows by 20,000. Robertson's problem agrees with small changes of the parameters to 1e-6.
+
+### What the tape keeps
+
+The way back needs `J` and df/dp at many points of the solve: for BDF one per step, for the other methods one per stage. There are two ways to have them.
+
+- **Computed again.** The tape keeps the time and the state of each point, and the way back asks the model for `J` and df/dp there. The state is stored to the last bit, so both are the same as they were.
+- **Stored.** The tape keeps the matrices themselves. That takes much more memory.
+
+If you go back several times over one solve, storing can be faster, because the matrices are then computed only once.
+
+Every method does the first wherever it can. Rosenbrock methods also need second derivatives, along the slopes `k` of their stages. So the tape keeps those slopes too, and the second derivatives are computed again as well.
+
+It can do so only if the model can be put back as it was at that time, for an event may have changed its equations since. A model in Rust says so with three functions of `Problem`:
+
+```rust
+fn memory_size(&self) -> Option<usize>   // how many numbers tell all that can change: 0 if nothing does, None if the model does not say
+fn memory(&self, out: &mut [f64])        // writes them down
+fn recall(&mut self, from: &[f64])       // puts the equations back
+```
+
+For a pump that an event stops:
+
+```rust
+fn memory_size(&self) -> Option<usize> { Some(1) }
+fn memory(&self, out: &mut [f64]) { out[0] = if self.runs { 1.0 } else { 0.0 } }
+fn recall(&mut self, from: &[f64]) { self.runs = from[0] > 0.0 }
+```
+
+| Model | Tape |
+|---|---|
+| In Rust, no events and no stops | computed again: it has no occasion to change |
+| In Rust, with events or stops, and says its `memory_size` | computed again |
+| In Rust, with events or stops, and does not say | stored |
+| From Python, prepared: the flags of its switches are its memory | computed again |
+| Any other that is not in Rust, and does not say | stored |
+
+A dose that only changes the state is no memory: such a model says 0. After the way back the model is as it was before.
+
+`crates/bde/src/tape_tests.rs` goes back with both kinds of tape over the same steps and wants gradients that agree to 1e-12: with events, doses, lag times, a DAE, and a valve that the state opens and shuts.

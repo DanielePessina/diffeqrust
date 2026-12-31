@@ -1,0 +1,87 @@
+# Loops
+
+`Model(..., compile="auto")` does what this page describes, and it is the default.
+
+A model written with NumPy has loops in it: `np.exp(y)` does one thing for every number. The simple way writes out one formula for each state and compiles them all. For 8,192 states that takes long, and the processor has to read megabytes of code. With loops, equal formulas become one loop again. Nothing changes for the user, who writes the same model.
+
+## An example
+
+Particles stick together. `n[k]` counts those of size `k + 1`:
+
+```python
+def rhs(t, n, p):
+    return p.k * np.convolve(n, n)[:500] - n * n.sum()
+```
+
+This becomes three loops, and four for the Jacobian:
+
+```
+for 125,250 pairs i, j:   s[i + j] += n[i] * n[j]
+for i:                    total    += n[i]
+for k:                    dn[k]     = p0 * s[k] - n[k] * total
+
+for i:                    total     += n[i]
+for k:                    J[k, k]   += -total
+for 125,250 pairs j, k:   J[k, j]   += 2 * p0 * n[k - j]     from the convolution
+for 250,000 pairs j, k:   J[k, j]   += -n[k]                 from the sum
+```
+
+Each line is one formula, which SymEngine sees once.
+
+## The steps
+
+**1. The model runs once, and every number gets a row** (`tape.py`, `arrays.py`). The user's function does not see numbers but arrays of *row numbers*. `np.exp(a)` on an array of 4,096 adds 4,096 rows to one table, the *tape*:
+
+| row | step | from | |
+|---:|---|---|---|
+| 7 | `INPUT` | state 6 | |
+| 510 | `MUL` | 7 and 9 | `n[6] * n[8]` |
+| 9000 | `SUM` | its terms are in a second list | `n.sum()` |
+
+What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: NumPy itself moves the row numbers. A step that was made before gives the rows of that time.
+
+**2. Rows with the same formula become one loop** (`loops.py`: `Trace`, `View`). First we choose what is *stored*: sums, and what several others read. Everything else is a formula of inputs and stored values. Rows whose formulas differ only in what they read get the same number, found level by level with `np.unique`. Then one SymEngine formula serves all of them, and for each symbol there is a column of numbers: what the first pass of the loop reads, what the second, and so on.
+
+**3. The chain rule runs on loops too** (`loops.py`: `Slopes`). It starts at the results. SymEngine differentiates their one formula by what it reads. If that is a state, the loop adds to entries of the matrix, and the columns say which. If it is a sum, we go on into its terms, with the derivative so far as a factor.
+
+**4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. Others are read from a table. If many terms go to one target, they are added up first and written once. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
+
+**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
+
+Second derivatives, which Rosenbrock methods need, are more steps on the same tape: `along.py` has one rule for each kind of step.
+
+## When there are loops
+
+The choice is in one place, `read` in `ways.py`. A *step* is a product, an `exp` and so on, and the size of a model is the number of steps with the formula of each state written out.
+
+| Model, with `compile="auto"` | What it gets |
+|---|---|
+| Up to 2,000 steps | SymEngine with `"optimized"`: a formula for each value. Ready soon, and fast to run |
+| More, and at least 8 passes for each loop | loops |
+| More, but hardly any formula occurs twice | a formula for each value: `"optimized"` up to 5,000 steps, `"quick"` above |
+| Something that loops cannot do | a formula for each value: `"optimized"` if it is small, otherwise `"quick"` |
+
+From 200 states on, a model without loops gives a warning. It says why, and names the line of the model. If one of the limits below was passed, the warning comes for small models too. `compile="quick"` and `"optimized"` never use loops.
+
+Nothing in the code knows a kind of model, such as a grid or a network. It knows steps, sums, and columns of numbers. A grid gives plain `for` loops because the neighbour of cell `i` is number `i + 1` in the column, and a convolution gives runs because `np.convolve` is written as its sum of products. The names of NumPy functions are the only list, in `arrays.py`.
+
+## What does not become loops
+
+All of these still work, except the last two rows, which no way can do:
+
+| What the user writes | What happens |
+|---|---|
+| `np.linalg.norm(y[:3])`, `np.einsum("i,i,i->i", a, b, c)`, `A @ y` with a three-dimensional `A`: a function or form that `arrays.py` does not have | a formula for each value |
+| `for i in range(1, n): f.append(0.5 * f[-1] + y[i])` with many rounds: each step needs the one before, so each is a loop of its own. The limits are 300 loops, and 1,000 formulas in the derivatives | a formula for each value. If each round reads the one before twice, as `f * np.cos(f)`, about 14 are too many |
+| `A @ B` of two matrices of the state with more than 170 rows, `np.cumsum(y)` of more than 3,000 numbers: every product or term has a row, and 5 million is the limit | a formula for each value, which at this size is slow |
+| 300 states with 300 different equations | a formula for each value: there is nothing to repeat |
+| `if y[0] > 1:`, `math.exp(y[0])`, `max(y)`, `np.max(y)`, `np.sort(y)`, `np.sign(y)`, `np.clip(y, 0, 1)` | an error, as before, which names `np.where` and `np.maximum` where they help |
+| `np.linalg.solve(A, y)`, `np.interp(t, times, values)`, functions of SciPy | an error, as before |
+
+If only a derivative passes a limit, only that function is made in the other way.
+
+## Checks
+
+`python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
+
+For a large network of reactions, `compile="optimized"` takes long to prepare, but can solve somewhat faster than loops. That can pay if you solve it very often.

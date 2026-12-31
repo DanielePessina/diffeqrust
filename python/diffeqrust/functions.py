@@ -1,0 +1,141 @@
+"""The functions of a model as machine code, with their derivatives: from a formula for each value, or from loops."""
+from functools import cached_property
+
+import numpy as np
+import symengine as se
+
+from . import cache
+from .formulas import Code, Derivatives
+from .loops import Slopes, Trace, values, written_out
+from .machine import Loaded, Machine
+from .symbols import symbols
+from .tape import NoLoops
+
+
+class Function:
+    """One function of the model as machine code. `model.f(t, y, p)` gives its values.
+
+    `by_y` and `by_p` are its derivatives, made when first asked for. A matrix has a `pattern`, the starts of its columns
+    and the rows of its entries, and only those entries as values. `by_t` has every value. `more` are inputs behind those of the model.
+    """
+
+    def __init__(self, model, formulas, pattern=None, diagonal=(), more=()):
+        self.formulas, self.pattern, self._model, self._more = formulas, pattern, model, more
+        self._diagonal = diagonal  # The rows whose diagonal entry `by_y` always has.
+        self.code = Code([*model._inputs, *more], formulas, model._optimise)
+
+    def __call__(self, t, y, p, amount=0.0):
+        return self.code(self._model._pack(t, y, p, amount))
+
+    def entries(self, x):
+        """Of a matrix: the row, the column and the values of each entry, for many inputs."""
+        starts, rows = (a.astype(np.int64) for a in self.pattern)
+        return zip(rows.tolist(), np.repeat(np.arange(starts.size - 1), np.diff(starts)).tolist(), self.code(x).T)
+
+    @cached_property
+    def by_t(self):
+        return self._each_by(self._model._t)
+
+    @cached_property
+    def by_amount(self):
+        return self._each_by(self._model._amount)
+
+    def _each_by(self, symbol):
+        found = [se.Integer(0)] * len(self.formulas)
+        _, rows, entries = Derivatives(symbol).sparse(self.formulas)
+        for row, derivative in zip(rows, entries):
+            found[int(row)] = derivative
+        return Function(self._model, found)
+
+    @cached_property
+    def by_y(self):
+        return self._matrix(self._model._y, self._diagonal)
+
+    @cached_property
+    def by_p(self):
+        return self._matrix(self._model._p)
+
+    def _matrix(self, by, always=()):
+        starts, rows, found = Derivatives(by).sparse(self.formulas, always)
+        return Function(self._model, found, (starts, rows), more=self._more)
+
+    def along(self):
+        """`D = df/dy k + tau df/dt`, how fast `f` changes if the state moves along `k` and the time along `tau`. The steps of a Rosenbrock method have the
+        Jacobian in them, so their derivatives need those of `D`: second ones of the model. See docs/sensitivities.md."""
+        k, _ = symbols(len(self._model._y), "k")
+        tau, _ = symbols(1, "tau")
+        starts, rows = (a.astype(np.int64) for a in self.by_y.pattern)
+        terms = [[slope * tau[0]] for slope in self.by_t.formulas]
+        for row, column, slope in zip(rows, np.repeat(np.arange(len(k)), np.diff(starts)), self.by_y.formulas):
+            terms[row].append(slope * k[column])
+        return Function(self._model, [se.Add(*some) for some in terms], more=[*k, *tau])
+
+
+class LoopFunction(Function):
+    """The same from the steps on a tape: `out` has the rows of its values. What cannot be done with loops is done with formulas."""
+
+    def __init__(self, model, way, out, diagonal=(), more=()):
+        self.pattern, self._model, self._way, self._out, self._diagonal, self._more = None, model, way, out, diagonal, more
+        self._trace = way.trace(out)
+
+    @cached_property
+    def formulas(self):
+        return written_out(self._trace, [*self._model._inputs, *self._more])
+
+    @cached_property
+    def code(self):
+        try:
+            return Loaded(cache.kept(self._key("values"), lambda: Machine(self._trace, values(self._trace), len(self._out))))
+        except NoLoops as why:
+            self._way.warn(why)
+            return Code([*self._model._inputs, *self._more], self.formulas)
+
+    def _key(self, *what):
+        return cache.key_of_loops(self._trace, what)
+
+    def _slopes(self, first, count, always=(), dense=False):
+        """The code and the pattern of derivatives by `count` inputs, the first of which is at `first`."""
+        def make():
+            slopes = Slopes(self._trace, first, count, always, dense)
+            return Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1])), slopes.pattern
+
+        machine, pattern = cache.kept(self._key("slopes", first, count, list(always), dense), make)
+        return Loaded(machine), pattern
+
+    def _each_by(self, symbol):
+        try:
+            code, _ = self._slopes(self._model._inputs.index(symbol[0]), 1, dense=True)
+        except NoLoops as why:
+            self._way.warn(why)
+            return super()._each_by(symbol)
+        return LoopSlopes(self, code, None, lambda: Function._each_by(self, symbol))
+
+    def _matrix(self, by, always=()):
+        if not by:
+            return super()._matrix(by, always)
+        try:
+            code, pattern = self._slopes(self._model._inputs.index(by[0]), len(by), always)
+        except NoLoops as why:
+            self._way.warn(why)
+            return super()._matrix(by, always)
+        return LoopSlopes(self, code, pattern, lambda: Function._matrix(self, by, always))
+
+    def along(self):
+        try:
+            k, _ = symbols(len(self._model._y), "k")
+            tau, _ = symbols(1, "tau")
+            return LoopFunction(self._model, self._way, self._way.along(self._trace), more=[*k, *tau])
+        except NoLoops as why:
+            self._way.warn(why)
+            return super().along()
+
+
+class LoopSlopes(Function):
+    """Derivatives of a `LoopFunction`. Their formulas are only worked out if someone asks: `usual()` makes the function without loops."""
+
+    def __init__(self, function, code, pattern, usual):
+        self.code, self.pattern, self._model, self._usual = code, pattern, function._model, usual
+
+    @cached_property
+    def formulas(self):
+        return self._usual().formulas

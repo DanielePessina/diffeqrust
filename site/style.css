@@ -1,0 +1,120 @@
+/* The look of Blood's `pkg/ui`. The greys are those of its `Theme.dark`, and the switch has the sizes of `ui.kit.switch`.
+   MIT licence, Anomaly: licenses/Blood.txt. */
+:root {
+    color-scheme: dark;
+    --ground: #111113;
+    --surface: #18181b;
+    --border: #27272a;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --subtle: #71717a;
+    --accent: #c2410c;
+    --link: #fb923c;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 24px; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 15px/1.6 -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+b, strong { font-weight: 600; }
+
+.page { display: grid; grid-template-columns: 212px minmax(0, 740px) 190px; gap: 52px; max-width: 1280px; margin: 0 auto; padding: 0 28px 96px; justify-content: center; }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 32px 0; font-size: 14px; }
+nav a { display: block; padding: 6px 12px; border-radius: 8px; color: var(--muted); line-height: 1.45; }
+nav a:hover { background: var(--surface); color: var(--text); text-decoration: none; }
+nav a[aria-current] { background: var(--border); color: var(--text); font-weight: 500; }
+nav b { display: block; margin: 22px 0 6px; padding: 0 12px; color: var(--subtle); font-size: 13px; }
+nav .brand { color: var(--text); font-size: 17px; font-weight: 600; }
+nav .brand::before { content: ""; display: inline-block; width: 18px; height: 18px; margin-right: 8px; vertical-align: -3px; background: var(--link); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' fill-rule='evenodd' d='M10.1 3.9L10.3 0.6L13.7 0.6L13.9 3.9L16.4 5.0L18.8 2.8L21.2 5.2L19.0 7.6L20.1 10.1L23.4 10.3L23.4 13.7L20.1 13.9L19.0 16.4L21.2 18.8L18.8 21.2L16.4 19.0L13.9 20.1L13.7 23.4L10.3 23.4L10.1 20.1L7.6 19.0L5.2 21.2L2.8 18.8L5.0 16.4L3.9 13.9L0.6 13.7L0.6 10.3L3.9 10.1L5.0 7.6L2.8 5.2L5.2 2.8L7.6 5.0ZM12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+nav .brand:hover { background: none; }
+.contents { font-size: 13px; }
+.contents b { margin-top: 6px; }
+.contents a { padding: 4px 12px; }
+
+/* Links that open by a tap, only on narrow screens. */
+.folded { display: none; margin: 0 0 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.folded summary { padding: 12px 16px; cursor: pointer; font-size: 14px; font-weight: 500; }
+.folded nav { position: static; max-height: none; padding: 0 4px 10px; }
+.folded a { padding: 9px 12px; }
+
+.neighbours { position: static; display: flex; gap: 12px; margin-top: 56px; padding: 0; }
+.neighbours a { flex: 0 1 50%; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
+.neighbours a[rel=next] { margin-left: auto; text-align: right; }
+.neighbours small { display: block; color: var(--muted); font-size: 13px; }
+
+main { padding-top: 32px; }
+h1 { margin: 0 0 18px; font-size: 32px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+h2 { margin: 48px 0 12px; font-size: 21px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+h3 { margin: 30px 0 8px; font-size: 16px; font-weight: 600; }
+p, ul, ol { margin: 0 0 16px; }
+ul, ol { padding-left: 20px; }
+li { margin: 6px 0; }
+li::marker { color: var(--subtle); }
+blockquote, pre, .wide, .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+blockquote { margin: 0 0 16px; padding: 14px 16px; }
+blockquote p:last-child { margin: 0; }
+
+code { font: 0.88em/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--border); padding: 2px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+pre { margin: 0 0 20px; padding: 16px; overflow-x: auto; }
+pre code { padding: 0; background: none; font-size: 13px; line-height: 1.65; overflow-wrap: normal; }
+pre i { font-style: normal; }
+pre .comment { color: #8b8b95; }
+pre .keyword { color: var(--link); }
+pre .text { color: #7ccd8e; }
+pre .number { color: #c4b5fd; }
+pre .type { color: #93baed; }
+
+/* A table is a card with a line between its rows. */
+.wide { overflow-x: auto; margin: 0 0 20px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+th, td { padding: 11px 16px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-weight: 500; }
+td code { overflow-wrap: normal; }
+
+.banner { border-bottom: 1px solid var(--border); }
+.banner > div { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; max-width: 1280px; margin: 0 auto; padding: 64px 40px; }
+.banner h1 { margin: 0 0 16px; font-size: clamp(34px, 4vw, 48px); line-height: 1.08; }
+.banner p { font-size: 17px; color: var(--muted); }
+.start { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 0; }
+.start a { padding: 10px 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font-size: 15px; font-weight: 500; }
+.start a:first-child { background: var(--accent); border-color: var(--accent); color: #fff; }
+.start a:hover { filter: brightness(1.12); text-decoration: none; }
+
+.window .top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin: 0 0 14px; font-size: 14px; }
+.window .top b { color: var(--text); font-size: 20px; }
+.window svg { display: block; width: 100%; margin-bottom: 20px; border-bottom: 6px solid var(--border); border-radius: 0 0 3px 3px; }
+polygon { fill: var(--accent); fill-opacity: 0.16; }
+polyline { fill: none; stroke: var(--accent); stroke-width: 3.5; stroke-linejoin: round; }
+.card label { display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 16px; font-size: 14.5px; cursor: pointer; }
+.card label + label { border-top: 1px solid var(--border); }
+input { appearance: none; position: relative; width: 44px; height: 20px; margin: 0; border-radius: 10px; background: #52525b; cursor: pointer; transition: background 0.2s; }
+input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 16px; border-radius: 8px; background: var(--text); transition: transform 0.2s; }
+input:checked { background: var(--accent); }
+input:checked::before { transform: translateX(14px); }
+/* Which curve and number to show, by the two switches. */
+.window :is(.both, .first, .second, .none) { display: none; }
+.window:has(#first:checked):has(#second:checked) .both,
+.window:has(#first:checked):not(:has(#second:checked)) .first,
+.window:has(#second:checked):not(:has(#first:checked)) .second,
+.window:not(:has(input:checked)) .none { display: inline; }
+/* The banner has the title already. */
+.home h1 { display: none; }
+
+@media (max-width: 1180px) {
+    .page { grid-template-columns: 200px minmax(0, 740px); gap: 40px; }
+    .contents { display: none; }
+    main .folded { display: block; }
+}
+@media (max-width: 800px) {
+    .page { display: block; padding: 0 16px 64px; }
+    .menu { display: none; }
+    .folded { display: block; }
+    body > .folded { margin: 12px 16px 0; }
+    main { padding-top: 16px; }
+    h1 { font-size: 28px; }
+    th, td { padding: 10px 12px; }
+    .banner > div { grid-template-columns: minmax(0, 1fr); gap: 36px; padding: 36px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { input, input::before { transition: none; } }

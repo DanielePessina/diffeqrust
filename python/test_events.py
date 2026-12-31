@@ -1,0 +1,214 @@
+"""Events and switches of a `Model`, against solutions by hand."""
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, add, safe_where
+from diffeqrust.solvers import ALL
+from tables import TIGHT, each, end, table, tight
+
+
+def drug(t, y, p):
+    absorbed = p.ka * y.gut
+    return {"gut": -absorbed, "blood": absorbed + np.where(t < p.stop, p.rate, 0.0) - p.ke * y.blood}
+
+
+GIVEN = dict(ka=1.5, ke=0.3, rate=2.0, stop=3.3, fraction=0.7, lag=0.25)
+DRUG = Model(drug, {"gut": 0.0, "blood": 1.0}, GIVEN, events={"dose": Event(add("gut", fraction=lambda p: p.fraction), delay=lambda p: p.lag)})
+DOSES = [(12.0, 5.0), (0.0, 10.0), (6.0, 20.0)]
+
+
+def drug_by_hand(t, doses, ka, ke, rate, stop, fraction, lag):
+    """The sum of what each dose, the infusion and the start give: H. Bateman (1910)."""
+    since = [(np.maximum(t - s - lag, 0), t >= s + lag, fraction * a) for s, a in doses]
+    gut = 0 * t + sum(there * a * np.exp(-ka * d) for d, there, a in since)
+    blood = sum(a * ka / (ka - ke) * (np.exp(-ke * d) - np.exp(-ka * d)) for d, _, a in since)
+    end = np.minimum(t, stop)
+    return np.column_stack([gut, blood + np.exp(-ke * t) + rate / ke * (np.exp(-ke * (t - end)) - np.exp(-ke * t))])
+
+
+@each(ALL)
+def test_doses_and_an_infusion(method):
+    times = np.linspace(0, 20, 41)
+    r = DRUG.solve(times, GIVEN, schedule={"dose": DOSES}, **tight(method))
+    np.testing.assert_allclose(table(r), drug_by_hand(times, DOSES, **GIVEN), atol=2e-5)
+    assert r.event_times["dose"].tolist() == [0.25, 6.25, 12.25] and r.stats["switches"] == 1
+
+
+def test_another_schedule_and_none_with_the_same_model():
+    for doses in ([], [(1.0, 3.0)], DOSES):
+        r = DRUG.solve([0, 5, 9], GIVEN, schedule={"dose": doses}, **TIGHT)
+        np.testing.assert_allclose(table(r), drug_by_hand(r.t, doses, **GIVEN), atol=1e-6)
+    np.testing.assert_allclose(table(DRUG.solve([0, 5, 9], GIVEN, **TIGHT)), drug_by_hand(r.t, [], **GIVEN), atol=1e-6)
+
+
+def test_before_and_after_an_event():
+    p, plan = {**GIVEN, "lag": 0.0, "fraction": 1.0}, {"dose": [(0, 4), (2, 5), (2, 6), (3, 100)]}
+    after = DRUG.solve([0, 2, 3], p, schedule=plan, **TIGHT)
+    before = DRUG.solve([0, 2, 3], p, schedule=plan, at_events="before", **TIGHT)
+    left = 4 * np.exp(-3)
+    np.testing.assert_allclose(before.y["gut"], [0, left, (left + 11) * np.exp(-1.5)], atol=1e-7)
+    # The dose at the end is left to the next solve.
+    np.testing.assert_allclose(after.y["gut"], [4, left + 11, (left + 11) * np.exp(-1.5)], atol=1e-7)
+    on = DRUG.solve([3, 4], p, start=end(after), schedule={"dose": [(3, 100)]}, **TIGHT)
+    np.testing.assert_allclose(on.y["gut"], np.array([1, np.exp(-1.5)]) * (end(after)[0] + 100), atol=1e-6)
+
+
+def test_backwards():
+    r = Model(lambda t, y, p: [-y.x], {"x": 0.0}, events={"add": Event(lambda t, y, p, amount: [y.x + amount], amount=True)}).solve(
+        [2, 1, 0], start=[1.0], schedule={"add": [(1, -1.0)]}, **TIGHT)
+    np.testing.assert_allclose(r.y["x"], [1, np.e - 1, (np.e - 1) * np.e], atol=1e-6)
+
+
+@each(ALL)
+def test_bouncing_ball(method):
+    ball = Model(lambda t, y, p: {"height": y.speed, "speed": -p.g}, {"height": 1.0, "speed": 0.0}, {"g": 1.0, "kept": 1.0}, events={
+        "bounce": Event(lambda t, y, p: {"height": 0.0, "speed": -p.kept * y.speed}, when=lambda t, y, p: y.height, way="down"),
+        "top": Event(lambda t, y, p: {}, when=lambda t, y, p: y.speed, way="down", stop=True)})
+    r = ball.solve([0, 0.1, 5], [9.81, 0.8], **tight(method))
+    fall = np.sqrt(2 / 9.81)
+    assert r.stopped and r.t.tolist() == [0, 0.1, 5] and np.isnan(table(r)[2]).all() and np.isfinite(table(r)[:2]).all()
+    np.testing.assert_allclose([*r.event_times["bounce"], *r.event_times["top"], r.t_end], [fall, 1.8 * fall, 1.8 * fall], atol=1e-7)
+    np.testing.assert_allclose(end(r), [0.64, 0], atol=1e-7)
+
+
+@each(ALL)
+def test_switches_in_the_state(method):
+    # `x` grows at 2 up to 1, then at 0.5, and `y` starts at the switch: at first nothing says on which side it goes.
+    m = Model(lambda t, y, p: {"x": np.where(y.x <= 1, 2.0, 0.5), "y": np.where(y.y > 0, 3.0, 1.0)}, {"x": 0.0, "y": 0.0})
+    r = m.solve([0, 0.25, 0.5, 2.5], **tight(method))
+    np.testing.assert_allclose(table(r), [[0, 0], [0.5, 0.75], [1, 1.5], [2, 7.5]], atol=1e-7)
+    assert r.stats["switches"] == 1
+
+
+@each([BDF, Rodas5P, Radau5, KenCarp4])
+def test_an_event_and_a_switch_at_the_same_instant(method):
+    # `x` is set back where it reaches 1. Beyond 1 it would race away, so the switch must end on the old side.
+    for limits in ((lambda y: y.x < 1), (lambda y: y.x <= 1), (lambda y: ~(y.x > 1))):
+        saw = Model(lambda t, y, p: {"x": np.where(limits(y), 1.0, 1e6)}, {"x": 0.0}, events={
+            "reset": Event(lambda t, y, p: {"x": 0.0}, when=lambda t, y, p: y.x - 1, way="up")})
+        r = saw.solve([0, 0.5, 4.25], **tight(method))
+        np.testing.assert_allclose(r.y["x"], [0, 0.5, 0.25], atol=1e-6)
+        np.testing.assert_allclose(r.event_times["reset"], [1, 2, 3, 4], atol=1e-7)
+
+
+@each([BDF, Rodas5P, Radau5, KenCarp4])
+def test_a_switch_that_depends_on_another(method):
+    # The inflow drops at t = 1 from 3 to 1, and `x` grows only while the inflow is above 2, or late.
+    def rhs(t, y, p):
+        inflow = np.where(t < 1, 3.0, 1.0)
+        return {"x": np.where((inflow > 2) | (t > 2), inflow, 0.0)}
+
+    r = Model(rhs, {"x": 0.0}).solve([0, 1, 2, 3], **tight(method))
+    np.testing.assert_allclose(r.y["x"], [0, 3, 3, 4], atol=1e-7)
+
+
+def test_a_dose_across_a_switch():
+    # Above 10 the drug leaves at the constant rate 1. The dose jumps over the limit, and no event tells of it.
+    m = Model(lambda t, y, p: {"x": np.where(y.x > 10, -1.0, 0.0)}, {"x": 0.0}, events={"dose": Event(lambda t, y, p, a: {"x": y.x + a}, amount=True)})
+    r = m.solve([0, 1, 2, 5], schedule={"dose": [(1, 12)]}, **TIGHT)
+    np.testing.assert_allclose(r.y["x"], [0, 12, 11, 10], atol=1e-6)
+
+
+def test_short_pulse_is_not_missed():
+    m = Model(lambda t, y, p: {"x": np.where((t > 50) & (t < 50.001), 1000.0, 0.0)}, {"x": 0.0})
+    np.testing.assert_allclose(end(m.solve([0, 100], **TIGHT)), [1.0], atol=1e-7)
+
+
+def test_no_stop_for_safe_where_or_a_maximum():
+    m = Model(lambda t, y, p: {"x": np.cos(t), "y": safe_where(y.x > 0, np.sqrt(np.maximum(y.x, 1e-300)), 0.0) + abs(y.x)}, {"x": 0.0, "y": 0.0})
+    assert m.solve([0, 10]).stats["switches"] == 0 and m.conditions.formulas == []
+    assert safe_where(np.float64(0.0) > 0, np.log(np.float64(1.0)), 7.0) == 7.0
+    # A comparison of parameters is the same for the whole solve.
+    fixed = Model(lambda t, y, p: {"x": np.where(p.k > 1, 1.0, 2.0)}, {"x": 0.0}, {"k": 1.0})
+    assert fixed.conditions.formulas == [] and end(fixed.solve([0, 1], [0.5]))[0] == pytest.approx(2)
+
+
+def test_an_event_reads_all_values_before_it():
+    m = Model(lambda t, y, p: {"a": 0, "b": 0}, {"a": 0.0, "b": 0.0}, events={"swap": Event(lambda t, y, p: {"a": y.b, "b": y.a})})
+    assert table(m.solve([0, 1, 2, 3], start=[1, 2], schedule={"swap": [1, 2]})).tolist() == [[1, 2], [2, 1], [1, 2], [1, 2]]
+
+
+def test_derivatives_that_sensitivities_need():
+    m = Model(lambda t, y, p: {"x": np.where(y.x * p.a < t, y.y, p.b), "y": 0.0}, lambda p: {"x": p.a * p.b, "y": 0.0}, {"a": 1.0, "b": 1.0}, events={
+        "dose": Event(lambda t, y, p, amount: {"x": y.x + amount * p.b**2 * y.y + t}, delay=lambda p: p.a * p.b, amount=True),
+        "cut": Event(lambda t, y, p: {"y": y.x * p.a}, when=lambda t, y, p: y.x**2 - p.b * t)})
+    at = (2.0, [3.0, 5.0], [0.5, 7.0])
+
+    def matrix(f, columns, **extra):
+        starts, rows = (v.astype(int) for v in f.pattern)
+        out = np.zeros((len(f.formulas) and max(rows.max(initial=0) + 1, 1), columns))
+        out[rows, np.repeat(np.arange(columns), np.diff(starts))] = f(*at, **extra)
+        return out.tolist()
+
+    g, dose, cut = m.conditions, m.changes["dose"], m.changes["cut"]
+    assert g(*at).tolist() == [0.5, -5] and g.by_t(*at).tolist() == [1, -7]
+    assert matrix(g.by_y, 2) == [[-0.5, 0], [6, 0]] and matrix(g.by_p, 2) == [[-3, 0], [0, -2]]
+    assert dose(*at, amount=2).tolist() == [3 + 2 * 49 * 5 + 2, 5] and dose.by_t(*at, amount=2).tolist() == [1, 0]
+    assert matrix(dose.by_y, 2, amount=2) == [[1, 98], [0, 1]] and matrix(dose.by_p, 2, amount=2) == [[0, 140]]
+    assert matrix(cut.by_y, 2) == [[1, 0], [0.5, 0]] and matrix(cut.by_p, 2) == [[0, 0], [3, 0]]
+    assert matrix(m.delays["dose"].by_p, 2) == [[7, 0.5]] and matrix(m.start.by_p, 2) == [[7, 0.5]]
+    # The equations on both sides of the switch.
+    assert m.f(*at).tolist() == [5, 0] and m.f(1.0, *at[1:]).tolist() == [7, 0]
+    assert m.f.by_y.pattern[1].tolist() == [0] and m.f.by_y(*at).tolist() == [1] and m.f.by_y(1.0, *at[1:]).tolist() == [0]
+
+
+def test_many_threads_with_events():
+    one = lambda k: table(DRUG.solve([0, 7, 20], {"stop": 1 + k % 5}, schedule={"dose": DOSES[:k % 4]}, solver=(BDF(), Rodas5P())[k % 2]))
+    alone = [one(k) for k in range(20)]
+    with ThreadPoolExecutor(8) as pool:
+        for k, y in enumerate(pool.map(one, range(200))):
+            np.testing.assert_array_equal(y, alone[k % 20])
+
+
+def test_mistakes_are_explained():
+    still = lambda t, y, p: {"x": 0.0}
+    for make, message in [
+        (lambda: Event(lambda t, y, p: {}, way="left"), "way is"), (lambda: Event(lambda t, y, p: {}, stop=True), "need `when`"),
+        (lambda: Event(lambda t, y, p, a: {}, when=lambda t, y, p: t, amount=True), "no schedule that could give an amount"),
+        (lambda: Model(still, {"x": 0.0}, events={"j": Event(lambda t, y, p: {}, when=lambda t, y, p: y.x > 1)}), "cross zero"),
+        (lambda: Model(still, {"x": 0.0}, events={"j": Event(lambda t, y, p: {"q": 1})}), "unknown 'q'"),
+        (lambda: DRUG.solve([0, 1], GIVEN, schedule={"meal": []}), "no event 'meal'"), (lambda: DRUG.solve([0, 1], GIVEN, schedule={"dose": [1, 2]}), "amount"),
+        (lambda: DRUG.solve([0, 1], GIVEN, schedule={"dose": [(np.nan, 2)]}), "not finite"), (lambda: DRUG.solve([0, 1], GIVEN, at_events="both"), "at_events"),
+    ]:
+        with pytest.raises((ValueError, TypeError), match=message):
+            make()
+
+
+def test_sides_that_lead_back_to_each_other_do_not_hang():
+    with pytest.raises(SolveError, match="too many steps|too small"):
+        Model(lambda t, y, p: {"x": np.where(y.x > 0, -1.0, 1.0)}, {"x": 0.5}).solve([0, 2], solver=BDF(max_steps=2000))
+
+
+def test_what_add_and_event_can_be():
+    """The same event, written in all ways."""
+    start, p = {"x": 1.0, "part": {"many": np.zeros(2)}}, {"much": 3.0, "part": 0.5, "lag": 1.0}
+    still = lambda t, y, p: {"x": 0.0, "part": {"many": 0.0}}
+    r = Model(still, start, p, events={
+        "open": Event(add("x")), "part": Event(add("x", fraction=0.5)), "fixed": Event(add("x", 2.0)), "own": Event(add("x", lambda p: p.much, lambda p: p.part)),
+        "inside": Event(add("part.many[1]")), "place": Event(add(2), delay=1.5), "note": Event(), "function": Event(lambda t, y, p, amount: {"x": y.x * amount}, amount=True),
+    }).solve([0, 1, 2, 3, 4, 5, 6, 7], schedule={"open": [(1, 10)], "part": [(2, 10)], "fixed": [3], "own": [4], "inside": [(5, 7)], "place": [(5, 1)], "note": [2.5], "function": [(6, 2)]})
+    np.testing.assert_allclose(r.y.x, [1, 11, 16, 18, 19.5, 19.5, 39, 39], rtol=1e-12)
+    np.testing.assert_allclose(r.y.part.many[:, 1], [0, 0, 0, 0, 0, 7, 7, 8], rtol=1e-12)
+    assert r.event_times.note.tolist() == [2.5] and r.event_times.place.tolist() == [6.5]
+
+
+def test_an_event_before_the_start_is_an_error():
+    for t, times, extra in [([1, 5], [0.5], {}), ([2, 5], [0.5], {"t0": 1.0}), ([5, 1], [6.0], {})]:
+        with pytest.raises(ValueError, match="event 'dose' at t = .* is before the start"):
+            DRUG.solve(t, {"lag": 0.0}, schedule={"dose": [(s, 1.0) for s in times]}, **extra)
+    # The delay counts: this one arrives after the start.
+    assert DRUG.solve([1, 5], schedule={"dose": [(0.9, 1.0)]}).event_times.dose.tolist() == [1.15]
+
+
+def test_mistakes_in_an_event_are_explained():
+    make = lambda event: Model(drug, {"gut": 0.0, "blood": 1.0}, GIVEN, events={"e": event})
+    for call, message in [
+        (lambda: Event(3.0), "add"), (lambda: Event(add("gut"), when=lambda t, y, p: t), "write add"), (lambda: Event(add("gut"), amount=True), "amount=True"),
+        (lambda: Event(when=lambda t, y, p: t, delay=1.0), "no delay"), (lambda: make(add("gut")), "is not an `Event`"),
+        (lambda: make(Event(add("gutt"))), "adds to 'gutt'"), (lambda: DRUG.solve([0, 1], schedule={"dose": [1.0]}), r"pairs \(time, amount\)"),
+        (lambda: make(Event(lambda t, y, p: {})).solve([0, 1], schedule={"e": [(0.5, 1.0)]}), "is a list of times"),
+    ]:
+        with pytest.raises((ValueError, TypeError), match=message):
+            call()

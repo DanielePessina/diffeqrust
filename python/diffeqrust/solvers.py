@@ -1,0 +1,211 @@
+"""The methods of the solver, each an object with its accuracy and limits: `BDF(rtol=1e-8)`. Without one, every solve uses `BDF()`."""
+from dataclasses import dataclass
+from typing import ClassVar
+
+import numpy as np
+
+from .shape import flat
+
+
+@dataclass(frozen=True, kw_only=True)
+class Solver:
+    """What all methods take.
+
+    rtol       How large the error of a step may be, relative to the state.
+    atol       The same as a number of its own, for states close to zero. One for all, or arranged as the state; those left
+               out have 1e-9. `np.inf` leaves a state out of the error control.
+    max_step   The largest step. Two events closer than a quarter of a step can be missed; this makes steps shorter.
+    max_steps  More steps than this are an error.
+    """
+    rtol: float = 1e-6
+    atol: object = 1e-9
+    max_step: float = np.inf
+    max_steps: int = 100_000
+    code: ClassVar[str]  # What the library calls it.
+
+    def __post_init__(self):
+        name = type(self).__name__
+        if not (np.isfinite(self.rtol) and self.rtol >= 0):
+            raise ValueError(f"{name}: rtol is a number from 0 on, not {self.rtol!r}")
+        if not np.all(flat(self.atol, 0) >= 0):
+            raise ValueError(f"{name}: atol cannot be negative or NaN")
+        if not self.max_step > 0:
+            raise ValueError(f"{name}: max_step is a time above 0, not {self.max_step!r}")
+        if not self.max_steps >= 1:
+            raise ValueError(f"{name}: max_steps is a number from 1 on, not {self.max_steps!r}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Implicit(Solver):
+    """Methods that solve linear equations in every step.
+
+    linear  Who eliminates the large full blocks of the matrix. "auto": Apple's Accelerate on a Mac, where a block is large enough
+            to be faster there. "own": always our own code, for the same rounding on every computer.
+    """
+    linear: str = "auto"
+    ways: ClassVar[tuple] = ("auto", "own")  # What `linear` can be.
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.linear not in self.ways:
+            raise ValueError(f"{type(self).__name__}: linear is one of {', '.join(map(repr, self.ways))}, not {self.linear!r}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _KeepsJacobian(_Implicit):
+    """Methods that can use the same Jacobian again.
+
+    keep_jacobian  For how many steps they may. 0 makes a new one for each. 50 is a good value for a Jacobian in plain
+                   Python, which is slow. None: the solver decides.
+    """
+    keep_jacobian: int | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.keep_jacobian is not None and self.keep_jacobian < 0:
+            raise ValueError(f"{type(self).__name__}: keep_jacobian is a number of steps, or None")
+
+
+# The papers are named next to the coefficients, in bde/.
+
+@dataclass(frozen=True, kw_only=True)
+class BDF(_KeepsJacobian):
+    """Backward differences of order 1 to 5: for stiff models of any size.
+
+    linear  Who solves the linear equations. "auto": elimination (LU) or GMRES, whichever takes less work; that can change during a solve. GMRES makes no factors,
+            only products by the Jacobian, which is often faster for 100 states and more. "lu" and "gmres": always that one, but models with
+            a `balance` or a mass matrix, derivatives, and an infinite `atol` always use LU. "own": as "auto", but without Accelerate.
+    """
+    code = "bdf"
+    ways = ("auto", "own", "lu", "gmres")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Radau5(_Implicit):
+    """Radau IIA, order 5: for high accuracy."""
+    code = "radau5"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rosenbrock23(_Implicit):
+    """Rosenbrock, order 2: for low accuracy."""
+    code = "rosenbrock23"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas3P(_Implicit):
+    """Rosenbrock, order 3."""
+    code = "rodas3p"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas4(_Implicit):
+    """Rosenbrock, order 4."""
+    code = "rodas4"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas4P(_Implicit):
+    """Rosenbrock, order 4."""
+    code = "rodas4p"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas4P2(_Implicit):
+    """Rosenbrock, order 4."""
+    code = "rodas4p2"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas5(_Implicit):
+    """Rosenbrock, order 5."""
+    code = "rodas5"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas5P(_Implicit):
+    """Rosenbrock, order 5: for small stiff models."""
+    code = "rodas5p"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rodas6P(_Implicit):
+    """Rosenbrock, order 6."""
+    code = "rodas6p"
+
+
+@dataclass(frozen=True, kw_only=True)
+class TRBDF2(_KeepsJacobian):
+    """Diagonally implicit Runge-Kutta, order 2."""
+    code = "trbdf2"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Kvaerno3(_KeepsJacobian):
+    """Diagonally implicit Runge-Kutta, order 3."""
+    code = "kvaerno3"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Kvaerno4(_KeepsJacobian):
+    """Diagonally implicit Runge-Kutta, order 4."""
+    code = "kvaerno4"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Kvaerno5(_KeepsJacobian):
+    """Diagonally implicit Runge-Kutta, order 5."""
+    code = "kvaerno5"
+
+
+@dataclass(frozen=True, kw_only=True)
+class KenCarp4(_KeepsJacobian):
+    """Diagonally implicit Runge-Kutta, order 4."""
+    code = "kencarp4"
+
+
+@dataclass(frozen=True, kw_only=True)
+class KenCarp5(_KeepsJacobian):
+    """Diagonally implicit Runge-Kutta, order 5."""
+    code = "kencarp5"
+
+
+# The explicit methods solve no equations. That makes a step cheap, but in a stiff model they need very many. They cannot solve a
+# model with a `balance` or a mass matrix.
+
+@dataclass(frozen=True, kw_only=True)
+class Bs3(Solver):
+    """Explicit Runge-Kutta, order 3: for low accuracy, in models that are not stiff."""
+    code = "bs3"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Dopri5(Solver):
+    """Explicit Runge-Kutta, order 5, for models that are not stiff. SciPy calls it RK45."""
+    code = "dopri5"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Tsit5(Solver):
+    """Explicit Runge-Kutta, order 5, for models that are not stiff."""
+    code = "tsit5"
+
+
+STIFF = (BDF, Radau5, Rosenbrock23, Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P, TRBDF2, Kvaerno3, Kvaerno4, Kvaerno5, KenCarp4, KenCarp5)
+
+EXPLICIT = (Bs3, Dopri5, Tsit5)
+
+ALL = (*STIFF, *EXPLICIT)
+
+ONLY_ODES = (Rosenbrock23, *EXPLICIT)  # They cannot solve a model with a `balance`.
+
+ROSENBROCK = (Rosenbrock23, Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P)
+
+
+def checked(solver):
+    """`solver`, or the default one."""
+    if solver is None:
+        return BDF()
+    if not isinstance(solver, Solver):
+        raise TypeError(f"solver is an object such as BDF(rtol=1e-8), not {solver!r}")
+    return solver

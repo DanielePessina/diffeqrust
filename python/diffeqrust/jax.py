@@ -1,0 +1,328 @@
+"""`model.to_jax()`: solves for programs in JAX. They work inside `jit`, `vmap`, `jacfwd` and `grad`.
+
+JAX compiles a program, and does not know our solver. `pure_callback` lets the compiled program call a Python function in the
+middle, here the one that solves many. With `vmap`, all solves come in one call. JAX cannot look into that function, so `custom_jvp` says
+how its result changes: by the sensitivities, times the changes of what went in. JAX derives everything else from this, also `grad`.
+If many numbers move, `_CHANGE` gives `grad` its own way: a recorded solve, and back through its steps.
+"""
+from typing import NamedTuple
+
+import numpy as np
+
+try:
+    import jax
+    import jax.numpy as jnp
+    from jax.extend.core import Primitive
+    from jax.interpreters import ad, batching, mlir
+except ImportError as e:
+    raise ImportError('this needs more packages: pip install "diffeqrust[jax]"') from e
+
+from ._core import failed
+from .model import _Columns, _times
+from .plain import PlainModel
+from .shape import known_to_jax
+from .solvers import checked
+from .task import Task
+
+# With more moving numbers than this, `grad` goes back through the steps. JAX has to solve once more for that, so the limit is higher than
+# in the `Simulator`.
+FEW = 30
+
+known_to_jax()
+
+
+class Solution(NamedTuple):
+    """`y` and `outputs` are arranged as in `Model.solve`, the first axis of every array is the time. If the solve failed, `ok`
+    is False, and there is NaN from where it ended. The derivatives are then NaN too."""
+    y: object
+    outputs: object
+    ok: jax.Array
+
+
+class JaxModel:
+    """A `Model` for programs in JAX, made by `model.to_jax()`."""
+
+    def __init__(self, model):
+        if isinstance(model, PlainModel):
+            raise ValueError("JAX needs a model written as Model(rhs, start, parameters), not one from a function")
+        self._model = model
+
+    def solve(self, t, parameters=None, *, start=None, t0=None, schedule=None, solver=None, sensitivities=False, record=False, at_events="after"):
+        """As `Model.solve`, inside `jit`, `vmap`, `jacfwd` and `grad`. Returns a `Solution` with arrays of JAX.
+
+        parameters, start  Those that differ from the usual ones, by name. Or all of them in one row. Derivatives by these are exact.
+                  By `start`, each number in it costs as much as a parameter.
+        schedule  For each event without `when`, a list of `(time, amount)`, or of times, or such an array. Their number is fixed when
+                  JAX compiles; the time `inf` means that one is not used. Derivatives by these are exact, and each number costs
+                  as much as a parameter. In a list, only the times or only the amounts may depend on what JAX computes: then
+                  the others cost nothing. If two things happen at one instant, the derivative is for the order that they have.
+        t, t0     Have to be known when JAX compiles, and are the same for all solves of a `vmap`.
+        solver    Any method of `Model.solve`.
+        sensitivities, record  Not here: JAX asks for derivatives by itself.
+        The rest cannot depend on what JAX computes.
+        """
+        if sensitivities or record:
+            raise TypeError("`sensitivities` and `record` are not for JAX: use jax.jacfwd or jax.grad on a function that solves")
+        if jnp.result_type(float) != np.float64:
+            raise ValueError('the solver needs 64-bit numbers: call jax.config.update("jax_enable_x64", True) at the start of the program')
+        if isinstance(t, jax.core.Tracer):
+            raise TypeError("t has to be known when JAX compiles: it cannot be an argument of the function given to jit or vmap")
+        # Mistakes are found now. Inside the callback, JAX would hide the message.
+        if at_events not in ("after", "before"):
+            raise ValueError(f"at_events is 'after' or 'before', not {at_events!r}")
+        model, solver = self._model, checked(solver)
+        model._check_solver(solver)
+        host = _Host(model, *_times(t, t0), model.shape.named(start), solver, at_events == "before")
+        y, outputs, ok = _call(host, _leaves(model._p_shape, parameters, model._usual[0]), _leaves(model.shape, start, np.zeros(model.shape.size)), _plans(model, schedule))
+        return Solution(model.shape.arrange(y), None if model.outputs is None else model._o_shape.arrange(outputs), ok)
+
+    def solve_many(self, *args, **more):
+        raise TypeError("in JAX, `vmap` makes many solves of one: jax.vmap(lambda p: jmodel.solve(t, p))(many_p). They run together, on all cores")
+
+
+def _leaves(shape, given, usual):
+    """The arrays in parameters or a state, in the order of the solver. Those that `given` leaves out come from the row `usual`, and never move."""
+    usual = shape.arrange(usual)
+    if given is None:
+        given = usual
+    if shape.parts is not None and not isinstance(given, dict):  # All numbers in a row.
+        row = _array(given, (shape.size,), f"the {shape.what}s")
+        given = shape.arrange(row)
+    found = []
+
+    def walk(shape, given, usual, path):
+        if shape.parts is None:
+            found.append(_array(given, shape.shape, path or f"the {shape.what}"))
+            return
+        if not isinstance(given, dict):
+            raise ValueError(f"{path or f'the {shape.what}s'} needs a dictionary with some of {', '.join(map(repr, shape.parts))}")
+        if unknown := [name for name in given if name not in shape.parts]:
+            raise ValueError(f"the model has no {shape.what} {', '.join(repr(f'{path}.{name}' if path else name) for name in unknown[:10])}")
+        for name, part in shape.parts.items():
+            walk(part, given.get(name, usual[name]), usual[name], f"{path}.{name}" if path else name)
+
+    walk(shape, given, usual, "")
+    return found
+
+
+def _array(given, shape, name):
+    a = jnp.asarray(given, dtype=float)
+    if a.shape != shape and a.shape != ():
+        raise ValueError(f"{name} has the shape {a.shape} instead of {shape}")
+    return jnp.broadcast_to(a, shape)
+
+
+def _plans(model, schedule):
+    """The times and the amounts of each event, as separate arrays, so that JAX can say which of them move."""
+    found = {}
+    for name, plan in (schedule or {}).items():
+        wide = model._takes_amount(name)
+        wrong = ValueError(f"the schedule of event {name!r} is a list of {'pairs (time, amount)' if wide else 'times'}, or such an array")
+        if isinstance(plan, (list, tuple)):
+            try:
+                parts = list(zip(*((time, amount) for time, amount in plan))) if wide else [plan]
+            except (TypeError, ValueError):
+                raise wrong from None
+            if any(jnp.shape(v) != () for part in parts for v in part):
+                raise wrong
+            parts = [jnp.array(part, dtype=float) for part in parts or [[], []]]
+        else:
+            plan = jnp.asarray(plan, dtype=float)
+            if plan.ndim != 1 + wide or wide and plan.shape[1] != 2:
+                raise wrong
+            parts = [plan[:, 0], plan[:, 1]] if wide else [plan]
+        found |= {(name, what): part for what, part in zip(("time", "amount"), parts)}
+    return found
+
+
+def _call(host, p, y0, plans):
+    """The states and outputs, times x numbers, and whether the solve worked. This is what JAX sees as one operation."""
+    @jax.custom_jvp
+    def run(p, y0, plans):
+        return host.call(((), (), ()), p, y0, plans)
+
+    def rule(primals, tangents):
+        p, y0, plans = primals
+        # Only what moves gets sensitivities.
+        groups = [dict(enumerate(tangents[0])), dict(enumerate(tangents[1])), tangents[2]]
+        moving = tuple(tuple(key for key, v in group.items() if not isinstance(v, jax.custom_derivatives.SymbolicZero)) for group in groups)
+        speeds = jnp.concatenate([jnp.zeros(0), *(group[key].ravel() for group, keys in zip(groups, moving) for key in keys)])
+        if speeds.size <= FEW:
+            values, slopes = host.call(moving, p, y0, plans)
+            changes = tuple(by @ speeds for by in slopes)
+        else:
+            values = host.call(((), (), ()), p, y0, plans)
+            given, tree = jax.tree.flatten(primals)
+            changes = _CHANGE.bind(*given, speeds, host=host, moving=moving, tree=tree, axes=())
+        return values, (*changes, np.zeros((), jax.dtypes.float0))
+
+    run.defjvp(rule, symbolic_zeros=True)
+    return run(p, y0, plans)
+
+
+def _shapes(p, y0, plans):
+    """The shapes of the arrays, before `vmap` puts axes in front."""
+    return [a.shape for a in p], [a.shape for a in y0], {key: a.shape for key, a in plans.items()}
+
+
+# How a solve changes when what went in moves at some `speeds`, as an operation of its own. JAX could work out `grad` from the
+# sensitivities, but here we tell it a cheaper way. See https://docs.jax.dev/en/latest/jax-primitives.html.
+_CHANGE = Primitive("diffeqrust_change")
+_CHANGE.multiple_results = True
+
+
+def _change(*args, host, moving, tree, axes):
+    """`args` are what went into the solve, and then the speeds. `axes`: for each `vmap`, the inner one first, the axis of each of them."""
+    def one(*args):
+        return [by @ args[-1] for by in host.call(moving, *jax.tree.unflatten(tree, args[:-1]))[1]]
+
+    for each in axes:
+        one = jax.vmap(one, each)
+    return one(*args)
+
+
+def _change_back(weights, *args, host, moving, tree, axes):
+    """From the derivatives of a number by the result to those by the speeds."""
+    def one(*args):
+        return host.back(moving, *jax.tree.unflatten(tree, args[:-2]), *args[-2:])
+
+    for *given, speeds in axes:
+        one = jax.vmap(one, (*given, 0, 0), 0 if speeds is None else speeds)
+        if speeds is None:  # The same speeds for all, so their derivatives add up.
+            one = lambda *args, each=one: each(*args).sum(axis=0)
+    return [None] * (len(args) - 1) + [one(*args[:-1], *map(ad.instantiate_zeros, weights))]
+
+
+_CHANGE.def_impl(_change)
+_CHANGE.def_abstract_eval(lambda *args, **more: [jax.core.ShapedArray(a.shape, a.dtype) for a in jax.eval_shape(lambda *args: _change(*args, **more), *args)])
+ad.primitive_transposes[_CHANGE] = _change_back
+batching.primitive_batchers[_CHANGE] = lambda args, dims, axes, **more: (_CHANGE.bind(*args, axes=(*axes, tuple(dims)), **more), (0, 0))
+mlir.register_lowering(_CHANGE, mlir.lower_fun(_change, multiple_results=True))
+
+
+class _Host:
+    """The solves themselves, outside JAX, with ordinary arrays."""
+
+    def __init__(self, model, t, t0, named, solver, before):
+        """`named`: which numbers of the state `start` gives."""
+        self.model, self.t, self.t0, self.named, self.solver, self.before = model, t, t0, named, solver, before
+
+    def call(self, moving, p, y0, plans):
+        """`solve` as an operation of JAX. `moving` says to which arrays in `p`, `y0` and `plans` it adds the sensitivities."""
+        model = self.model
+        sizes = model.shape.size, 0 if model.outputs is None else model._o_shape.size
+        like = lambda *shape: jax.ShapeDtypeStruct(shape, np.float64)
+        values = like(len(self.t), sizes[0]), like(len(self.t), sizes[1]), jax.ShapeDtypeStruct((), bool)
+        columns = sum(group[key].size for group, keys in zip((p, y0, plans), moving) for key in keys)
+        found = values, tuple(like(*v.shape, columns) for v in values[:2])
+        shapes, both = _shapes(p, y0, plans), any(moving)
+
+        def run(p, y0, plans):
+            out = self.run(shapes, moving, p, y0, plans)
+            return out if both else out[0]
+
+        return jax.pure_callback(run, found if both else values, p, y0, plans, vmap_method="expand_dims")
+
+    def back(self, moving, p, y0, plans, by_y, by_outputs):
+        """The other way as an operation of JAX: the derivatives of a number by the states and outputs go in, and those by all arrays that move come out,
+        in one row."""
+        shapes = _shapes(p, y0, plans)
+        columns = sum(group[key].size for group, keys in zip((p, y0, plans), moving) for key in keys)
+        run = lambda *given: self.run_back(shapes, moving, *given)
+        return jax.pure_callback(run, jax.ShapeDtypeStruct((columns,), np.float64), p, y0, plans, by_y, by_outputs, vmap_method="expand_dims")
+
+    def run(self, shapes, moving, p, y0, plans):
+        """Solves for all rows. `shapes` are those of the arrays without `vmap`, which puts more axes in front. Such an axis has
+        the size 1 if the array is the same for all."""
+        lead, p, y0, plans = self._tables(shapes, p, y0, plans)
+        wanted = lambda count: self._wanted(shapes, moving, count)
+        task, ok, states, columns = self._solved(p, y0, plans, wanted)
+        outputs, by_outputs = states[..., :0], columns[:, :, :0]
+        if self.model.outputs is not None:
+            outputs, by_outputs = self.model._outputs_at(task, states, columns, wanted(len(p)))
+        states, columns = states[..., :self.model.shape.size], columns[:, :, :self.model.shape.size]  # Without the integrals.
+        shaped = lambda a: a.reshape(lead + a.shape[1:])
+        return (shaped(states), shaped(outputs), shaped(ok)), (shaped(columns), shaped(by_outputs))
+
+    def run_back(self, shapes, moving, p, y0, plans, *weights):
+        """Solves for all rows, with a record, and goes back. A `vmap` of only the weights, as in `jacrev`, goes back several times through the same steps."""
+        lead, p, y0, plans = self._tables(shapes, p, y0, plans)
+        weights = [np.asarray(w) for w in weights]
+        whole = np.broadcast_shapes(lead, *(w.shape[:-2] for w in weights))
+        # The axes of the weights alone go in front of those of the solves.
+        alone = [i for i, size in enumerate(whole) if lead[i] != size]
+        front, times = range(len(alone)), int(np.prod([whole[i] for i in alone]))
+        weights = [np.moveaxis(np.broadcast_to(w, whole + w.shape[-2:]), alone, front).reshape(times, len(p), *w.shape[-2:]) for w in weights]
+        found = np.full((times, len(p), sum(len(own) for own in self._numbers(shapes, moving)[:2]) + sum(shapes[2][key][0] for key in moving[2])), np.nan)
+        fine = self._usable(p, y0, plans)
+        if fine.any():
+            task = self._task(p[fine], y0[fine], self._schedules(plans, fine))
+            recorded = self.model._run(task, self.model._everything(task, moving[2]), True).recorded
+            for out, by_y, by_outputs in zip(found, *weights):
+                by_p, by_start, by_schedule, _ = recorded.back(by_y[fine], by_outputs[fine] if by_outputs.size else None)
+                out[fine] = self._in_a_row(shapes, moving, by_p, by_start, by_schedule)
+        return np.moveaxis(found.reshape(*(whole[i] for i in alone), *(size for i, size in enumerate(whole) if i not in alone), -1), front, alone)
+
+    def _in_a_row(self, shapes, moving, by_p, by_start, by_schedule):
+        """What the way back found for the arrays that move, solves x numbers."""
+        def planned(name, what):
+            rows = np.stack(by_schedule[name])
+            return rows if rows.ndim == 2 else rows[:, :, int(what == "amount")]
+
+        which, states, _ = self._numbers(shapes, moving)
+        return np.concatenate([by_p[:, which], by_start[:, states], *(planned(*key) for key in moving[2])], axis=1)
+
+    def _task(self, p, y0, schedules):
+        count = len(p)
+        return Task.of(np.tile(self.t, (count, 1)), np.full(count, self.t0), p, y0, np.tile(self.named, (count, 1)), schedules, self.solver, self.before)
+
+    def _solved(self, p, y0, plans, wanted):
+        """The task, whether each solve worked, all states of the solver, and their sensitivities. NaN for the solves that cannot be tried.
+        `wanted(count)` gives the columns for so many solves."""
+        n, k, times = len(self.model._y), wanted(1).count, len(self.t)
+        states, columns = np.full((len(p), times, n), np.nan), np.full((len(p), times, n, k), np.nan)
+        ok, fine = np.zeros(len(p), bool), self._usable(p, y0, plans)
+        task = lambda some: self._task(p[some], y0[some], self._schedules(plans, some))
+        if fine.any():
+            raw = self.model._run(task(fine), wanted(int(fine.sum())))
+            ok[fine], states[fine], columns[fine] = ~failed(raw.codes), raw.saved[..., :n], raw.columns(n, k)
+        return task(slice(None)), ok, states, columns
+
+    def _tables(self, shapes, p, y0, plans):
+        """The axes in front, and all inputs with one row for each solve."""
+        every = [*zip(p, shapes[0]), *zip(y0, shapes[1]), *((plans[key], s) for key, s in shapes[2].items())]
+        lead = np.broadcast_shapes(*(np.shape(a)[:np.ndim(a) - len(s)] for a, s in every))
+        count = int(np.prod(lead))
+        rows = lambda a, s: np.broadcast_to(a, (*lead, *s)).reshape(count, *s)
+        table = lambda arrays, shapes: np.concatenate([np.empty((count, 0)), *(rows(a, s).reshape(count, int(np.prod(s))) for a, s in zip(arrays, shapes))], axis=1)
+        return lead, table(p, shapes[0]), table(y0, shapes[1]), {key: rows(plans[key], s) for key, s in shapes[2].items()}
+
+    def _numbers(self, shapes, moving):
+        """What moves: the numbers of parameters and of states, and for each event the times or amounts, with how many there are."""
+        def numbers(shapes, chosen):
+            ends = np.cumsum([0, *(int(np.prod(s)) for s in shapes)])
+            return [j for i in chosen for j in range(ends[i], ends[i + 1])]
+
+        return numbers(shapes[0], moving[0]), numbers(shapes[1], moving[1]), [(*key, *shapes[2][key]) for key in moving[2]]
+
+    def _wanted(self, shapes, moving, count):
+        """The columns for these arrays, as the solver wants them."""
+        which, states, planned = self._numbers(shapes, moving)
+        return _Columns(range(len(which) + 1), which, np.ones((count, len(which))), False, states, planned)
+
+    def _usable(self, p, y0, plans):
+        """The solves whose numbers can be given to the solver: none is NaN, and no event is before the start. An exception would stop the others too."""
+        fine = ~np.isnan(p).any(axis=1) & np.isfinite(y0).all(axis=1)
+        for (name, what), part in plans.items():
+            if what == "amount":
+                fine &= np.isfinite(part).all(axis=1)
+                continue
+            delay = self.model._delay(name, p)
+            early = np.isfinite(part) & ((part + delay[:, None] - self.t0) * (1 if self.t[-1] >= self.t0 else -1) < 0)
+            fine &= np.isfinite(delay) & ~(np.isnan(part) | early).any(axis=1)
+        return fine
+
+    def _schedules(self, plans, fine):
+        """For each event, a schedule of times and amounts for each solve. The solver does not get to a time that is infinite."""
+        zero = {name: np.zeros_like(part) for (name, what), part in plans.items() if what == "time"}
+        return {name: np.stack([plans[name, "time"], plans.get((name, "amount"), none)], axis=-1)[fine] for name, none in zero.items()}

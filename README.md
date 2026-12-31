@@ -1,0 +1,68 @@
+# diffeqrust
+
+A solver for ordinary differential equations (ODEs), and for ODEs with constraints (DAEs), written in Rust. It is made for stiff systems, from a few states to thousands, and for solving many of them at once. Use it from Python or from Rust.
+
+```sh
+uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+```
+
+This compiles the solver, so it needs [Rust](https://rustup.rs) 1.101 and a C compiler. It is tested on Macs with Apple silicon: [more about installing](docs/python.md#install). **It is early:** names may still change.
+
+```python
+import numpy as np
+from diffeqrust import Event, Model, add
+
+# A drug goes from the gut to the blood, and leaves it. Two doses.
+def rhs(t, y, p):
+    absorbed = p.ka * y.gut
+    return {"gut": -absorbed, "blood": absorbed - p.ke * y.blood}
+
+model = Model(rhs, start={"gut": 0.0, "blood": 0.0}, parameters={"ka": 1.0, "ke": 0.1}, events={"dose": Event(add("gut"))})
+r = model.solve(np.linspace(0, 48, 97), schedule={"dose": [(0, 100), (24, 50)]}, sensitivities=["ke"])
+r.y.blood, r.sensitivities.y.blood.ke
+```
+
+- **19 methods**: BDF, Rosenbrock, implicit and explicit Runge-Kutta.
+- **Events and doses**, answered at the exact time.
+- **Exact derivatives** by parameters, forwards and backwards. Also inside JAX and PyTorch.
+- **Many solves at once**, on all cores. One solve runs on one core.
+
+## Documentation
+
+The guides are also web pages, at [danielepessina.github.io/diffeqrust](https://danielepessina.github.io/diffeqrust/).
+
+| I want to | Read |
+|---|---|
+| Install it, and solve a model from Python | [docs/python.md](docs/python.md) |
+| Copy a program that is close to mine | [docs/examples.md](docs/examples.md) |
+| Choose a method and a tolerance | [docs/methods.md](docs/methods.md) |
+| Solve a model from Rust | [docs/rust.md](docs/rust.md) |
+| Understand the code | [docs/how-it-works.md](docs/how-it-works.md) |
+
+Everything else: [docs/README.md](docs/README.md).
+
+## Working on it
+
+Needs Rust 1.101 and Clang. The tests in Python also need [uv](https://docs.astral.sh/uv/).
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+
+./build.sh                                                   # the library for Python, then its tests
+(cd python && uv run --group dev pytest -q . ../workflows)
+```
+
+## Licence
+
+Copyright (c) 2026 Daniele Pessina. [GNU AGPL-3.0](LICENSE): you may use, change and share this code, also commercially. If you distribute a program that contains it, or let others use a changed version over a network, you must offer them the source of the whole program under the same licence.
+
+For use in closed-source software, a separate licence is available: contact me through [my web page](https://danielepessina.github.io/).
+
+The coefficients of the adaptive methods come from two other packages, under their own licences:
+
+| Tables | From | Licence |
+|---|---|---|
+| `crates/bde/src/tableaus.rs`, and Kvaerno4 in `crates/bde/src/dirk_tableaus.rs` | [Diffrax](https://github.com/patrick-kidger/diffrax) | [Apache-2.0](licenses/Diffrax.txt) |
+| `crates/bde/src/rosenbrock_tableaus.rs`, and the rest of `crates/bde/src/dirk_tableaus.rs` | [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) | [MIT](licenses/OrdinaryDiffEq.jl.md) |
+
+The model and the measurements of the example `python/examples/boehm2014` come from the [Benchmark-Models-PEtab](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) collection, under [BSD-3-Clause](licenses/Benchmark-Models-PEtab.txt).

@@ -1,0 +1,51 @@
+# Builds the web pages of docs/ and publishes them at https://danielepessina.github.io/diffeqrust/.
+# The repository has to allow it once: Settings, Pages, Source: "GitHub Actions".
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "site/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One at a time. The newest one waits for the one that runs.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  BLOOD: "0.0.26" # As in site/workspace.blood.
+  BLOOD_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04 # Has Clang 18; Blood needs 16 or later.
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  blood.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Build the pages
+        run: site/build.sh
+
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site
+      - id: publish
+        uses: actions/deploy-pages@v5

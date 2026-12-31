@@ -1,0 +1,36 @@
+# Decisions
+
+What was decided about the design and the public names, newest first. *Open*: may still change.
+
+## 31 December 2026: documentation for the public
+
+| Decision | | Why |
+|---|---|---|
+| The web pages are made from `docs/` by a small program in Blood, in `site/` | | it builds in seconds, and gives plain files that need no server and no JavaScript |
+| Only that folder needs Blood. It is a workspace of its own | | the solver and its tests need Rust and Python only |
+| `cargo test` runs the programs of [rust.md](rust.md), through `crates/models` | | the page cannot say what does not compile |
+
+## 31 December 2026: cheaper steps
+
+Trials on an M1 Pro, one thread.
+
+| Decision | | Why |
+|---|---|---|
+| A model may let the solver write the state where it reads it: `Problem::rhs_of`. Nobody has to give it | *open* | one copy less for each stage: 3 to 4 % of Tsit5, for 1,000 states as for 5 |
+| Models with up to 8 states get code of their own size, chosen in `for_size!` | | Kvaerno5 on 5 states takes half the time. The formulas are written once |
+| `compile="auto"` stays as it is for explicit methods | *open* | the right side alone, fully optimised, made a solve faster for one of four large models, egfr, and that takes 2.4 s to prepare |
+| If that should change: the place is `Model._handle`, which knows the method. It would give explicit methods a handle of their own, with another function for `f`. `ways.py` would say when: a network, with sums of many different lengths, and up to about 50,000 steps written out | *open* | the model cannot know the method when it is made, and the first solve would wait for the compiler. Until then: `compile="optimized"` |
+| The error estimate of the ESDIRK methods stays. Julia's takes a third of the steps on drug, as it lacks a factor `1 / (h gamma)` | *open* | without that factor, the steps depend on the unit of time |
+| ESDIRK: Gustafsson's rule for the next step size instead of the PI rule. Not built | *open* | ours lets a step grow only if its error is below 0.008 of the allowed one. In a trial on nine models: 0.67 of the evaluations, about 0.83 at equal error. But the error at a given tolerance grows about threefold |
+
+## 31 December 2026: GMRES for BDF
+
+| Decision | | Why |
+|---|---|---|
+| `BDF(linear=...)` is `"auto"`, `"lu"`, `"gmres"` or `"own"`. In Rust `Options.linear` is `LinearSolver::Auto`, `Lu` or `Gmres` | *open* | one option says who solves the linear equations. `"own"` keeps its meaning: as `"auto"`, without Accelerate |
+| The default is `"auto"`, so models of 100 states and more now often go without factors | *open* | faster on most of the models, and slower on none: [gmres.md](gmres.md) |
+| `r.stats["products"]` counts the products by the Jacobian, `Report.products` in Rust | *open* | shows whether GMRES was used |
+| The rule counts operations, not seconds | | the same solve gives the same digits every time |
+| No preconditioner | | GMRES with ILU(0) lost to the better of plain GMRES and LU on every model, or gained at most 4 %; blocks of the diagonal saved at most 8 % of the products |
+| Products by the sparse Jacobian, not by differences | | exact, and as fast or faster on five of six models. On `cahn_hilliard` differences were about 15 % faster |
+| DAEs, mass matrices and derivatives stay with LU | | derivatives need the factors anyway |

@@ -1,0 +1,102 @@
+"""`Model.solve_many` against `Model.solve`, to the last bit."""
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+from diffeqrust import BDF, Event, Model
+from diffeqrust.solvers import ALL
+from tables import TIGHT, each, end, table
+from test_events import DRUG, GIVEN, drug_by_hand
+
+T = [0, 1.25, 7, 20]
+DOSES = [[(0.0, 10.0), (6.0, 20.0)], [], [(1.0, 3.0)], [(k, 1.0) for k in range(9)]]
+PLANS = [{"dose": doses} for doses in DOSES]
+
+
+def parameters(count):
+    """Other rates and another end of the infusion for each solve."""
+    p = np.tile(list(GIVEN.values()), (count, 1))
+    p[:, 1] += np.linspace(0, 0.2, count)
+    p[:, 3] = 1 + np.arange(count) % 7
+    return p
+
+
+@each(ALL)
+@pytest.mark.parametrize("at_events", ["after", "before"])
+def test_batch_equals_single_solves(method, at_events):
+    p = parameters(12)
+    plans = PLANS * 3
+    extra = dict(solver=method(), at_events=at_events)
+    r = DRUG.solve_many(T, p, schedule=plans, **extra)
+    assert table(r).shape == (12, 4, 2) and r.y["blood"].shape == (12, 4) and r.ok.all() and r.error == [None] * 12 and not r.stopped.any()
+    for i in range(12):
+        one = DRUG.solve(T, p[i], schedule=plans[i], **extra)
+        np.testing.assert_array_equal(table(r)[i], table(one))
+        np.testing.assert_array_equal(end(r)[i], end(one))
+        np.testing.assert_array_equal(r.event_times["dose"][i], one.event_times["dose"])
+        assert {k: v[i] for k, v in r.stats.items()} == one.stats and r.t_end[i] == one.t_end
+
+
+def test_batch_against_the_exact_solution():
+    p = parameters(8)
+    r = DRUG.solve_many(T, p, schedule=PLANS * 2, **TIGHT)
+    for i in range(8):
+        np.testing.assert_allclose(table(r)[i], drug_by_hand(np.array(T, float), (DOSES * 2)[i], *p[i]), atol=2e-6)
+
+
+def test_what_serves_all_solves():
+    p = parameters(5)
+    want = table(DRUG.solve_many(T, p, schedule=[PLANS[0]] * 5))
+    np.testing.assert_array_equal(table(DRUG.solve_many(T, p, schedule=PLANS[0])), want)
+    named = {"ke": p[:, 1], "stop": p[:, 3]}
+    np.testing.assert_array_equal(table(DRUG.solve_many(T, named, schedule=PLANS[0])), want)
+    # One set of parameters, with other starts or schedules.
+    y0 = np.array([[0.0, 1.0], [2.0, 3.0], [4.0, 5.0]])
+    r = DRUG.solve_many(T, GIVEN, start=y0)
+    np.testing.assert_array_equal(table(r)[:, 0], y0)
+    np.testing.assert_array_equal(table(r)[2], table(DRUG.solve(T, GIVEN, start=y0[2])))
+    assert table(DRUG.solve_many(T, GIVEN, schedule=PLANS)).shape == (4, 4, 2)
+    assert table(DRUG.solve_many(T, GIVEN)).shape == (1, 4, 2)
+
+
+def test_a_failed_solve_leaves_the_others():
+    # `x' = x^2` reaches infinity at `1 / x(0)`.
+    blow = Model(lambda t, y, p: {"x": p.k * y.x**2}, {"x": 1.0}, {"k": 1.0})
+    r = blow.solve_many([0, 0.4, 2], [[0.1], [1.0], [np.nan], [-1.0]])
+    assert r.ok.tolist() == [True, False, False, True]
+    np.testing.assert_allclose(r.y["x"][[0, 3]], [[1, 1 / 0.96, 1 / 0.8], [1, 1 / 1.4, 1 / 3]], rtol=1e-4)
+    np.testing.assert_allclose(r.y["x"][1, :2], [1, 1 / 0.6], rtol=1e-4)
+    assert np.isnan(r.y["x"][1, 2]) and 0.99 < r.t_end[1] < 1.01 and "at t = " in r.error[1] and "dx/dt is nan" in r.error[2]
+
+
+def test_events_with_a_condition_and_a_stop():
+    saw = Model(lambda t, y, p: {"x": p.v}, {"x": 0.0}, {"v": 1.0}, events={
+        "reset": Event(lambda t, y, p: {"x": 0.0}, when=lambda t, y, p: y.x - 1, way="up"),
+        "late": Event(lambda t, y, p: {}, when=lambda t, y, p: t * p.v - 3.5, stop=True)})
+    r = saw.solve_many([0, 1, 5], {"v": [0.5, 1.0, 2.0]}, **TIGHT)
+    assert r.stopped.tolist() == [False, True, True] and r.ok.all()
+    for got, want in zip(r.event_times["reset"], [[2, 4], [1, 2, 3], [0.5, 1, 1.5]]):
+        np.testing.assert_allclose(got, want, atol=1e-7)
+    np.testing.assert_allclose(r.t_end, [5, 3.5, 1.75], atol=1e-7)
+    assert np.isnan(r.y["x"][1:, 2]).all() and np.isfinite(r.y["x"][:, :1]).all()
+
+
+def test_batches_from_many_threads():
+    p = parameters(20)
+    want = table(DRUG.solve_many(T, p, schedule=PLANS[0]))
+    with ThreadPoolExecutor(4) as pool:
+        for y in pool.map(lambda _: table(DRUG.solve_many(T, p, schedule=PLANS[0])), range(12)):
+            np.testing.assert_array_equal(y, want)
+
+
+def test_wrong_input_is_explained():
+    p = parameters(3)
+    for call, message in [
+        (lambda: DRUG.solve_many(T, p, start=np.ones((2, 2))), "parameters has 3, start has 2"), (lambda: DRUG.solve_many(T, p, schedule=PLANS), "schedule has 4"),
+        (lambda: DRUG.solve_many(T, p[:, :2]), r"shape \(3, 2\)"), (lambda: DRUG.solve_many(T, p[:0]), "parameters has 0"),
+        (lambda: DRUG.solve_many(T, {**GIVEN, "ka": [1, 2], "ke": [1, 2, 3]}), "for 2 and 3 solves"),
+        (lambda: DRUG.solve(T, GIVEN, schedule=PLANS), "schedule has 4: use solve_many"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            call()

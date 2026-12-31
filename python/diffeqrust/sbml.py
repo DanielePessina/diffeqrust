@@ -1,0 +1,159 @@
+"""Makes a `Model` from SBML, the common format for reaction networks: https://sbml.org/documents/specifications/.
+
+Only a part of SBML is known here. Everything else raises an error that names it. libSBML reads the file and sbmlmath turns
+its formulas into those of SymPy. Both, and SymPy, come with `pip install diffeqrust[petab]`.
+"""
+import numpy as np
+try:
+    import sympy as sp
+    from sbmlmath import TimeSymbol, sbml_math_to_sympy
+except ImportError as e:
+    raise ImportError('this needs more packages: pip install "diffeqrust[petab]", with Python 3.12 or later') from e
+
+from .model import Model
+
+_KNOWN = {"compartment", "species", "parameter", "initialAssignment", "assignmentRule", "reaction", "speciesReference", "modifierSpeciesReference",
+          "kineticLaw", "unitDefinition", "unit"}
+_FUNCTIONS = {sp.exp: np.exp}
+_COMPARISONS = {sp.LessThan: np.less_equal, sp.StrictLessThan: np.less, sp.GreaterThan: np.greater_equal, sp.StrictGreaterThan: np.greater}
+
+
+class Network:
+    """A reaction network from SBML. `model()` makes its `Model`: the states are the concentrations of the species."""
+
+    def __init__(self, sbml):
+        _check(sbml)
+        self._sizes = {c.getId(): c.getSize() for c in sbml.getListOfCompartments()}
+        self._rules = {r.getVariable(): _formula(r) for r in sbml.getListOfRules()}
+        self._starts = {a.getSymbol(): _formula(a) for a in sbml.getListOfInitialAssignments()}
+        self._given = {s.getId(): s.getInitialConcentration() for s in sbml.getListOfSpecies() if s.getId() not in self._starts}
+        self._volumes = {s.getId(): self._sizes[s.getCompartment()] for s in sbml.getListOfSpecies()}
+        self._reactions = [(_formula(r.getKineticLaw()), _changes(r)) for r in sbml.getListOfReactions()]
+        self.parameters = {p.getId(): p.getValue() for p in sbml.getListOfParameters() if p.getId() not in self._rules}
+        self.names = {*self.parameters, *self._volumes, *self._sizes, *self._rules}  # What a formula may use.
+
+    def model(self, more={}, outputs=None):
+        """`more` are parameters that only `outputs` uses, with their usual values."""
+        return Model(self._rhs, self._start, {**self.parameters, **more}, outputs=outputs)
+
+    def values(self, t, y, p, more=()):
+        """The value of every name in the network, and of the parameters in `more`. The time also has the name "time"."""
+        known = {"time": t, **self._sizes, **{name: p[name] for name in [*self.parameters, *more]}, **{name: y[name] for name in self._volumes}}
+        return Values(known, self._rules, t)
+
+    def _rhs(self, t, y, p):
+        """The amount in a volume changes by the rates of the reactions. The state is a concentration, so that is divided by
+        the volume."""
+        values = self.values(t, y, p)
+        amounts = dict.fromkeys(self._volumes, 0)
+        for rate, changes in self._reactions:
+            speed = translate(rate, values)
+            for species, count in changes:
+                amounts[species] = amounts[species] + count * speed
+        return {species: amount / self._volumes[species] for species, amount in amounts.items()}
+
+    def _start(self, p):
+        known = {**self._sizes, **{name: p[name] for name in self.parameters}, **self._given}
+        values = Values(known, {**self._rules, **self._starts}, 0.0)
+        return {species: values[species] for species in self._volumes}
+
+
+class Values:
+    """The value of each name. Those with a formula are worked out when they are asked for the first time."""
+
+    def __init__(self, known, formulas, time):
+        self._known, self._formulas, self.time = dict(known), dict(formulas), time
+
+    def __getitem__(self, name):
+        if name not in self._known:
+            if name not in self._formulas:
+                raise ValueError(f"a formula has {name!r}, which is not known, or depends on itself")
+            self._known[name] = translate(self._formulas.pop(name), self)
+        return self._known[name]
+
+
+def translate(e, values):
+    """The value of a SymPy formula, with symbols of `Model` or numbers for its names."""
+    if isinstance(e, TimeSymbol):
+        return values.time
+    if type(e) is sp.Symbol:
+        return values[e.name]
+    if e.is_Integer:
+        return int(e)
+    if e.is_Number and e.is_finite:
+        return float(e)
+    if isinstance(e, sp.Piecewise):
+        return _choice(e, values)
+    if type(e) in _COMPARISONS:
+        return _COMPARISONS[type(e)](*(translate(a, values) for a in e.args))
+    if isinstance(e, sp.Pow):
+        base, exponent = (translate(a, values) for a in e.args)
+        return base ** exponent
+    if isinstance(e, (sp.Add, sp.Mul)):
+        first, *rest = (translate(a, values) for a in e.args)
+        for a in rest:
+            first = first + a if isinstance(e, sp.Add) else first * a
+        return first
+    if type(e) in _FUNCTIONS:
+        return _FUNCTIONS[type(e)](translate(e.args[0], values))
+    raise NotImplementedError(f"{type(e).__name__} in a formula is not supported yet: {e}")
+
+
+def _choice(e, values):
+    """`piecewise` as `np.where`, so that the solver stops where a comparison changes."""
+    *pieces, (last, always) = e.args
+    if always != sp.true:
+        raise NotImplementedError(f"a piecewise without `otherwise` is not supported: {e}")
+    found = translate(last, values)
+    for piece, condition in reversed(pieces):
+        found = np.where(translate(condition, values), translate(piece, values), found)
+    return found
+
+
+def _formula(element):
+    if not element.isSetMath():
+        raise NotImplementedError(f"{element.getElementName()} of {element.getParentSBMLObject().getId()!r} has no formula")
+    return sbml_math_to_sympy(element, ignore_units=True)
+
+
+def _changes(reaction):
+    """The species that a reaction uses up or makes, with how many of each."""
+    whole = lambda v: int(v) if float(v).is_integer() else v
+    return [(r.getSpecies(), way * whole(r.getStoichiometry())) for way, all in ((-1, reaction.getListOfReactants()), (1, reaction.getListOfProducts())) for r in all]
+
+
+def _check(sbml):
+    """Raises an error for everything in the file that the code above would ignore."""
+    def refuse(wrong, what, element):
+        if wrong:
+            raise NotImplementedError(f"SBML: {what} is not supported yet ({element.getElementName()} {element.getId()!r})")
+
+    for element in sbml.getListOfAllElements():
+        name = element.getElementName()
+        refuse(name not in _KNOWN and not name.startswith("listOf"), name, element)
+        refuse(element.getPackageName() != "core", f"the package {element.getPackageName()}", element)
+    refuse(sbml.isSetConversionFactor(), "a conversion factor", sbml)
+    for c in sbml.getListOfCompartments():
+        refuse(not c.getConstant(), "a volume that changes", c)
+        refuse(not c.isSetSize(), "a compartment without a size", c)
+    ruled = {r.getVariable() for r in sbml.getListOfRules()}
+    started = {a.getSymbol() for a in sbml.getListOfInitialAssignments()}
+    for s in sbml.getListOfSpecies():
+        refuse(s.getHasOnlySubstanceUnits(), "a species as an amount instead of a concentration", s)
+        refuse(s.getBoundaryCondition() or s.getConstant(), "a species that reactions do not change", s)
+        refuse(s.isSetConversionFactor(), "a conversion factor", s)
+        refuse(s.getId() in ruled, "a rule for a species", s)
+        refuse(s.getId() not in started and not s.isSetInitialConcentration(), "a species without an initial concentration", s)
+    for p in sbml.getListOfParameters():
+        refuse(p.getId() in started, "an initial assignment for a parameter", p)
+    known = {p.getId() for p in sbml.getListOfParameters()} | {s.getId() for s in sbml.getListOfSpecies()}
+    for a in sbml.getListOfInitialAssignments():
+        refuse(a.getSymbol() not in known, f"an initial assignment for {a.getSymbol()!r}", a)
+    for r in sbml.getListOfRules():
+        refuse(r.getVariable() not in known, f"a rule for {r.getVariable()!r}", r)
+    for r in sbml.getListOfReactions():
+        refuse(r.getFast(), "a fast reaction", r)
+        refuse(not r.isSetKineticLaw(), "a reaction without a rate", r)
+        refuse(r.getKineticLaw().getNumParameters() > 0, "a parameter inside a reaction", r)
+        for one in [*r.getListOfReactants(), *r.getListOfProducts()]:
+            refuse(not np.isfinite(one.getStoichiometry()), "a stoichiometry that is not given", one)

@@ -1,0 +1,162 @@
+# Start with Rust
+
+The solver is a crate with the name `bde`. This page is for programs in Rust. From Python, begin with [Start with Python](python.md).
+
+## Set up
+
+You need [Rust](https://rustup.rs) 1.101, the version that we test with. On a Mac, also `xcode-select --install`. The crate is not on crates.io yet, so Cargo takes it from GitHub:
+
+```sh
+cargo new mine
+cd mine
+cargo add --git https://github.com/DanielePessina/diffeqrust bde
+```
+
+Put one of the programs below in `src/main.rs`, and start it with `cargo run --release`. Without `--release`, Cargo leaves the solver slow.
+
+On a processor of the kind x86-64, begin with `RUSTFLAGS="-C target-cpu=native"`, see [Install](python.md#linux-on-x86-64). There, the solver is not tested yet.
+
+There are two ways to solve:
+
+| | For |
+|---|---|
+| `solve` | a plain solve of a problem that is not stiff, from a closure |
+| `integrate` | everything else: all methods, events, saved times, derivatives, constraints |
+
+Both change `y` in place, from the state at the start to the state at the end.
+
+## The short way
+
+Rabbits and foxes: the more rabbits, the more foxes, and the more foxes, the fewer rabbits.
+
+```rust
+use bde::{Options, Status, Tsit5, Work, solve};
+
+fn main() {
+    let mut rates = |_t: f64, y: &[f64], dy: &mut [f64]| {
+        dy[0] = 1.5 * y[0] - y[0] * y[1];
+        dy[1] = -3.0 * y[1] + y[0] * y[1];
+    };
+    let mut y = [1.0, 1.0];
+    let options = Options { rtol: 1e-8, atol: 1e-8, ..Options::default() };
+    let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 10.0, options, &mut Work::new());
+
+    assert_eq!(report.status, Status::Success);
+    println!("{:.4} rabbits, {:.4} foxes, after {} steps", y[0], y[1], report.accepted);
+    assert!((y[0] - 1.02634).abs() < 1e-5 && (y[1] - 0.90969).abs() < 1e-5);
+}
+```
+
+`Work` is memory that the solver uses. Keep it, and the next solve asks for none. The other methods for `solve` are `Bs3` and `Dopri5`. `solve_fixed` takes steps of equal size, for a first look or for teaching.
+
+## A model
+
+For `integrate`, a model is a type that implements `Problem`. Only `size` and `rhs`, the rates of change, are required. This drug goes from the gut to the blood, and leaves it. A second dose comes at 24 hours.
+
+```rust
+use bde::{Method, Options, Problem, Saves, Status, Stiff, integrate};
+
+struct Drug {
+    ka: f64,
+    ke: f64,
+}
+
+impl Problem for Drug {
+    fn size(&self) -> usize {
+        2
+    }
+    fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
+        let absorbed = self.ka * y[0];
+        out[0] = -absorbed;
+        out[1] = absorbed - self.ke * y[1];
+    }
+    // The next time at which something happens, and what happens then.
+    fn next_stop(&self, t: f64) -> f64 {
+        if t < 24.0 { 24.0 } else { f64::INFINITY }
+    }
+    fn on_stop(&mut self, _t: f64, y: &mut [f64]) {
+        y[0] += 50.0;
+    }
+}
+
+fn main() {
+    let mut model = Drug { ka: 1.0, ke: 0.1 };
+    let mut y = [100.0, 0.0];
+    let mut work = Stiff::new(&model);
+    let mut saves = Saves::at(&[12.0, 24.0, 48.0]);
+    let report = integrate(Method::Bdf, &mut model, &mut y, 0.0, 48.0, Options::default(), &mut work, &mut saves);
+
+    assert_eq!(report.status, Status::Success);
+    for (t, state) in saves.times.iter().zip(saves.states.chunks(2)) {
+        println!("at {t} h: {:.4} in the gut, {:.4} in the blood", state[0], state[1]);
+    }
+    assert!((y[1] - 5.9543).abs() < 1e-4);
+}
+```
+
+- `saves.states` has one state after another, which `chunks` takes apart.
+- A state saved at the time of a dose is the one after it.
+- Without saved times, pass `&mut Saves::none()`.
+- Make `work` once per model, and use it for many solves.
+- `Options::default()` has `rtol: 1e-6` and `atol: 1e-9`. Which method and tolerance to take: [Methods and tolerances](methods.md).
+
+## Did it work?
+
+Always look at `report.status`. It is `Success`, `Stopped` if an event ended the solve, or the reason of a failure. `y` then belongs to the time `report.t`. The report also counts steps, evaluations and factorisations. All statuses are explained in [solve.rs](../crates/bde/src/solve.rs).
+
+## What else a model can tell
+
+Each function below is optional. [problem.rs](../crates/bde/src/problem.rs) describes them all.
+
+| Function | Says | Without it |
+|---|---|---|
+| `pattern` | which states each equation reads | the solver assumes that each reads all. Slow for large models |
+| `jacobian` | the derivatives of the rates by the states | the solver takes differences |
+| `mass` | the matrix `M` in `M y' = f(t, y)`. A singular one makes a DAE | `M` is the identity |
+| `events`, `event`, `on_event` | functions to watch, and what to do where one crosses zero | no events |
+| `next_stop`, `on_stop` | times at which the state changes, such as doses | no stops |
+| `parameters`, `by_parameters`, ... | derivatives by the parameters | no sensitivities |
+
+Examples: [small.rs](../crates/models/src/small.rs) has short models, one of them a DAE. [network.rs](../crates/models/src/network.rs) has a pattern and a Jacobian. More on [events](events.md) and [sensitivities](sensitivities.md).
+
+## Many solves
+
+`solve_batch` solves many systems of one model on all cores. A function makes system `i`: its model and its start.
+
+```rust
+use bde::{Method, Options, Problem, Status, Stiff, solve_batch};
+
+struct Drug {
+    ke: f64,
+}
+
+impl Problem for Drug {
+    fn size(&self) -> usize {
+        2
+    }
+    fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
+        out[0] = -y[0];
+        out[1] = y[0] - self.ke * y[1];
+    }
+}
+
+fn patient(i: usize) -> (Drug, Vec<f64>) {
+    (Drug { ke: 0.05 + 0.01 * i as f64 }, vec![100.0, 0.0])
+}
+
+fn main() {
+    let mut work = Stiff::new(&patient(0).0);
+    let all = solve_batch(Method::Bdf, 90, &patient, 0.0, 48.0, Options::default(), &mut work, &[24.0, 48.0]);
+
+    assert!(all.iter().all(|one| one.report.status == Status::Success));
+    println!("patient 5 has {:.4} after 24 hours, and {:.4} after 48", all[5].saves.states[1], all[5].y[1]);
+    let exact = |t: f64| 100.0 / 0.9 * ((-0.1 * t).exp() - (-t).exp()); // For `ke` = 0.1, which patient 5 has.
+    assert!((all[5].saves.states[1] - exact(24.0)).abs() < 1e-3 && (all[5].y[1] - exact(48.0)).abs() < 1e-3);
+}
+```
+
+- Each system has its own steps and report, so one that fails does not affect the others.
+- All systems must have the same pattern.
+- The variable `DIFFEQRUST_THREADS` in the environment sets how many threads there are.
+
+`cargo test` compiles and runs the programs of this page.

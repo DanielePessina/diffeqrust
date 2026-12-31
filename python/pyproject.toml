@@ -1,0 +1,34 @@
+[project]
+name = "diffeqrust"
+version = "0.0.1"
+description = "ODE solvers written in Rust"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+# The lowest versions here and below are those that the tests were run with.
+dependencies = ["numpy>=1.26", "symengine>=0.16", "llvmlite>=0.50"]
+classifiers = ["Operating System :: MacOS :: MacOS X", "Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
+
+[project.optional-dependencies]
+jax = ["jax>=0.7"]
+# These need libSBML, which is LGPL. We only call it as an installed package, and copy nothing.
+# They need Python 3.12, the rest of the package 3.11.
+petab = ["petab>=0.11; python_version >= '3.12'", "sbmlmath>=0.6; python_version >= '3.12'"]
+torch = ["torch>=2.4"]
+
+[dependency-groups]
+dev = ["pytest", "numba", "scipy", "mpmath", "jax", "torch", "petab>=0.11; python_version >= '3.12'", "sbmlmath>=0.6; python_version >= '3.12'"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+artifacts = ["*.dylib", "*.so"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+# The library contains coefficient tables that were borrowed under some of these licences.
+[tool.hatch.build.targets.wheel.force-include]
+"../LICENSE" = "diffeqrust/licenses/LICENSE"
+"../licenses" = "diffeqrust/licenses"

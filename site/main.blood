@@ -1,0 +1,216 @@
+/// Makes a web page of each Markdown file in the menu below.
+/// Arguments: that folder, the folder of this program, with its style, and the folder for the pages.
+namespace site
+
+/// What the menu shows: the file without `.md`, and its name there. An empty file starts a new group.
+priv const MENU: [(str, str); 16] = [
+    ("", "Guides"),
+    ("README", "Overview"),
+    ("python", "Start with Python"),
+    ("examples", "Examples"),
+    ("methods", "Methods and tolerances"),
+    ("rust", "Start with Rust"),
+    ("how-it-works", "How it works"),
+    ("", "In detail"),
+    ("models-from-python", "Models from Python"),
+    ("events", "Events"),
+    ("sensitivities", "Sensitivities"),
+    ("error-control", "Error control"),
+    ("gmres", "LU or GMRES"),
+    ("jacobian-reuse", "Keeping a Jacobian"),
+    ("loops", "Loops"),
+    ("sparse-lu", "Sparse LU"),
+]
+
+/// Files that are not pages, such as the notes of the project, are shown there.
+priv const SOURCE: str = "https://github.com/DanielePessina/diffeqrust/blob/main/"
+
+/// The gear beside the title of the browser tab. The one in the menu is in style.css.
+priv const ICON: str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fb923c' fill-rule='evenodd' d='M10.1 3.9L10.3 0.6L13.7 0.6L13.9 3.9L16.4 5.0L18.8 2.8L21.2 5.2L19.0 7.6L20.1 10.1L23.4 10.3L23.4 13.7L20.1 13.9L19.0 16.4L21.2 18.8L18.8 21.2L16.4 19.0L13.9 20.1L13.7 23.4L10.3 23.4L10.1 20.1L7.6 19.0L5.2 21.2L2.8 18.8L5.0 16.4L3.9 13.9L0.6 13.7L0.6 10.3L3.9 10.1L5.0 7.6L2.8 5.2L5.2 2.8L7.6 5.0ZM12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z'/%3E%3C/svg%3E"
+
+/// What a search engine shows below the title.
+priv const ABOUT: str = "A solver for differential equations, with events, many at once, and with exact derivatives. For Python and Rust."
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 {
+            std.sys.Stdio.eprintln("usage: site DOCS SITE OUT")
+            return 2
+        }
+        let (docs, own, out) = (args[0].clone(), args[1].clone(), args[2].clone())
+        std.sys.Fs.make_dir_all(out)?
+        let style = std.sys.Fs.read_text("$own/style.css")?
+        let banner = std.sys.Fs.read_text("$own/banner.html")?
+        for (name, _) in MENU {
+            if name.is_empty() { continue }
+            let body = md.to_html_with(std.sys.Fs.read_text("$docs/$name.md")?, md.Options.plain())
+            std.sys.write_text("$out/${address(name)}", page(name, body, style, if name == "README" { banner } else { "" }))?
+        }
+    }
+    0
+}
+
+/// The file of a page.
+fn address(name: str) -> str { if name == "README" { "index.html" } else { "$name.html" } }
+
+fn page(name: str, body: str, style: str, banner: str) -> str {
+    let title = between(body, ">", "</h1>") ?? name.clone()
+    let text = point_links(paint_code(body)).replace("<table>", "<div class=\"wide\"><table>").replace("</table>", "</table></div>")
+    let links = contents(body)
+    let side = if links.is_empty() { "" } else { "<nav class=\"contents\" aria-label=\"On this page\"><b>On this page</b>\n$links</nav>\n" }
+    let kind = if banner.is_empty() { "page" } else { "page home" }
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <meta name="description" content="$ABOUT">
+    <link rel="icon" href="$ICON">
+    <title>$title</title>
+    <style>
+    $style</style>
+    </head>
+    <body>
+    $banner${folded("diffeqrust: all pages", menu(name))}<div class="$kind">
+    <nav class="menu" aria-label="Pages"><a class="brand" href="index.html">diffeqrust</a>
+    ${menu(name)}</nav>
+    <main>
+    ${folded("On this page", links)}$text${neighbours(name)}</main>
+    $side</div>
+    </body>
+    </html>
+    """
+}
+
+fn menu(current: str) -> str {
+    let out = ""
+    for (name, label) in MENU {
+        if name.is_empty() { out.push("<b>$label</b>\n") } else {
+            let here = if name == current { " aria-current=\"page\"" } else { "" }
+            out.push("<a href=\"${address(name)}\"$here>$label</a>\n")
+        }
+    }
+    out.push("<b>Code</b>\n<a href=\"https://github.com/DanielePessina/diffeqrust\">GitHub</a>\n")
+    out
+}
+
+/// The same links for a narrow screen, where they open by a tap. The style shows either these or those at the side.
+fn folded(title: str, links: str) -> str {
+    if links.is_empty() { "" } else { "<details class=\"folded\"><summary>$title</summary><nav aria-label=\"$title\">$links</nav></details>\n" }
+}
+
+/// Links to the pages before and after this one in the menu.
+fn neighbours(current: str) -> str {
+    let pages: Vec<(str, str)> = []
+    for (name, label) in MENU { if !name.is_empty() { pages.push((name.clone(), label.clone())) } }
+    let out = "<nav class=\"neighbours\" aria-label=\"Previous and next page\">"
+    for i in 0..pages.len() {
+        if i + 1 < pages.len() && pages[i + 1].0 == current { out.push("<a rel=\"prev\" href=\"${address(pages[i].0)}\"><small>Previous</small>${pages[i].1}</a>") }
+        if i > 0 && pages[i - 1].0 == current { out.push("<a rel=\"next\" href=\"${address(pages[i].0)}\"><small>Next</small>${pages[i].1}</a>") }
+    }
+    out.push("</nav>\n")
+    out
+}
+
+/// Links to the headings of a page, if it has a few.
+fn contents(body: str) -> str {
+    let parts = body.split("<h2 id=\"")
+    if parts.len() < 4 { return "" }
+    let out = ""
+    for part in parts[1..] {
+        let id = part.split("\"")[0].clone()
+        let label = between(part, ">", "</h2>") ?? id.clone()
+        out.push("<a href=\"#$id\">$label</a>\n")
+    }
+    out
+}
+
+/// The text behind the first `from`, up to the next `to`.
+fn between(text: str, from: str, to: str) -> Option<str> {
+    let start = text.find(from) catch { NotFound { .. } => { return .None } }
+    let end = text.find_from(to, start) catch { NotFound { .. } => { return .None } }
+    .Some(text[start + from.len()..end].clone())
+}
+
+/// A link to a file in the menu goes to its page, one to another file to the source.
+fn point_links(body: str) -> str {
+    let parts = body.split("href=\"")
+    let out = parts[0].clone()
+    for part in parts[1..] {
+        let to = part.split("\"")[0].clone()
+        out.push("href=\"${target(to)}")
+        out.push(part[to.len()..])
+    }
+    out
+}
+
+fn target(to: str) -> str {
+    if to.starts_with("#") || to.contains(":") { return to.clone() }
+    if to.starts_with("../") { return "$SOURCE${to[3..]}" }
+    if to.contains("/") { return "${SOURCE}docs/$to" }
+    let parts = to.split("#")
+    let file = parts[0].clone()
+    if !file.ends_with(".md") || !is_page(file[0..file.len() - 3]) { return "${SOURCE}docs/$to" }
+    let there = address(file[0..file.len() - 3])
+    if parts.len() > 1 { "$there#${parts[1]}" } else { there }
+}
+
+fn is_page(wanted: str) -> bool {
+    for (name, _) in MENU { if name == wanted { return true } }
+    false
+}
+
+/// Colours the blocks of code whose language is known.
+fn paint_code(body: str) -> str {
+    let parts = body.split("<code class=\"language-")
+    let out = parts[0].clone()
+    for part in parts[1..] {
+        let language = part.split("\"")[0].clone()
+        let code = between(part, ">", "</code>") ?? ""
+        out.push("<code>")
+        out.push(paint(language, plain(code)))
+        out.push(part[language.len() + 2 + code.len()..])
+    }
+    out
+}
+
+fn paint(language: str, code: str) -> str {
+    let out = ""
+    let lexer = syntax.start(language)
+    let spans: Vec<syntax.Span> = []
+    for line in code.lines() {
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        let done: u64 = 0
+        for s in spans {
+            out.push(escaped(line[done..s.start].clone()))
+            let text = escaped(line[s.start..s.end].clone())
+            match class(s.tone) {
+                .Some(name) => out.push("<i class=\"$name\">$text</i>")
+                .None => out.push(text)
+            }
+            done = s.end
+        }
+        out.push(escaped(line[done..line.len()].clone()))
+        out.push("\n")
+    }
+    out
+}
+
+/// Few colours: more of them make code harder to read, not easier.
+fn class(tone: syntax.Tone) -> Option<str> {
+    match tone {
+        .Comment => .Some("comment")
+        .Keyword => .Some("keyword")
+        .StringLit => .Some("text")
+        .Number | .Constant => .Some("number")
+        .Type => .Some("type")
+        _ => .None
+    }
+}
+
+fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+/// The opposite, for what `md` escapes. `&amp;` comes last, so that nothing is undone twice.
+fn plain(html: str) -> str { html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&") }
