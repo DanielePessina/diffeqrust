@@ -139,7 +139,7 @@ class Model:
                 dictionary, an array or a number. Each solve then gives it too, also its sensitivities. Parameters that
                 only this function uses cost nothing in the solve. `integral(y.blood)` in it is the area up to each time.
     compile     "auto": a large model with equal formulas, such as a grid, keeps its loops, which is quick to prepare and fast to run. Others get
-                a formula for each value. You can also ask for those: "optimized" takes longer to prepare than "quick", and may run faster.
+                a formula for each value. You can also ask for those: "optimized" takes longer to prepare than "quick". Neither has to be faster than "auto".
 
     `model.parameters` has the usual values.
     """

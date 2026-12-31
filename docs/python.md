@@ -145,7 +145,7 @@ The opposite is `r.forward`, in the direction of time: how does the result chang
 
 ## Larger models
 
-**Loops.** Write whole-array NumPy, as in `p.k * np.convolve(n, n)[:500] - n * n.sum()`. In a large model, equal formulas become [loops in machine code](loops.md), so that it is ready soon. If that is not possible, a warning names the line of your model, and the model still works. `Model(..., compile="quick")` or `"optimized"` asks for one formula for each state instead.
+**Loops.** Write whole-array NumPy, as in `p.k * np.convolve(n, n)[:500] - n * n.sum()`. In a large model, equal formulas become [loops in machine code](loops.md), so that it is ready soon. If that is not possible, a warning names the line of your model, and the model still works. `Model(..., compile="quick")` or `"optimized"` asks for one formula for each state instead. Keep the default unless you have timed your model: on the three models that we tried with `BDF`, with 356 to 1,000 states, `"optimized"` was slower and took 1 to 6 seconds to compile (31 December 2026, Apple M1 Pro).
 
 **Arrays and parts.** `y` and `p` look as `start` and `parameters` do. These may hold arrays and more dictionaries, so a model can be put together from parts:
 

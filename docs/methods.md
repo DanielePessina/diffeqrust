@@ -1,15 +1,55 @@
 # Methods and tolerances
 
-**Start with BDF.** It is the default in Python, and suits stiff models of any size. A model is **stiff** if some parts of it change much faster than others. An explicit method then needs very many small steps, even where the solution is smooth.
+**Start with BDF.** It is the default in Python, and suits stiff models of any size. A model is **stiff** if some parts of it change much faster than others, such as a fast reaction next to a slow one. Explicit methods can solve these models too, but they need very many small steps, even where the solution is smooth.
 
 | Your model | Try | Because |
 |---|---|---|
-| Not sure, or large and stiff | `BDF` | few factorisations, which are the main cost in large models |
-| Small and stiff | `Rodas5P` | no iterations in a step |
+| Stiff, or you are not sure | `BDF` | it was the fastest on most stiff models that we timed, small and large |
 | Stiff, and needs high accuracy | `Radau5` | order 5, and stable however stiff the model is |
-| Not stiff | `Tsit5` | a step only evaluates the equations |
+| Not stiff | `Tsit5` | a step only evaluates the equations, so it costs little |
 
-These are starting points. If speed matters, time two or three methods on your model, and compare their errors too: the same tolerance does not give the same error.
+These are starting points. If speed matters, time two or three methods on your model, and compare their errors too, since the same tolerance does not give the same error.
+
+If you do not know whether a model is stiff, begin with `BDF` and then try `Tsit5`. In a stiff model, `Tsit5` can end with "too many steps", and then you know.
+
+## Measured times
+
+Each cell has the time of one solve in milliseconds, and in brackets the error that it reached.
+
+| Kind | Model | States | `BDF` | `Kvaerno5` | `Rodas5P` | `Tsit5` |
+|---|---|---:|---:|---:|---:|---:|
+| Small and stiff | `robertson`, a chemical reaction | 3 | 0.53 (6e‑8) | 0.64 (1e‑8) | 0.81 (4e‑9) | – |
+|  | `drug`, a drug that binds its target, 14 doses | 5 | 1.4 (1e‑7) | 2.4 (1e‑7) | 2.5 (1e‑8) | 8.5 (5e‑8) |
+|  | `boehm`, cell signalling | 8 | 0.27 (9e‑10) | 0.53 (9e‑10) | 0.45 (5e‑11) | – |
+|  | `astrochem`, chemistry between the stars | 14 | 0.55 (5e‑8) | 1.5 (5e‑8) | 1.3 (1e‑9) | – |
+|  | `pollution`, chemistry of the air | 20 | 0.4 (1e‑8) | 1.4 (1e‑8) | 0.93 (3e‑10) | – |
+| Reaction network | `egfr`, cell signalling | 356 | 3.9 (2e‑9) | 59.6 (2e‑9) | 132 (2e‑10) | 3.4 (4e‑10) |
+|  | `bcr`, cell signalling | 1,122 | 7,183 (3e‑8) | 29,330 (2e‑8) | – | – |
+| Line or grid | `akzo`, a drug that enters tissue | 401 | 15.7 (9e‑8) | 84.3 (9e‑8) | 74.9 (5e‑9) | – |
+|  | `nerve`, a signal along a nerve | 4,000 | 346 (2e‑7) | 1,650 (2e‑7) | 1,681 (5e‑8) | – |
+|  | `cahn_hilliard`, a mixture that separates | 4,096 | 630 (1e‑8) | 3,521 (1e‑8) | 11,040 (2e‑9) | – |
+|  | `brusselator`, a reaction that spreads | 8,192 | 152 (1e‑7) | 1,766 (4e‑8) | 3,749 (4e‑8) | – |
+| Every state acts on every other | `coagulation`, particles that stick together | 500 | 49.7 (3e‑9) | 312 (3e‑9) | 514 (2e‑10) | 27.9 (3e‑9) |
+| With constraints (DAE) | `amplifier`, an electronic circuit | 8 | 5 (1e‑9) | 58.5 (2e‑9) | 42.8 (2e‑9) | – |
+|  | `foodweb`, predators and prey on a grid | 5,000 | 319 (1e‑9) | 596 (5e‑10) | 634 (9e‑11) | – |
+| Not stiff | `lotka_volterra`, predators and prey | 2 | 1.8 (6e‑6) | 2.8 (6e‑6) | 2.6 (1e‑6) | 0.6 (8e‑8) |
+|  | `pleiades`, seven stars | 28 | 3.4 (3e‑5) | 9.2 (8e‑6) | 8.5 (2e‑6) | 0.46 (2e‑7) |
+|  | `lorenz96`, a simple model of weather | 1,000 | 5.9 (8e‑7) | 64 (7e‑7) | 60.6 (6e‑8) | 1 (3e‑8) |
+
+What this shows:
+
+- **`BDF` is a good default.** It had the shortest time on all models here that are not listed as "not stiff", except `egfr` and `coagulation`, where `Tsit5` was faster.
+- **`Tsit5` was the fastest on all three models that are not stiff**, and it also had the smallest errors there.
+- **`Tsit5` can suit a large model too.** On `egfr` and `coagulation` it needed less time than `BDF`, so it is worth a try on reaction networks and on models where every state acts on every other.
+- **`Rodas5P` often reached a much smaller error than the others**, so part of its longer time paid for accuracy that `BDF` did not give. The table therefore cannot say which of the two is faster at a loose tolerance.
+
+How to read the numbers:
+
+- Every method was run at `rtol` 1e-9 and 1e-10. The table has the time at the smallest error that all methods for that model reached. If a method was more accurate than that in both runs, or faster in its more accurate one, the table has that run. **At the default `rtol` of 1e-6 the order can differ.**
+- The error is the largest at any saved time. At each time it is the root mean square over the states of the error relative to the state.
+- The time to compile the model is not included. The other settings are the defaults.
+- "–" was not timed. Methods that are not in the table were not timed either, and there is no comparison yet for solves with many events.
+- Measured on 31 December 2026 with commit `8125b0e`, on one core of an Apple M1 Pro. Your computer and your model will give other numbers.
 
 ## All methods
 
