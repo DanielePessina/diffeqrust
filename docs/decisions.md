@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: Python work of a batch
+
+Trials on an M1 Pro, 8 threads, median of 10 calls.
+
+| Decision | | Why |
+|---|---|---|
+| `solve_many` works out the schedules, the event times and the error texts of all solves together, as arrays, and no longer one solve after another | | 10,000 solves with two doses each take 104 instead of 224 ms. 10,000 that all fail after 20 steps take 27 instead of 280 ms. No result and no text changes |
+| Failed solves are looked at in groups of about a million numbers: `MOST_CHECKED` | | the values of a large Jacobian for 10,000 solves would not fit into memory |
+| A list that is wrong goes the old way, one solve after another | | that way knows which solve is wrong, and explains it |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |

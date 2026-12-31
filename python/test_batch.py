@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Model
+from diffeqrust import BDF, Event, Model, Rodas5P, SolveError, add, balance, model
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand
@@ -68,6 +68,53 @@ def test_a_failed_solve_leaves_the_others():
     np.testing.assert_allclose(r.y["x"][[0, 3]], [[1, 1 / 0.96, 1 / 0.8], [1, 1 / 1.4, 1 / 3]], rtol=1e-4)
     np.testing.assert_allclose(r.y["x"][1, :2], [1, 1 / 0.6], rtol=1e-4)
     assert np.isnan(r.y["x"][1, 2]) and 0.99 < r.t_end[1] < 1.01 and "at t = " in r.error[1] and "dx/dt is nan" in r.error[2]
+
+
+def one_by_one(m, t, p, plans, r, **extra):
+    """Every solve of the batch `r` is what `solve` gives alone, also the text of its error."""
+    for i, plan in enumerate(plans):
+        own = {name: values[i] for name, values in p.items()}
+        try:
+            one = m.solve(t, own, schedule=plan, **extra)
+        except SolveError as e:
+            assert r.error[i] == str(e) and not r.ok[i]
+            continue
+        assert r.ok[i] and r.error[i] is None
+        np.testing.assert_array_equal(r.y["x"][i], one.y["x"])
+        for name, times in one.event_times.items():
+            np.testing.assert_array_equal(r.event_times[name][i], times)
+
+
+@pytest.mark.parametrize("together", [1, 2**20])
+def test_failed_solves_and_schedules_of_their_own(monkeypatch, together):
+    """Solves that fail in different ways between others that work, with schedules of any length, shared or not, as lists or arrays."""
+    monkeypatch.setattr(model, "MOST_CHECKED", together)
+    m = Model(lambda t, y, p: {"x": np.where(y.x > 2, p.a * y.x**2, p.b * y.x) + np.sqrt(p.c), "z": balance(y.z, 2 * y.x)}, {"x": 1.0, "z": 2.0}, {"a": 0.0, "b": -1.0, "c": 0.0, "late": 0.0}, events={
+        "dose": Event(add("x"), delay=lambda p: p.late), "half": Event(lambda t, y, p: {"x": y.x / 2}), "low": Event(when=lambda t, y, p: y.x - 0.5)})
+    p = {"a": [0.0, 1.0, np.nan, 0.0, np.nan, 1.0, 0.0, 0.0], "b": [-1.0] * 8, "c": [0.0, 0.0, 0.0, -1.0, 0.0, 0.0, np.inf, 0.0], "late": [0.0, 0.5, 0.0, 0.0, 0.25, 0.0, 0.0, 1.0]}
+    shared = {"dose": [(1.0, 2.0), (0.5, 1.0), (1.0, 3.0)], "half": [1.0]}
+    plans = [shared, {"dose": [(0.0, 4.0)]}, {"dose": ((0.5, 5.0),)}, {}, shared, {"half": [0.1, 0.2]}, {"half": []}, {"dose": [(9.0, 1.0), (0.5, 1.0)]}]
+    for some in (plans, plans[:7] + [{"dose": np.array([[0.5, 1.0]])}]):
+        r = m.solve_many([0, 1, 2], p, schedule=some)
+        assert r.ok.tolist() == [True, False, False, False, False, True, False, True]
+        one_by_one(m, [0, 1, 2], p, some, r)
+    assert "the derivative of dx/dt with respect to x is nan" in r.error[2] and r.error[3].endswith("(at t = 0)\n  dx/dt is nan")
+
+
+@pytest.mark.parametrize("solver", [BDF(), Rodas5P()])
+def test_failed_solves_with_sensitivities(solver):
+    # The slope of `sqrt(k)` is infinite at 0, that of `|k|^1.5` only its own.
+    m = Model(lambda t, y, p: {"x": p.a * y.x**2 + np.sqrt(p.k) + y.x**1.5}, {"x": 0.0}, {"a": 1.0, "k": 1.0})
+    p = {"a": [1.0, np.nan, 1.0], "k": [1.0, 1.0, 0.0]}
+    r = m.solve_many([0, 0.1], p, solver=solver, sensitivities=True)
+    assert not r.ok[1] and not r.ok[2] and "with respect to k is inf" in r.error[2]
+    one_by_one(m, [0, 0.1], p, [{}] * 3, r, solver=solver, sensitivities=True)
+
+
+def test_the_first_wrong_schedule_is_explained():
+    for wrong, message in [([(1.0,)], "pairs"), ([1.0, 2.0], "pairs"), ([(np.nan, 1.0)], "not finite"), ([(-5.0, 1.0)], "'dose' at t = -4.75 is before the start at t = 0"), ([("x", 1.0)], "pairs")]:
+        with pytest.raises(ValueError, match=message):
+            DRUG.solve_many(T, GIVEN, schedule=[{}, {"dose": wrong}, {"dose": [(-7.0, 2.0)]}])
 
 
 def test_events_with_a_condition_and_a_stop():

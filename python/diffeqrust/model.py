@@ -1,6 +1,7 @@
 """`Model`: a Python function, prepared once and solved many times."""
 import threading
 from functools import cached_property
+from itertools import chain
 from typing import NamedTuple
 
 import numpy as np
@@ -18,6 +19,8 @@ from .task import Directions, Task
 
 
 _NO_NUMBERS = np.empty(0, np.uint64)
+MOST_NAMED = 10  # An error names so many numbers that are not finite.
+MOST_CHECKED = 2**20  # Failed solves are looked at together, up to about this many numbers.
 
 
 class _Raw(NamedTuple):
@@ -325,8 +328,7 @@ class Model:
                                   *a(task.counts.astype(np.uint64), task.at, saved, ends, counters, codes, numbers))
         self._after_a_trap()
         n_y = len(self._y)
-        errors = [_core.reason(code, last, bool(self.balanced) and np.isfinite(state[n_y:]).all()) + self._diagnose(last, state, row, columns, not record, curved) if _core.failed(code) else None
-                  for code, last, state, row in zip(codes, ends, y, task.p)]
+        errors = self._errors(codes, ends, y, task.p, columns, not record, curved)
         recorded = Recorded(self, task, wanted, columns, kept, numbers, saved) if record else None
         return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum())), kept, recorded)
 
@@ -377,12 +379,23 @@ class Model:
         # When each event happened, for each solve.
         times = Parts()
         if self.events:
-            parts = list(zip(*(np.split(v, np.cumsum(raw.counters[:-1, 7])) for v in (raw.which, raw.when))))
-            times = Parts({name: pick([when[which == i] for which, when in parts]) for i, name in enumerate(self.events)})
+            times = Parts({name: pick(each) for name, each in self._event_times(raw).items()})
         plain = lambda value: value.item() if isinstance(value, np.generic) else value
         stats = {name: plain(pick(raw.counters[:, k])) for name, k in _core.COUNTERS.items()}
         return Solution(task.at[0], self.shape.arrange(pick(y)), outputs, sensitivities, times, plain(pick(~_core.failed(raw.codes))), pick(raw.errors),
                         plain(pick(raw.codes == _core.STOPPED)), plain(pick(raw.ends)), self.shape.arrange(pick(raw.y_end)), stats, Past(self, task, many, raw.recorded))
+
+    def _event_times(self, raw):
+        """When each event happened: for its name, an array for each solve."""
+        solves = len(raw.codes)
+        if solves == 1:
+            return {name: [raw.when[raw.which == i]] for i, name in enumerate(self.events)}
+        # One number for each event and solve. In the order of these, the times of each stand together.
+        number = raw.which.astype(np.int64) * solves + np.repeat(np.arange(solves), raw.counters[:, 7])
+        order = np.argsort(number, kind="stable")
+        when, ends = raw.when[order], np.searchsorted(number[order], np.arange(len(self.events) * solves + 1)).tolist()
+        each = [when[a:b] for a, b in zip(ends, ends[1:])]
+        return {name: each[i * solves:(i + 1) * solves] for i, name in enumerate(self.events)}
 
     def _by_parameter(self, shape, columns, wanted):
         """Columns for the user, see `Sensitivities`. Their last axes are the numbers in `shape` and the columns. Along
@@ -492,7 +505,30 @@ class Model:
 
     def _schedules(self, plans):
         """For each event in the dictionaries `plans`, its schedule in each: arrays with a row of time and amount for each."""
-        return {name: [self._schedule(name, plan.get(name, ())) for plan in plans] for name in dict.fromkeys(name for plan in plans for name in plan)}
+        if len(plans) == 1:
+            return {name: [self._schedule(name, plan)] for name, plan in plans[0].items()}
+        place = {}  # Solves that share a dictionary share its schedule.
+        which = [place.setdefault(id(plan), len(place)) for plan in plans]
+        own = list({id(plan): plan for plan in plans}.values())
+        found = {}
+        for name in dict.fromkeys(name for plan in own for name in plan):
+            each = self._schedules_of(name, [plan.get(name, ()) for plan in own])
+            found[name] = [each[k] for k in which]
+        return found
+
+    def _schedules_of(self, name, plans):
+        """As `_schedule` for each of `plans`, but all lists become one array at once, which is much faster for many."""
+        wide = self._takes_amount(name)
+        if len(plans) > 1 and all(type(plan) in (list, tuple) for plan in plans):
+            try:
+                rows = np.array(list(chain.from_iterable(plans)), dtype=np.float64)
+            except (ValueError, TypeError):
+                rows = np.empty(0)
+            if rows.size and rows.shape[1:] == (2,) * wide and np.all(np.isfinite(rows)):
+                rows = rows if wide else np.column_stack([rows, np.zeros(len(rows))])
+                ends = np.cumsum([0, *map(len, plans)]).tolist()
+                return [rows[a:b] for a, b in zip(ends, ends[1:])]
+        return [self._schedule(name, plan) for plan in plans]  # Also if something is wrong: this explains it.
 
     def _schedule(self, name, plan):
         wide = self._takes_amount(name)
@@ -526,11 +562,14 @@ class Model:
             delay = self._delay(name, p)
             if not np.all(np.isfinite(delay)):
                 raise ValueError(f"a delay of event {name!r} is not finite")
-            for k, plan in enumerate(schedules[name]):
-                own = plan[:, 0] + delay[k]
-                if early := own[np.isfinite(own) & (way[k] * (own - t0[k]) < 0)].tolist():
-                    raise ValueError(f"event {name!r} at t = {early[0]:g} is before the start at t = {t0[k]:g}")
-                rows.append(np.column_stack([own, np.full(len(plan), i), plan[:, 1], np.full(len(plan), k), *columns.of_rows(name, len(plan))]))
+            sizes = np.array([len(plan) for plan in schedules[name]])
+            k, plan = np.repeat(np.arange(len(p)), sizes), np.concatenate(schedules[name])
+            own = plan[:, 0] + delay[k]
+            if (early := np.flatnonzero(np.isfinite(own) & (way[k] * (own - t0[k]) < 0))).size:
+                raise ValueError(f"event {name!r} at t = {own[early[0]]:g} is before the start at t = {t0[k[early[0]]]:g}")
+            row = np.arange(len(k)) - np.repeat(np.cumsum(sizes) - sizes, sizes)  # Its place in the schedule of its solve.
+            by = [np.array(numbers, int)[row] for numbers in columns.of_rows(name, sizes.max())]
+            rows.append(np.column_stack([own, np.full(len(k), i), plan[:, 1], k, *by]))
         all = np.concatenate(rows)
         own = all[:, 3].astype(int)
         all = all[np.isfinite(all[:, 0]) & (way[own] * (t1[own] - all[:, 0]) > 0)]  # JAX gives times that are infinite to those not used.
@@ -567,41 +606,70 @@ class Model:
             self._ready.handle.add_curves(self)
         return self._ready.handle
 
+    def _errors(self, codes, ends, y, p, wanted, with_columns, with_curves):
+        """For each solve why it failed, or None."""
+        errors, failed = [None] * len(codes), np.flatnonzero(_core.failed(codes))
+        together = max(MOST_CHECKED // (len(self._inputs) + len(self.f.by_y.pattern[1])), 1)
+        for begin in range(0, len(failed), together):
+            some = failed[begin:begin + together]
+            named = self._diagnose(ends[some], y[some], p[some], wanted, with_columns, with_curves)
+            for i, text in zip(some.tolist(), named):
+                errors[i] = _core.reason(codes[i], ends[i], bool(self.balanced) and np.isfinite(y[i, len(self._y):]).all()) + text
+        return errors
+
     def _diagnose(self, t, y, p, wanted, with_columns=True, with_curves=False):
-        """Names equations and derivatives that are not finite."""
-        y, columns_of_y = y[:len(self._y)], y[len(self._y):]
-        states = [*self._states, *(f"integral {i + 1} in outputs" for i in range(len(self._y) - len(self._states)))]
-        names = [f"the balance of {s}" if s in self.balanced else f"d{s}/dt" for s in self._states] + [f"the rate of {s}" for s in states[len(self._states):]]
-        bad = [f"{names[i]} is {v}" for i, v in enumerate(self.f(t, y, p)) if not np.isfinite(v)]
-        starts, rows = self.f.by_y.pattern
-        columns = np.repeat(np.arange(len(names)), np.diff(starts.astype(np.int64)))
-        bad += [f"the derivative of {names[int(r)]} with respect to {states[c]} is {v}"
-                for r, c, v in zip(rows, columns, self.f.by_y(t, y, p)) if not np.isfinite(v)]
+        """Names equations and derivatives that are not finite. Has a row, and returns a text, for each failed solve."""
+        n, names, states = len(self._y), self._names_of_rates(), self._names_of_states()
+        x = self._inputs_for(p)
+        x[:, 0], x[:, 1:1 + n] = t, y[:, :n]
+        self._set_flags(x)
+        bad = [[] for _ in x]
+        _name_bad(bad, self.f.code(x), lambda i: names[i])
+        rows, columns = _entries_of(self.f.by_y)
+        _name_bad(bad, self.f.by_y.code(x)[:, :len(rows)], lambda e: f"the derivative of {names[rows[e]]} with respect to {states[columns[e]]}")
         if wanted.count and with_columns:
-            by = [f"along direction {j}" for j in range(wanted.count)] if wanted.along else [f"by {list(self._parameters)[int(j)]}" for j in wanted.arrays[1]]
-            bad += [f"the derivative of {states[i % y.size]} {by[i // y.size]} is {v}"
-                    for i, v in enumerate(columns_of_y) if not np.isfinite(v)]
-            starts, rows = self.f.by_p.pattern
-            columns = np.repeat(np.arange(len(self._parameters)), np.diff(starts.astype(np.int64)))
-            bad += [f"the derivative of {names[int(r)]} with respect to {list(self._parameters)[c]} is {v}"
-                    for r, c, v in zip(rows, columns, self.f.by_p(t, y, p)) if not np.isfinite(v)]
-        if with_curves and not bad:
-            x = np.concatenate([self._pack(t, y, p, 0.0), np.ones(len(names) + 1)])
-            rows = {int(r) for f in (self._curve.by_y, self._curve.by_p) for r, v in zip(f.pattern[1], f.code(x)) if not np.isfinite(v)}
-            bad += [f"a second derivative of {names[r]} is not finite. Rosenbrock methods need it here; others, such as BDF, do not" for r in sorted(rows)]
-        return "".join(f"\n  {b}" for b in bad[:10])
+            parameters = list(self._parameters)
+            by = [f"along direction {j}" for j in range(wanted.count)] if wanted.along else [f"by {parameters[int(j)]}" for j in wanted.arrays[1]]
+            _name_bad(bad, y[:, n:], lambda i: f"the derivative of {states[i % n]} {by[i // n]}")
+            rows_p, columns_p = _entries_of(self.f.by_p)
+            _name_bad(bad, self.f.by_p.code(x)[:, :len(rows_p)], lambda e: f"the derivative of {names[rows_p[e]]} with respect to {parameters[columns_p[e]]}")
+        if with_curves:
+            self._name_bad_curves(bad, x, names)
+        return ["".join(f"\n  {b}" for b in own) for own in bad]
+
+    def _name_bad_curves(self, bad, x, names):
+        """The same for second derivatives, where nothing else was found."""
+        more = np.concatenate([x, np.ones((len(x), len(names) + 1))], axis=1)
+        found = [(f.pattern[1].astype(int), ~np.isfinite(f.code(more))) for f in (self._curve.by_y, self._curve.by_p)]
+        for i, own in enumerate(bad):
+            if not own:
+                rows = {r for all, wrong in found for r in all[wrong[i, :len(all)]].tolist()}
+                own += [f"a second derivative of {names[r]} is not finite. Rosenbrock methods need it here; others, such as BDF, do not" for r in sorted(rows)[:MOST_NAMED]]
+
+    def _names_of_states(self):
+        """Also of the integrals in `outputs`, which stand behind those that the user knows."""
+        return [*self._states, *(f"integral {i + 1} in outputs" for i in range(len(self._y) - len(self._states)))]
+
+    def _names_of_rates(self):
+        own = len(self._states)
+        return [f"the balance of {s}" if s in self.balanced else f"d{s}/dt" for s in self._states] + [f"the rate of {s}" for s in self._names_of_states()[own:]]
 
     def _pack(self, t, y, p, amount):
         """The input of all functions, with the flags as the comparisons are at this point."""
         m = self._at_equal.size
         x = np.concatenate([[t], self._state(y), self._values(p), np.zeros(m), [amount]])
-        for _ in range(m + 1 if m else 0):  # A comparison can depend on another switch.
-            g = self.conditions.code(x)[:m]
-            holds = (g > 0) | ((g == 0) & (self._at_equal != 0))
-            if np.array_equal(holds, x[-m - 1:-1]):
-                break
-            x[-m - 1:-1] = holds
+        self._set_flags(x[None])
         return x
+
+    def _set_flags(self, x):
+        """Sets the flags in each row of inputs as the comparisons are there."""
+        m = self._at_equal.size
+        for _ in range(m + 1 if m else 0):  # A comparison can depend on another switch.
+            g = self.conditions.code(x)[:, :m]
+            holds = (g > 0) | ((g == 0) & (self._at_equal != 0))
+            if np.array_equal(holds, x[:, -m - 1:-1]):
+                break
+            x[:, -m - 1:-1] = holds
 
     def _state(self, y):
         """One state as a row, with the integrals behind it. If `y` does not have them, they are 0. Other solvers only know rows, also of a matrix."""
@@ -668,6 +736,19 @@ class _Handle:
     def __del__(self):
         if getattr(self, "number", 0):
             _core.lib.bde_model_free(self.number)
+
+
+def _entries_of(matrix):
+    """The row and the column of each entry."""
+    starts, rows = (a.astype(np.int64) for a in matrix.pattern)
+    return rows, np.repeat(np.arange(len(starts) - 1), np.diff(starts))
+
+
+def _name_bad(bad, values, name):
+    """Adds to the list of each solve which of its `values` are not finite, up to `MOST_NAMED`."""
+    wrong = ~np.isfinite(values)
+    for i in np.flatnonzero(wrong.any(axis=1)).tolist():
+        bad[i] += [f"{name(k)} is {values[i, k]}" for k in np.flatnonzero(wrong[i])[:MOST_NAMED - len(bad[i])].tolist()]
 
 
 def _checked_events(events):

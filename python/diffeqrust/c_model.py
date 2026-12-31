@@ -100,7 +100,7 @@ class CModel(Model):
 
     def _diagnose(self, t, y, p, wanted, with_columns=True, with_curves=False):
         """Names the equations that are not finite."""
-        return "".join(f"\n  d{name}/dt is {v}" for name, v in list(zip(self._states, self.f(t, y[:len(self._y)], p))) if not np.isfinite(v))
+        return ["".join(f"\n  d{name}/dt is {v}" for name, v in zip(self._states, self.f(*one)) if not np.isfinite(v)) for one in zip(t, y[:, :len(self._y)], p)]
 
 
 def _pattern(matrix, size, what, always=()):
