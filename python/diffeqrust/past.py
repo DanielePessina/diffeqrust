@@ -30,18 +30,24 @@ class Past:
         return Sensitivities(*(None if tree is None else last(tree) for tree in found.sensitivities))
 
     def backward(self, y, outputs):
-        if self._recorded is None:
-            raise ValueError("backward needs a solve that remembers its steps: solve(..., record=True)")
         model, lead = self._model, self._task.at.shape if self._many else self._task.at.shape[1:]
         if outputs is not None and model.outputs is None:
             raise ValueError("the model has no outputs")
-        weights = [None if given is None else shape.table(given, lead, what).reshape(*self._task.at.shape, shape.size)
+        weights = [None if given is None else shape.table(given, lead, what).reshape(1, *self._task.at.shape, shape.size)
                    for given, shape, what in ((y, model.shape, "y"), (outputs, getattr(model, "_o_shape", None), "outputs"))]
-        ((by_p, by_start, by_schedule, fine),) = self._recorded.back(*(w if w is None else w[None] for w in weights))
-        if not self._many and not fine[0]:
+        return self.backward_all(*weights)[0]
+
+    def backward_all(self, y, outputs):
+        """The `Gradient` of each of some numbers, all at once on all cores. The weights are as for `Recorded.back`."""
+        if self._recorded is None:
+            raise ValueError("backward needs a solve that remembers its steps: solve(..., record=True)")
+        found = self._recorded.back(y, outputs)
+        if not self._many and not all(fine[0] for *_, fine in found):
             raise _core.SolveError("the way back found no number: a condition may only touch zero, an event that moves with a parameter may turn a switch just after it, a weight is not finite, "
                                    "or a second derivative of the model is not finite, which only Rosenbrock methods need")
-        return Gradient(model._p_shape.arrange(self._pick(by_p)), model.shape.arrange(self._pick(by_start)), Parts({name: self._pick(rows) for name, rows in by_schedule.items()}))
+        parameters, start = self._model._p_shape.arrange, self._model.shape.arrange
+        return [Gradient(parameters(self._pick(by_p)), start(self._pick(by_start)), Parts({name: self._pick(rows) for name, rows in by_schedule.items()}))
+                for by_p, by_start, by_schedule, _ in found]
 
 
 class Recorded:
