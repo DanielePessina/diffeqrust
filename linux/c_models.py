@@ -1,5 +1,5 @@
 """`Model.from_c` with several compilers and flags: the time of one call of f, and of a Tsit5 solve with its error."""
-import ctypes, os, sys, tempfile, time
+import ctypes, hashlib, os, sys, tempfile, time
 from pathlib import Path
 from models_ import *
 import diffeqrust as d
@@ -19,13 +19,14 @@ MODELS = {
         dy[0] = dy[1]; dy[N - 1] = dy[N - 2]; }""", 1 + np.sin(np.linspace(0, 6, 1000)), [1.0, 300.0, 5.0]),
     "small, pow": ("""for (int i = 0; i < 20; i++) { double h = pow(y[i], p[2]); dy[i] = p[0] * h / (1 + h) - p[1] * y[i] + .1 * y[(i + 1) % 20]; } }""", np.linspace(.1, 2, 20), [1.0, .5, 2.5]),
 }
-WAYS = ["gcc", "clang", "gcc -fno-math-errno", "gcc -fno-math-errno -fno-trapping-math", "gcc -ffast-math", "clang -fno-math-errno", "clang -fno-math-errno -fveclib=libmvec", "clang -fno-math-errno -ffp-contract=fast"]
+WAYS = ["gcc", "clang", "gcc -fno-math-errno", "clang -fno-math-errno", "gcc -ffast-math", "clang -fno-math-errno -fveclib=libmvec", "clang -ffast-math -fveclib=libmvec"]
+OLD = ["gcc", "clang", "gcc -fno-math-errno", "gcc -fno-math-errno -fno-trapping-math", "gcc -ffast-math", "clang -fno-math-errno", "clang -fno-math-errno -fveclib=libmvec", "clang -fno-math-errno -ffp-contract=fast"]
 if len(sys.argv) > 1:  # The mathematics library behind the source, where the linker finds what the source needs.
     import diffeqrust.c_model as c_model, subprocess as sp
-    run = sp.run
-    c_model.subprocess = type("S", (), {"run": staticmethod(lambda command, **k: run([*command, "-Wl,--no-as-needed", "-lmvec", "-lm"] if "-shared" in command else command, **k))})
+    original = sp.run
+    c_model.subprocess = type("S", (), {"run": staticmethod(lambda command, **k: original([*command, "-Wl,--no-as-needed", "-lmvec", "-lm"] if "-shared" in command else command, **k))})
 if sys.platform != "linux": WAYS = ["clang", "clang -fno-math-errno -fveclib=Darwin_libsystem_m"]
-print("## Model.from_c: f in us / Tsit5 solve in ms (its error)\n\n| Compiler | " + " | ".join(MODELS) + " |\n|---|" + "---:|" * len(MODELS))
+print("## Model.from_c: f in us / Tsit5 solve in ms (its error, and a sign for all its bits)\n\n| Compiler | " + " | ".join(MODELS) + " |\n|---|" + "---:|" * len(MODELS))
 best = lambda f, n: min((lambda q: (f(), time.perf_counter() - q)[1])(time.perf_counter()) for _ in range(n))
 exact = {}
 for way in WAYS:
@@ -40,6 +41,6 @@ for way in WAYS:
             t = np.linspace(0, 1, 5)
             if name not in exact: exact[name] = m.solve(t, solver=d.Tsit5(rtol=1e-11, atol=1e-11)).y
             go = lambda: m.solve(t, solver=d.Tsit5(rtol=1e-6, atol=1e-6))
-            row.append(f"{1e6 * f:.3g} / {1e3 * best(go, 5):.3g} ({abs(go().y - exact[name]).max():.0e})")
+            row.append(f"{1e6 * f:.3g} / {1e3 * best(go, 5):.3g} ({abs(go().y - exact[name]).max():.0e}, {hashlib.sha256(go().y.tobytes()).hexdigest()[:4]})")
         except Exception as e: row.append(repr(e)[-150:].replace("\n", " ").replace("|", "/"))
     print(f"| {way} | " + " | ".join(row) + " |", flush=True)

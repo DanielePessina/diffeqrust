@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [threads, threads-again, profile, code]
+        what: [code]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -47,6 +47,5 @@ jobs:
       - if: matrix.what == 'code'
         run: |
           grep -m1 "model name" /proc/cpuinfo; gcc --version | head -1; clang --version | head -1; rustc --version
-          env/bin/python linux/levels.py | tee -a "$GITHUB_STEP_SUMMARY"
           env/bin/python linux/c_models.py | tee -a "$GITHUB_STEP_SUMMARY"
           env/bin/python linux/c_models.py linked | tee -a "$GITHUB_STEP_SUMMARY"
