@@ -1,13 +1,26 @@
 [project]
 name = "diffeqrust"
 version = "0.0.1"
-description = "ODE solvers written in Rust"
+description = "Fast solver for stiff ODEs and DAEs, written in Rust with Python bindings: events, batches and exact sensitivities"
 readme = "README.md"
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"
 # The lowest versions here and below are those that the tests were run with.
 dependencies = ["numpy>=1.26", "symengine>=0.16", "llvmlite>=0.50"]
-classifiers = ["Operating System :: MacOS :: MacOS X", "Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
+keywords = ["ode", "dae", "ode-solver", "differential-equations", "stiff", "bdf", "runge-kutta", "sensitivity-analysis", "events", "jax", "pytorch", "rust"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.urls]
+Documentation = "https://danielepessina.github.io/diffeqrust/"
+Source = "https://github.com/DanielePessina/diffeqrust"
+Issues = "https://github.com/DanielePessina/diffeqrust/issues"
 
 [project.optional-dependencies]
 jax = ["jax>=0.7"]
@@ -27,6 +40,16 @@ build-backend = "hatchling.build"
 artifacts = ["*.dylib", "*.so"]
 
 [tool.hatch.build.targets.wheel.hooks.custom]
+
+# `.github/workflows/release.yml` makes the wheels for PyPI. The library does not depend on the version of Python, so one is enough.
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+test-command = "python {project}/python/tests/installed.py"
+
+[tool.cibuildwheel.linux]
+before-all = "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal"
+environment = { PATH = "$HOME/.cargo/bin:$PATH" }
 
 # The library contains coefficient tables that were borrowed under some of these licences.
 [tool.hatch.build.targets.wheel.force-include]

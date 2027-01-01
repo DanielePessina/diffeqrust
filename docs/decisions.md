@@ -2,6 +2,18 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: wheels for PyPI
+
+Nothing is published yet. Until the first release, the guides and `python/README.md` install from GitHub. They change to `pip install diffeqrust` with it.
+
+| Decision | | Why |
+|---|---|---|
+| The name on PyPI is `diffeqrust`, and the first release is 0.1.0. Decided by Daniele | | it says what the package is, and the repository and the site have it already. `diffeqr`, for R, is close, but another language |
+| Wheels for macOS on Apple silicon, and for Linux on x86-64 and Arm | | users then need neither Rust nor a C compiler |
+| The wheel for x86-64 is for `x86-64-v3` | | without these instructions the solver is several times slower. An older processor gets an error at import that says how to compile it there |
+| No source package | | the Rust code is outside `python/`, which a source package cannot reach. Where there is no wheel, the install from GitHub compiles it |
+| A tag `v...` publishes, by PyPI's trusted publishing | | no token has to be kept |
+
 ## 1 January 2027: one `atol` in Rust
 
 | Decision | | Why |

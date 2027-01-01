@@ -1,16 +1,16 @@
 /// What is around the text of a page: the bar at the top, the menu of the section, and the links to other pages.
 namespace site
 
-/// What a search engine shows below the title.
-priv const ABOUT: str = "An ODE solver for Python, written in Rust: stiff models, events and discontinuities, constraints, many solves at once, and exact derivatives."
+/// What a search engine shows below the title of the front page, and of a page that does not begin with a sentence.
+const ABOUT: str = "An ODE and DAE solver with Python bindings, written in Rust: stiff models, events and discontinuities, constraints, many solves at once, and exact derivatives."
 
 /// Runs before anything is drawn, so that a page never flashes in the wrong colours.
 priv const THEME: str = "document.documentElement.dataset.theme=localStorage.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')"
 
-/// `name` is empty for the front page.
-fn page(name: str, body: str) -> str {
+/// `name` is empty for the front page. `about` is what a search engine shows below the title.
+fn page(name: str, about: str, body: str) -> str {
     let home = name.is_empty()
-    let title = if home { "diffeqrust" } else { "${without_tags(between(body, "<h1", "</h1>") ?? "").split(">")[1]} – diffeqrust" }
+    let title = if home { "diffeqrust: stiff ODE and DAE solver for Python, written in Rust" } else { "${without_tags(between(body, "<h1", "</h1>") ?? "").split(">")[1]} – diffeqrust" }
     let links = contents(body)
     let menu = section_menu(name)
     let side = if menu.is_empty() { "" } else { "<nav class=\"side\" aria-label=\"Pages\">$menu</nav>\n<details class=\"folded\"><summary>All pages of this section</summary><nav aria-label=\"Pages\">$menu</nav></details>\n" }
@@ -23,7 +23,8 @@ fn page(name: str, body: str) -> str {
     <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width">
-    <meta name="description" content="$ABOUT">
+    <meta name="description" content="${escaped(about)}">
+    <link rel="canonical" href="${address(name)}">
     <link rel="icon" href="assets/icon.svg">
     <title>$title</title>
     <script>$THEME</script>
