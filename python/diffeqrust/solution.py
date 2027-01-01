@@ -19,7 +19,7 @@ class Gradient(NamedTuple):
     """The derivatives of one number, such as a misfit, that `Solution.backward` finds. For many solves, each has its own.
 
     parameters  By each parameter, arranged as in the model. A start that the model works out from parameters counts here too.
-    start       By each number of the first state.
+    start       By each number of the first state. With `steady(...)`, by each parameter given there, arranged as in the model.
     schedule    By each number in the schedule of each event, with the same rows. For many solves, a list with one for each.
     """
     parameters: object

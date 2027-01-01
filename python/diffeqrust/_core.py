@@ -94,7 +94,7 @@ lib.bde_model_jumps.restype = None
 lib.bde_last_trap_code.restype = ctypes.c_int32
 lib.bde_last_trap_msg.restype = ctypes.c_char_p
 
-STOPPED = 8
+TOO_MANY_STEPS, NOT_AT_REST, STOPPED = 2, 5, 8  # A start that is not at rest is a bad input.
 COUNTERS = {"evals": 0, "accepted": 1, "rejected": 2, "jacobians": 3, "factorisations": 4, "condition_changes": 6, "products": 8}  # And their places.
 STIFF_FROM = 9  # And here a time, as the bits of a float: since when `Auto` used its stiff method. NaN: never.
 PLACES = 10

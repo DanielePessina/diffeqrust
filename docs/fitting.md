@@ -60,7 +60,7 @@ k2_first 0.2990111278140509
 k2_second 0.1491594357251699
 ```
 
-- An `Experiment` is one solve: its times, schedule and start, and the parameters that differ. A parameter is a number, or the name of an unknown, such as `"k2_first"`. It starts at its first time, or at `t0`.
+- An `Experiment` is one solve: its times, schedule and start, and the parameters that differ. A parameter is a number, or the name of an unknown, such as `"k2_first"`. It starts at its first time, or at `t0`. Its start can be [at rest](steady-starts.md).
 - A `Simulator` connects the model to the optimiser. One row of numbers `x` goes in, in the order of `sim.names`, and plain arrays come out.
 - With `log10=True`, `x` has the logarithms of the rates. This keeps the rates positive, and suits rates of different size.
 

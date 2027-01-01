@@ -598,3 +598,18 @@ Trials on an M1 Pro, one thread.
 | Python loads `libbde_capi`, and not `libbde` | | two crates built a library of the same name. The functions in it keep theirs |
 | The steps of a Python model are `Notes`, in `compile/notes.py`, and no `Tape` | | a tape is what a solve records for the way back. `lanes.py` became `arithmetic.py`, as lanes are four solves at once |
 | No PyO3 | | nearly all that crosses the border are arrays and addresses of compiled functions, so it would save little |
+
+## 1 January 2027: starts at rest
+
+| Decision | | Why |
+|---|---|---|
+| `start=steady({"dose": 0.0}, t_max=1e6)` | | it stands where a start stands, so it is the same in `solve`, `solve_many`, fits, JAX and PyTorch. A keyword `steady=` would compete with `start` in each of them. A state worked out by a call of its own would be wrong in a fit, where it changes with the unknowns |
+| What `steady` is not given is as in the solve, not the usual value | | in a fit, the unknowns have to be the same before and after |
+| The model runs for the whole `t_max`, and is at rest if nothing changes by more than the tolerance over the last half | | to stop when all rates are small needs a limit in the unit of time of the model, and takes a part that has hardly begun to move for one at rest. The whole run costs little: from 100 to 1e6, nine small models mostly took 5 to 100 steps more. Those at rest changed by at most 0.05 of the tolerance, the others by 10 times and more |
+| 1e6, in the unit of the model | | no number suits all. Too short is an error and never a wrong start |
+| Not Newton's method on `rhs = 0` | | with a total that never changes, as in most networks, that has many solutions and a singular matrix. Derivatives go through the run for the same reason |
+| An explicit method leaves the run to `Kvaerno5` | | its own steps would stay short up to `t_max`. `BDF` needs a tighter tolerance for gradients, and this does not |
+| Equations that read the time see that before the start. The others run from zero | | the times near zero have more digits, which fast models need in their first steps |
+| `g.start` is by the parameters given to `steady` | | they are what was given for the start |
+| A loose tolerance can damp an oscillation that should never end, and then there seems to be a rest: the prey and hunters of Lotka and Volterra, `Kvaerno5` at 1e-4 | *open* | the eigenvalues of the Jacobian would show it, at the price of a full matrix |
+| On the way back, each solve of a batch goes through the shared run by itself | *open* | a fit needs only the sum, so once would do. It is worth it if many experiments share a run |

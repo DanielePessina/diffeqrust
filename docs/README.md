@@ -17,6 +17,7 @@ What it needs: [Install](getting-started.md#install).
 | [Check the accuracy](accuracy.md) | See how large the error is, and set the tolerances |
 | [Events and discontinuities](discontinuities.md) | Let a state or a rate jump, at a given time or at a threshold |
 | [Constraints](constraints.md) | Keep an equation true at all times |
+| [Start at rest](steady-starts.md) | Begin where nothing changes any more, such as before a drug is added |
 | [Large models](large-models.md) | Write a model with hundreds or thousands of states |
 | [Many solves](many-solves.md) | Solve one model for many parameters |
 | [Derivatives](derivatives.md) | See how a result changes with a parameter |

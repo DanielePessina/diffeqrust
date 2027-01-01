@@ -16,6 +16,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 | `events.py`, `solvers.py`, `solution.py` | `Event` and `add`; `BDF` and the others; `Solution` |
 | `cache.py` | compiled code in memory and on disk |
 | `shape.py` | how a dictionary of numbers and arrays becomes one long row, and back |
+| `steady.py` | starts at rest: the runs before the solves, and the derivatives through them |
 | `simulator.py` | plain tables for an optimiser |
 | `jax.py`, `torch.py`, `sbml.py`, `petab.py` | the ways to and from other packages |
 | `_core.py` | calls the library in Rust |
@@ -146,7 +147,8 @@ Outputs are worked out after the solve, at the times asked for. So they do not c
 - With `gradient="auto"`, the default, `value_and_gradient` takes a recorded solve if there are more than 16 columns, 24 with `BDF`, or 48 with an explicit method. If that solve has no way back or takes too many steps, it solves again with columns. A solve that failed for another reason is not tried again.
 - `sim.index` has three arrays, `experiment`, `time` and `name`, each as long as the values. As a data frame: `pandas.DataFrame(sim.index._asdict())`.
 - A solve that fails gives NaN, so that the optimiser turns back. pyPESTO does the same with its own simulator.
-- Not covered: a start in the steady state, which PEtab can ask for.
+- With `start=steady(...)`, the parameters for the run to rest stand behind those of the solve in each row, so an unknown can be in both. Experiments with the same run share it.
+- Not covered: reading a start in the steady state from a PEtab file.
 
 `python/examples/boehm2014_fit.py` fits Boehm's six rates to its 48 measurements with SciPy's `least_squares`, from random starts on several threads. The best of 40 fits is the best one known, with a minus log-likelihood of 138.222. Two found it; 20 ended in another valley at 147.5, so one start is not enough.
 

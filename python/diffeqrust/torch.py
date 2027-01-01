@@ -4,6 +4,7 @@ PyTorch wants of an operation its result, and the way back from the derivatives 
 (https://docs.pytorch.org/docs/stable/notes/extending.html). That is `solve(..., record=True)` and `backward` of a `Solution`, so this
 only passes arrays on. Another framework can be connected in the same way.
 """
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -13,6 +14,7 @@ except ImportError as e:
     raise ImportError('this needs more packages: pip install "diffeqrust[torch]"') from e
 
 from .shape import flat
+from .steady import Steady
 
 
 class Solution(NamedTuple):
@@ -58,6 +60,8 @@ def _run(run, t, given, values, options, record):
     def put(tree):
         if isinstance(tree, _Place):
             return values[tree.at]
+        if isinstance(tree, Steady):
+            return replace(tree, parameters=put(tree.parameters))
         if isinstance(tree, dict):
             return {name: put(part) for name, part in tree.items()}
         return [put(part) for part in tree] if isinstance(tree, list) else tree
@@ -72,6 +76,8 @@ class _Place(NamedTuple):
 
 def _taken(tree, path, tensors):
     """The same tree with a `_Place` for each tensor. These go to `tensors`, by their path. A list with tensors in it becomes one tensor."""
+    if isinstance(tree, Steady):
+        return replace(tree, parameters=_taken(tree.parameters, path, tensors))
     if isinstance(tree, dict):
         return {name: _taken(part, (*path, name), tensors) for name, part in tree.items()}
     if path == ("schedule",) and isinstance(tree, (list, tuple)):  # One for each solve.
