@@ -75,7 +75,7 @@ class JaxModel:
         if at_events not in ("after", "before"):
             raise ValueError(f"at_events is 'after' or 'before', not {at_events!r}")
         model, solver = self._model, checked(solver)
-        model._check_solver(solver)
+        model._checked(solver)
         t_max, shape = None, model.shape
         if isinstance(start, Steady):  # The parameters for the run to rest are then in the place of the first state.
             t_max, shape, start = start.t_max, model._p_shape, start.parameters

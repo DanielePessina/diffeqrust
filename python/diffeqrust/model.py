@@ -258,9 +258,7 @@ class Model:
         """The solves themselves. Returns a `_Raw`. With `record`, `wanted` is what the way back is for."""
         columns, kept = wanted.of_the_solve(self._matters)
         derived = columns.count > 0 or record
-        if derived or self._without_rates:
-            task = task._replace(solver=task.solver.for_all())
-        self._check_solver(task.solver)
+        task = task._replace(solver=self._checked(task.solver, derived))
         first = self._first(task, None if record else columns)
         n = len(self._y) if record else first.shape[1]
         t1, (count, times) = task.t1, task.at.shape
@@ -448,12 +446,12 @@ class Model:
         if unused := [name for i, name in own.items() if i not in given]:
             raise ValueError(f"no balance has {', '.join(map(repr, unused))}, so nothing says what it is")
 
-    def _check_solver(self, solver):
-        """Finds out before the solve what a method cannot do."""
-        solver = solver.for_all() if self._without_rates else solver
-        name = type(solver).__name__
+    def _checked(self, solver, derived=False):
+        """The method that solves it, `derived` if with derivatives. An error if it cannot solve this model."""
+        solver = solver.for_all() if derived or self.balanced else solver
         if self.balanced and isinstance(solver, ONLY_ODES):
-            raise ValueError(f"{name} cannot solve a model with a `balance`; the implicit methods can, but for Rosenbrock23")
+            raise ValueError(f"{type(solver).__name__} cannot solve a model with a `balance`; the implicit methods can, but for Rosenbrock23")
+        return solver
 
     def _tolerances(self, atol):
         """`atol` as one number, and as one for each state. If there are such, the first one does not count."""

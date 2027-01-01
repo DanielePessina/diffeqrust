@@ -50,7 +50,7 @@ pub(crate) const FOR_DAES: [Method; 15] = [
 pub(crate) const EXPLICIT: [Method; 3] = [Method::Bs3, Method::Dopri5, Method::Tsit5];
 
 pub(crate) fn tolerance(tol: f64) -> Options<'static> {
-    Options { rtol: tol, atol: tol, ..Options::default() }
+    Options { rtol: tol, atol: tol.into(), ..Options::default() }
 }
 
 /// The tolerance at which `method` has about the errors that the others have at `tol`. TR-BDF2 is only of order 2.

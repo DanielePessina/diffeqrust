@@ -2,7 +2,7 @@
 
 A tolerance is a promise about one step: the estimated error of that step stays below `atol + rtol |y|`, in the RMS over the states. The error at the end can be larger, because the errors of all steps add up and the model can make them grow. So we measure it.
 
-`atols` in `Options` gives each state its own absolute tolerance. Infinity leaves a state out of the test.
+`atol` is one number, or one for each state. Infinity leaves a state out of the test.
 
 ## Between steps
 
@@ -27,7 +27,7 @@ These numbers are of 30 December 2026, measured with an earlier version of this 
 
 ## The next step size
 
-After each step the methods choose the size of the next one from the error. Rosenbrock and explicit methods use a PI rule, BDF one of its own. Radau5 and the ESDIRK methods use the rule of K. Gustafsson (`LastStep::trend` in `crates/bde/src/solve.rs`): the smaller of what this error allows, and what it allows if the errors go on to change as they did since the last step.
+After each step the methods choose the size of the next one from the error. Rosenbrock and explicit methods use a PI rule, BDF one of its own. Radau5 and the ESDIRK methods use the rule of K. Gustafsson (`LastStep::trend` in `crates/bde/src/stepping/size.rs`): the smaller of what this error allows, and what it allows if the errors go on to change as they did since the last step.
 
 The ESDIRK methods had a PI rule before. This is what the new one changed, as the geometric mean of the six methods. "Work" is the instructions of the processor at equal error, new over old. "Error" is the largest at 20 saved times, as a multiple of the tolerance:
 

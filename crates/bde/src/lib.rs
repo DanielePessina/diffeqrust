@@ -23,7 +23,7 @@ pub use choose::{Method, integrate};
 pub use derivatives::tape::Tape;
 pub use linear::turns::LinearSolver;
 pub use methods::rosenbrock::Stiff;
-pub use options::{Options, Report, Status};
+pub use options::{Atol, Options, Report, Status};
 pub use problem::{Crossing, Pattern, Problem};
 pub use stepping::track::Saves;
 

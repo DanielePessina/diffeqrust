@@ -77,7 +77,7 @@ fn some_reactor(i: usize, dae: bool) -> (Reactor, Vec<f64>) {
 
 #[test]
 fn a_batch_gives_what_single_solves_give_and_a_system_that_fails_leaves_the_others_alone() {
-    let o = Options { rtol: 1e-5, atols: &[1e-8, 1e-10, 1e-8], ..Options::default() };
+    let o = Options { rtol: 1e-5, atol: (&[1e-8, 1e-10, 1e-8]).into(), ..Options::default() };
     for method in ALL {
         for dae in [false, true] {
             let reports = check_batch(method, 8, |i| some_reactor(i, dae), 40.0, o, &[0.0, 0.3, 11.0, 40.0]);
@@ -126,7 +126,7 @@ fn ball(i: usize) -> (Ball, Vec<f64>) {
 #[test]
 fn each_system_of_a_batch_has_its_own_events() {
     for method in ALL {
-        let reports = check_batch(method, 6, ball, 2.5, Options { rtol: 1e-7, atol: 1e-7, ..Options::default() }, &[0.4, 2.0]);
+        let reports = check_batch(method, 6, ball, 2.5, Options { rtol: 1e-7, atol: 1e-7.into(), ..Options::default() }, &[0.4, 2.0]);
         assert!(reports[0].events > reports[4].events);
         assert_eq!(reports[5].status, Status::Stopped);
     }
@@ -215,7 +215,7 @@ fn check_lanes<P: Problem + Send>(
 
 #[test]
 fn lanes_neighbours_do_not_matter_also_when_one_system_fails() {
-    let o = Options { rtol: 1e-6, atol: 1e-10, ..Options::default() };
+    let o = Options { rtol: 1e-6, atol: 1e-10.into(), ..Options::default() };
     for dae in [false, true] {
         let reports = check_lanes(20, |i| some_reactor(i, dae), 40.0, o, &[0.0, 0.3, 11.0, 40.0], 1e-8);
         for (i, r) in reports.iter().enumerate() {
@@ -226,10 +226,10 @@ fn lanes_neighbours_do_not_matter_also_when_one_system_fails() {
 
 #[test]
 fn lanes_events_doses_and_mass_matrices() {
-    let bounces = check_lanes(9, ball, 2.5, Options { rtol: 1e-8, atol: 1e-8, ..Options::default() }, &[0.4, 2.0], 1e-7);
+    let bounces = check_lanes(9, ball, 2.5, Options { rtol: 1e-8, atol: 1e-8.into(), ..Options::default() }, &[0.4, 2.0], 1e-7);
     assert!(bounces[0].events > bounces[4].events);
     assert_eq!(bounces[5].status, Status::Stopped);
-    check_lanes(9, models::dosing, 100.0, Options { rtol: 1e-6, atol: 1e-8, ..Options::default() }, &[30.0, 72.0], 1e-6);
+    check_lanes(9, models::dosing, 100.0, Options { rtol: 1e-6, atol: 1e-8.into(), ..Options::default() }, &[30.0, 72.0], 1e-6);
     check_lanes(6, store, 3.0, Options::default(), &[0.5], 1e-8);
 }
 
@@ -259,7 +259,7 @@ fn crossed(i: usize) -> (Crossed, Vec<f64>) {
 
 #[test]
 fn lanes_a_system_with_a_bad_pivot_makes_that_step_alone() {
-    let o = Options { rtol: 1e-6, atol: 1e-6, h0: 0.01, ..Options::default() };
+    let o = Options { rtol: 1e-6, atol: 1e-6.into(), h0: 0.01, ..Options::default() };
     let reports = check_lanes(4, crossed, 0.02, o, &[], 1e-6);
     for (i, r) in reports.iter().enumerate() {
         assert_eq!(r.factorisations > r.accepted + r.rejected, i == 2);
@@ -297,7 +297,7 @@ impl Problem for Driven {
 
 #[test]
 fn an_exact_time_slope_saves_evaluations_and_changes_little() {
-    let o = Options { rtol: 1e-7, atol: 1e-9, ..Options::default() };
+    let o = Options { rtol: 1e-7, atol: 1e-9.into(), ..Options::default() };
     for method in ALL {
         let [without, with] = [false, true].map(|exact| alone(method, (Driven { exact }, vec![1.0]), 2.0, o, &[]));
         assert_eq!((without.1.status, with.1.status), (Status::Success, Status::Success));

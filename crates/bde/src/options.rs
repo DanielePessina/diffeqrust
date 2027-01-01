@@ -35,13 +35,30 @@ pub enum Status {
     TapeFull = 13,
 }
 
+/// The absolute tolerance: a number, or one for each state, where infinity leaves a state out. `1e-9.into()` and `(&list).into()` make one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Atol<'a> {
+    Same(f64),
+    Each(&'a [f64]),
+}
+
+impl From<f64> for Atol<'_> {
+    fn from(floor: f64) -> Self {
+        Atol::Same(floor)
+    }
+}
+
+impl<'a, T: AsRef<[f64]> + ?Sized> From<&'a T> for Atol<'a> {
+    fn from(floors: &'a T) -> Self {
+        Atol::Each(floors.as_ref())
+    }
+}
+
 /// `error <= atol + rtol * max(|y_old|, |y_new|)` in the RMS sense over components, for the error of one step.
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
     pub rtol: f64,
-    pub atol: f64,
-    /// If not empty, one for each state, instead of `atol`. Infinity leaves a state out.
-    pub atols: &'a [f64],
+    pub atol: Atol<'a>,
     /// First step size; 0 picks one automatically.
     pub h0: f64,
     /// Largest step size; 0 means the whole interval.
@@ -65,8 +82,7 @@ impl Default for Options<'_> {
     fn default() -> Self {
         Options {
             rtol: 1e-6,
-            atol: 1e-9,
-            atols: &[],
+            atol: Atol::Same(1e-9),
             h0: 0.0,
             h_max: 0.0,
             max_steps: 100_000,
@@ -117,9 +133,11 @@ pub(crate) fn why_failed(singular: bool, finite: bool) -> Status {
 
 /// Whether a solve of `y` from `t0` to `t1` can start. Written so that a NaN option fails.
 pub(crate) fn valid(o: Options<'_>, n: usize, y: &[f64], t0: f64, t1: f64) -> bool {
-    // The same must hold for `atol`, or for each of `atols`.
     let fits = |floor: f64| floor >= 0.0 && o.rtol + floor > 0.0;
-    let floors = if o.atols.is_empty() { fits(o.atol) } else { o.atols.len() == n && o.atols.iter().all(|&floor| fits(floor)) };
+    let floors = match o.atol {
+        Atol::Same(floor) => fits(floor),
+        Atol::Each(floors) => floors.len() == n && floors.iter().all(|&floor| fits(floor)),
+    };
     let options = floors && o.rtol >= 0.0 && o.h0 >= 0.0 && o.h_max >= 0.0;
     options && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
 }
@@ -133,12 +151,19 @@ impl Options<'_> {
     /// The absolute tolerance of state `i`. Never quite zero: a state that is zero and stays zero has no error, and 0 / 0 would refuse its steps.
     #[inline(always)]
     pub(crate) fn floor(&self, i: usize) -> f64 {
-        (if self.atols.is_empty() { self.atol } else { self.atols[i] }).max(f64::MIN_POSITIVE)
+        let floor = match self.atol {
+            Atol::Same(floor) => floor,
+            Atol::Each(floors) => floors[i],
+        };
+        floor.max(f64::MIN_POSITIVE)
     }
 
     #[inline(always)]
     pub(crate) fn floors(&self, i: usize) -> F64x4 {
-        let floors = if self.atols.is_empty() { F64x4::splat(self.atol) } else { F64x4::load(self.atols, i) };
+        let floors = match self.atol {
+            Atol::Same(floor) => F64x4::splat(floor),
+            Atol::Each(floors) => F64x4::load(floors, i),
+        };
         F64x4::max(floors, F64x4::splat(f64::MIN_POSITIVE))
     }
 }

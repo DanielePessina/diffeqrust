@@ -249,7 +249,7 @@ fn sensitivities_in_a_batch_are_those_of_single_solves() {
 #[test]
 fn after_a_solve_with_sensitivities_every_method_can_solve_without_them() {
     let mut p = Rates { k: [0.04, 1e4, 3e7] };
-    let o = Options { rtol: 1e-6, atol: 1e-9, ..Options::default() };
+    let o = Options { rtol: 1e-6, atol: 1e-9.into(), ..Options::default() };
     for method in ALL {
         let mut used = Stiff::new(&p);
         let mut long = [0.0; 12];

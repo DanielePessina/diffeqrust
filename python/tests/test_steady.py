@@ -42,14 +42,9 @@ def test_the_solve_begins_at_rest_and_goes_on_with_its_own_parameters(solver):
     assert r.outputs.area[0] == 0
 
 
-def test_without_parameters_it_stays_at_rest():
-    r = MODEL.solve(T, {"bind": 0.1}, start=steady())
-    np.testing.assert_allclose(row(r.y), np.tile(at_rest({"bind": 0.1}), (len(T), 1)), rtol=1e-5)
-
-
 def test_what_is_not_given_is_as_in_the_solve():
-    r = MODEL.solve(T, {"fade": 0.7, "dose": 1.0}, start=steady({"dose": 0.0}))
-    np.testing.assert_allclose(row(r.y)[0], at_rest({"fade": 0.7}), rtol=1e-5)
+    r = MODEL.solve(T, {"fade": 0.7}, start=steady())
+    np.testing.assert_allclose(row(r.y), np.tile(at_rest({"fade": 0.7}), (len(T), 1)), rtol=1e-5)
 
 
 @pytest.fixture
