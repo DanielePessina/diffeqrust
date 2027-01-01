@@ -245,7 +245,7 @@ At an event at time `τ`, the sensitivities `S` jump with the state: `S⁺ = dh/
 1. Every added term of an equation is differentiated once, by the symbols in it, and the result is kept. A rate that occurs in several equations is therefore derived once, without the user listing rates. A sum inside a product, as in `n[k] * (w @ n)`, is differentiated term by term too, by the product rule. SymEngine's `diff` would read the whole sum again for each symbol in it.
 2. `max`, `min` and `abs` become a choice between two formulas first, because SymEngine cannot differentiate them.
 3. For a power `b^e` with a symbolic exponent, `d/de` is `b^e log(b)` where `b > 0`, and 0 at `b = 0`. SymEngine's own rule gives NaN there. This holds for `e > 0`.
-4. All equations go in one compiled function. SymEngine's search for shared subexpressions takes time with the square of the size, so the Jacobian does without, unless you ask for `compile="optimized"`. Parts that are equal as they stand are found while the code is written, for every function.
+4. All equations go in one compiled function. SymEngine's search for shared subexpressions takes time with the square of the size, so the Jacobian does without, unless you ask for `compile="optimized"`. Parts that are equal as they stand are found while the code is written, for every function. In `f`, what the equations share is written just before the first one that needs it, as values that wait fill the registers.
 
 A slope that really is infinite, such as that of `sqrt(x)` at 0, is reported with the name of the equation. So is a formula that is NaN by itself, such as `0 * log(0)`. No small constants are added.
 

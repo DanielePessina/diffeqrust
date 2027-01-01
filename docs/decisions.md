@@ -2,6 +2,19 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: `f` compiles faster in another order
+
+Trials on an M1 Pro, nothing on disk, 37 models of 20 to 356 states. `f` has formulas in 22 of them and loops in 15, which stay as they were. All errors and steps stay the same. Of 200 random models, 5 gave other last digits than before, by less than 1e-13. No public name is new.
+
+| Decision | | Why |
+|---|---|---|
+| At level 1, a part that equations share is written just before the first one that needs it: `_when_needed` in `machine.py`. Before, all shared parts came first | *open* | 90 % of the time went to ordering the steps and choosing registers, which takes long if many values wait. First solves of the 22 models, median: BDF 1.28 times as fast, Kvaerno5 1.27, Rodas5P 1.28, Radau5 1.26, Tsit5 1.38. A network of 60 states with BDF takes 52 instead of 114 ms. The smallest models gain nothing, and no later solve or batch is slower |
+| An input is read where it is first needed, at every level | | the same reason. The Jacobian of a network also runs up to 1.8 times as fast |
+| Sums of more than 16 terms are written last: `LONG` | | such a sum needs most of the shared parts. Written first, it made a call of `f` 1.5 times as long in a network where one species takes part in all reactions |
+| Level 2 and loops keep all shared parts first | | there LLVM does equal steps together. In the other order, `f` of two dense models took 10 and 16 % longer |
+| `f` does not go to level 0 for implicit methods | | the first solve was twice as fast, but later solves and batches were up to 11 % slower with all four methods, and the last digits would depend on the method |
+| `f` is not cut into several functions | | the longest would compile up to 2.5 times as fast once more, but what the pieces share has to be stored: a call took up to a quarter longer |
+
 ## 1 January 2027: compiled code stays in memory
 
 Trials on an M1 Pro, nothing on disk, model made and solved again in the same process. All results stay the same to the last bit. No public name is new.
