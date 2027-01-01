@@ -38,10 +38,11 @@ def _library():
     except OSError as e:
         why = f"{path.name} does not run here" if path.exists() else f"this copy has no {path.name}"
         raise ImportError(f"diffeqrust has no solver for this system ({sys.platform}, {platform.machine()}): {why}. "
-                          "It supports macOS 15 or later on Apple silicon, and Linux if built there") from e
+                          "It supports macOS 15 or later on Apple silicon, and Linux on x86-64 and Arm processors") from e
     if library.bde_needs_v3() and (missing := _missing(Path("/proc/cpuinfo"))):
-        raise ImportError(f"diffeqrust was built for a newer processor: this one has no {', '.join(missing)}. Install it again on this computer, without the "
-                          "cache (uv sync --reinstall-package diffeqrust --no-cache), or with RUSTFLAGS=\"-C target-cpu=x86-64\" for one library that runs on all")
+        raise ImportError(f"diffeqrust was built for a newer processor: this one has no {', '.join(missing)}. Compile it on this computer: "
+                          "pip install --force-reinstall --no-cache-dir \"diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python\". "
+                          "With RUSTFLAGS=\"-C target-cpu=x86-64\" the library runs on all")
     return library
 
 

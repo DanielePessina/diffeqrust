@@ -1,0 +1,54 @@
+# Makes the wheels for PyPI, and solves a model with each. A tag such as v0.0.1 also publishes them:
+#   git tag v0.0.1 && git push origin v0.0.1
+# PyPI has to know this once: a trusted publisher with this repository, the workflow release.yml and the environment pypi.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "python/pyproject.toml", "python/hatch_build.py", "build.sh"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    strategy:
+      matrix:
+        include:
+          - { on: macos-15 }
+          - { on: ubuntu-24.04, rustflags: "-C target-cpu=x86-64-v3" } # As build.sh does where the processor has it.
+          - { on: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version of the package
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" python/pyproject.toml
+      - uses: pypa/cibuildwheel@v4.4.0
+        with:
+          package-dir: python
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+          CIBW_ENVIRONMENT_PASS_LINUX: RUSTFLAGS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.on }}
+          path: wheelhouse/*.whl
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: wheel
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1

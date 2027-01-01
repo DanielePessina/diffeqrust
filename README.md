@@ -1,6 +1,10 @@
 # diffeqrust
 
-A solver for ordinary differential equations (ODEs), and for ODEs with constraints (DAEs), written in Rust. It is made for stiff systems, from a few states to thousands, and for solving many of them at once. Use it from Python or from Rust.
+A solver for ordinary differential equations (ODEs), and for ODEs with constraints (DAEs), written in Rust with Python bindings. It is made for stiff systems, from a few states to thousands, and for solving many of them at once.
+
+**From Python**, you write the model as a Python function, and the package compiles it and passes it to the solver, so you do not need to know Rust. Results are NumPy arrays, and a solve also works inside JAX and PyTorch. **From Rust**, you can [use the solver directly](docs/rust.md).
+
+Install the Python package:
 
 ```sh
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"

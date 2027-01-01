@@ -4,8 +4,12 @@ namespace site
 /// A page as the index wants it: without its title, which goes in front.
 fn searchable(name: str, label: str, source: str) -> web.docs.Page fails { web.docs.BadPage } {
     let body = source[(source.find("\n") ?? 0)..].trim()
-    let first = without_tags(md.to_html_with(body.split("\n\n")[0], md.Options.plain()))
-    web.docs.parse(name, "---\ntitle: $label\nnav: $label\ndescription: ${plain(first).trim().replace("\n", " ")}\n---\n$body")?
+    web.docs.parse(name, "---\ntitle: $label\nnav: $label\ndescription: ${first_paragraph(body)}\n---\n$body")?
+}
+
+/// The first paragraph as plain text in one line.
+fn first_paragraph(body: str) -> str {
+    plain(without_tags(md.to_html_with(body.split("\n\n")[0], md.Options.plain()))).trim().replace("\n", " ")
 }
 
 /// The names of the headings below the title, in order.
