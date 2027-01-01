@@ -1,4 +1,5 @@
 """The functions of a model as machine code, with their derivatives: from a formula for each value, or from loops."""
+import time
 from copy import copy
 from functools import cached_property
 
@@ -6,7 +7,8 @@ import numpy as np
 import symengine as se
 
 from . import cache
-from .formulas import Code, Derivatives
+from . import tape as T
+from .formulas import Derivatives, Numbers, code
 from .loops import Slopes, Trace, values, written_out
 from .machine import Loaded, Machine
 from .together import share_sums
@@ -15,18 +17,35 @@ from .symbols import symbols
 from .tape import NoLoops
 
 
+class once(cached_property):
+    """A property of a function that is made when it is first asked for. Threads that ask at the same time wait for the first one: Python's own
+    `cached_property` has no lock since 3.12, and each of them would compile."""
+
+    def __get__(self, function, owner=None):
+        if function is None:
+            return self
+        with function._model._making:
+            return super().__get__(function, owner)
+
+
 class Function:
     """One function of the model as machine code. `model.f(t, y, p)` gives its values.
 
     `by_y` and `by_p` are its derivatives, made when first asked for. A matrix has a `pattern`, the starts of its columns
     and the rows of its entries, and only those entries as values. `by_t` has every value. `more` are inputs behind those of the model.
+    A matrix gets its machine code when that is first asked for: explicit methods never call df/dy. `often`: the solver calls it more than others.
     """
     work = 0.0  # Not known. Counting the operations of large formulas takes long, and small models do not need it.
 
-    def __init__(self, model, formulas, pattern=None, diagonal=(), more=()):
-        self.formulas, self.pattern, self._model, self._more = formulas, pattern, model, more
+    def __init__(self, model, formulas, pattern=None, diagonal=(), more=(), often=False):
+        self.formulas, self.pattern, self._model, self._more, self._level = formulas, pattern, model, more, model._levels[not often]
         self._diagonal = diagonal  # The rows whose diagonal entry `by_y` always has.
-        self.code = Code([*model._inputs, *more], formulas, model._optimise)
+        if pattern is None:
+            self.code
+
+    @once
+    def code(self):
+        return code([*self._model._inputs, *self._more], self.formulas, self._level)
 
     def __call__(self, t, y, p, amount=0.0):
         return self.code(self._model._pack(t, y, p, amount))
@@ -36,11 +55,11 @@ class Function:
         starts, rows = (a.astype(np.int64) for a in self.pattern)
         return zip(rows.tolist(), np.repeat(np.arange(starts.size - 1), np.diff(starts)).tolist(), self.code(x).T)
 
-    @cached_property
+    @once
     def by_t(self):
         return self._each_by(self._model._t)
 
-    @cached_property
+    @once
     def by_amount(self):
         return self._each_by(self._model._amount)
 
@@ -51,11 +70,11 @@ class Function:
             found[int(row)] = derivative
         return Function(self._model, found)
 
-    @cached_property
+    @once
     def by_y(self):
         return self._matrix(self._model._y, self._diagonal)
 
-    @cached_property
+    @once
     def by_p(self):
         return self._matrix(self._model._p)
 
@@ -79,11 +98,11 @@ def _values(trace, size):
     """The code for the results of a trace: loops, or every pass written out if it reads here and there, as in a network."""
     loops = values(trace)
     if not irregular(loops):
-        return Machine(trace, loops, size)
+        return Machine(trace, loops, size, inline=True)
     trace = copy(trace)
     share_sums(trace)
     loops = values(trace, written=True)
-    return Machine(trace, loops, size, Written) if short(loops) else Machine(trace, values(trace), size)
+    return Machine(trace, loops, size, Written) if short(loops) else Machine(trace, values(trace), size, inline=True)
 
 
 class LoopFunction(Function):
@@ -98,30 +117,43 @@ class LoopFunction(Function):
         """About how many operations one call takes."""
         return self._trace.work()
 
-    @cached_property
+    @once
     def formulas(self):
         return written_out(self._trace, [*self._model._inputs, *self._more])
 
-    @cached_property
+    @once
     def code(self):
+        steps, out = self._trace, self._trace.out
+        return Numbers(steps.value[out], self._compiled) if (steps.op[out] == T.CONST).all() else self._compiled()
+
+    def _compiled(self):
         try:
-            return Loaded(cache.kept(self._key("values"), lambda: _values(self._trace, len(self._out))))
+            key = self._key("values")
+            return cache.remembered(key, lambda: Loaded(cache.kept(key, lambda: _values(self._trace, len(self._out)))))
         except NoLoops as why:
             self._way.warn(why)
-            return Code([*self._model._inputs, *self._more], self.formulas)
+            return code([*self._model._inputs, *self._more], self.formulas, 0)
 
     def _key(self, *what):
         return cache.key_of_loops(self._trace, what)
 
     def _slopes(self, first, count, always=(), dense=False):
-        """The code and the pattern of derivatives by `count` inputs, the first of which is at `first`."""
+        """A function that makes the code of derivatives by `count` inputs, the first of which is at `first`, and their pattern. The loops are found now, so
+        that the user hears at once if there are none."""
+        key = self._key("slopes", first, count, list(always), dense)
+        if known := cache.recall(key):
+            return lambda: known, known.pattern
+        if found := cache.find(key):
+            return lambda: cache.remembered(key, lambda: Loaded(*found)), found[1]
+        begin = time.perf_counter()
+        slopes = Slopes(self._trace, first, count, always, dense)
+        took = time.perf_counter() - begin
+
         def make():
-            slopes = Slopes(self._trace, first, count, always, dense)
             written = Written if irregular(slopes.loops) and short(slopes.loops) else None
             return Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1]), written), slopes.pattern
 
-        machine, pattern = cache.kept(self._key("slopes", first, count, list(always), dense), make)
-        return Loaded(machine), pattern
+        return lambda: cache.remembered(key, lambda: Loaded(*cache.kept(key, make, took))), slopes.pattern
 
     def _each_by(self, symbol):
         try:
@@ -152,11 +184,16 @@ class LoopFunction(Function):
 
 
 class LoopSlopes(Function):
-    """Derivatives of a `LoopFunction`. Their formulas are only worked out if someone asks: `usual()` makes the function without loops."""
+    """Derivatives of a `LoopFunction`. `compiled()` makes their code, when it is first asked for. So are their formulas: `usual()` makes the function
+    without loops."""
 
-    def __init__(self, function, code, pattern, usual):
-        self.code, self.pattern, self._model, self._usual = code, pattern, function._model, usual
+    def __init__(self, function, compiled, pattern, usual):
+        self._compiled, self.pattern, self._model, self._usual = compiled, pattern, function._model, usual
 
-    @cached_property
+    @once
+    def code(self):
+        return self._compiled()
+
+    @once
     def formulas(self):
         return self._usual().formulas

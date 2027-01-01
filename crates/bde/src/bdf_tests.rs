@@ -82,11 +82,21 @@ fn a_higher_order_takes_fewer_steps_on_a_smooth_solution() {
 fn order_six_gives_way_where_only_order_five_is_stable() {
     for degrees in [20.0f64, 30.0, 40.0, 50.0, 60.0, 80.0] {
         for tol in [1e-5, 1e-8] {
+            // The last digits of the tolerance change the number of steps by up to a third, so five solves are compared.
+            let mut steps = [0.0; 2];
+            for near in [0.98, 0.99, 1.01, 1.02] {
+                for (steps, max_order) in steps.iter_mut().zip([5, 6]) {
+                    let (r, _) = Fan { angle: degrees.to_radians() }.solve(max_order, tol * near);
+                    *steps += (r.accepted + r.rejected) as f64;
+                }
+            }
             let [five, six] = [5, 6].map(|max_order| Fan { angle: degrees.to_radians() }.solve(max_order, tol));
             assert!(five.0.status == Status::Success && six.0.status == Status::Success);
-            let steps = |r: Report| (r.accepted + r.rejected) as f64;
+            for (steps, (r, _)) in steps.iter_mut().zip([five, six]) {
+                *steps += (r.accepted + r.rejected) as f64;
+            }
             // Without the wait of `Ceiling` it would be up to twice as many.
-            assert!(steps(six.0) < 1.3 * steps(five.0), "{degrees} at {tol}: {:?} and {:?}", six.0, five.0);
+            assert!(steps[1] < 1.3 * steps[0], "{degrees} at {tol}: {steps:?}");
             // At 60 degrees order 5 is not stable either, and its error is far above the tolerance too.
             assert!(six.1 < larger(100.0 * tol, 3.0 * five.1), "{degrees} at {tol}: {} and {}", six.1, five.1);
         }

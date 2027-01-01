@@ -38,9 +38,9 @@ print(f"largest error of A: {np.abs(r.y.a - exact.y.a).max():.1e}")
 ```
 
 ```text
-[1.         0.98517211 0.90551876 0.71582744 0.4505182  0.18320227
+[1.         0.98517211 0.90551876 0.71582744 0.4505182  0.18320256
  0.03898348]
-450 steps
+439 steps
 largest error of A: 4.7e-07
 ```
 
@@ -212,7 +212,7 @@ gradient nearly zero: True
 ```
 
 - With `log10=True`, `x` has the logarithms of the rates. That keeps them positive, and suits rates of very different size.
-- For many unknown numbers, add `gradient="backward"`. The cost of a gradient then hardly grows with their number.
+- For many unknown numbers, the gradient comes [from the way back](fitting.md#forwards-or-backwards) by itself. Its cost then hardly grows with their number.
 - A fit can end in the wrong place, so start it from several points. [boehm2014_fit.py](../python/examples/boehm2014_fit.py) does this with real measurements.
 
 ## JAX

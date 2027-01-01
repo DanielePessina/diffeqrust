@@ -30,11 +30,13 @@ pub(crate) struct Curves {
     pub(crate) count: usize,
     /// If the way back computes them: the numbers `k_i` of each stage instead.
     pub(crate) k: Vec<f64>,
+    /// As in `Sens`.
+    pub(crate) along: Along,
 }
 
 impl Curves {
     pub(crate) fn none() -> Curves {
-        Curves { y: Pattern::default(), p: Pattern::default(), by_y: vec![], by_p: vec![], count: 0, k: vec![] }
+        Curves { y: Pattern::default(), p: Pattern::default(), by_y: vec![], by_p: vec![], count: 0, k: vec![], along: Along::default() }
     }
 
     pub(crate) fn new<P: Problem>(p: &P) -> Curves {
@@ -47,7 +49,14 @@ impl Curves {
         self.by_y.resize(from + self.y.rows.len(), 0.0);
         self.by_p.resize(from_p + self.p.rows.len(), 0.0);
         self.count += 1;
-        p.curve(t, y, k, tau, &mut self.by_y[from..]) && p.curve_by_parameters(t, y, k, tau, &mut self.by_p[from_p..])
+        if !p.curve(t, y, k, tau, &mut self.by_y[from..]) {
+            return false;
+        }
+        if self.along.on() {
+            // The way back will say so. The solve itself needs no second derivatives.
+            self.by_y[from..].iter_mut().filter(|v| !v.is_finite()).for_each(|v| *v = 0.0);
+        }
+        self.along.curve_by_parameters(p, t, y, k, tau, &mut self.by_p[from_p..])
     }
 
     pub(crate) fn clear(&mut self) {
@@ -102,16 +111,9 @@ impl Bends {
             return Bends::none(s);
         }
         let z = vec![0.0; s.n * s.m];
-        Bends {
-            sens: s,
-            base: z.clone(),
-            side: z.clone(),
-            rest: z.clone(),
-            per: z.clone(),
-            zero: z,
-            jac: vec![0.0; p.pattern().rows.len()],
-            curves: Curves::new(p),
-        }
+        let curves = Curves::new(p);
+        let curves = Curves { p: s.along.pattern(s.n, curves.p.clone()), along: s.along.clone(), ..curves };
+        Bends { sens: s, base: z.clone(), side: z.clone(), rest: z.clone(), per: z.clone(), zero: z, jac: vec![0.0; p.pattern().rows.len()], curves }
     }
 
     /// Solves the columns of a step whose stages are known, with the factors that they used, and puts those of the new state behind it in `w.y1`.
@@ -128,7 +130,7 @@ impl Bends {
             w.stage_at::<M>(i, y);
             let at = t + M::at(i) * h;
             w.linear.jacobians += 1;
-            if !p.jacobian(at, &w.r, &mut self.jac) || !p.by_parameters(at, &w.r, &mut self.sens.by_p) {
+            if !p.jacobian(at, &w.r, &mut self.jac) || !self.sens.along.by_parameters(p, at, &w.r, &mut self.sens.by_p) {
                 return None;
             }
             self.curves.clear();
@@ -224,6 +226,7 @@ impl Tape {
 
     /// The way back needs dD/dy and dD/dp of this stage. If it computes them, the first stage of a solve tells whether that will work.
     pub(crate) fn keep_curves<P: Problem>(&mut self, p: &mut P, first: bool, t: f64, y: &[f64], own: &[f64], tau: f64) -> bool {
+        let y = &y[..self.n];
         if !self.again {
             return self.curves.add(p, t, y, own, tau);
         }

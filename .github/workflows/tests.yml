@@ -1,0 +1,40 @@
+# The checks before a commit, on Linux with an x86-64 processor. By hand, those checks mostly run on a Mac with Arm.
+# The quick benchmark is not among them: its counts of instructions are for a Mac.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["site/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch ends the run of the older one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          grep -m1 "model name" /proc/cpuinfo; rustc --version
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: ./build.sh
+      - name: Python
+        working-directory: python
+        run: uv run --group dev pytest -q . ../workflows

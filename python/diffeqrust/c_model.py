@@ -86,13 +86,13 @@ class CModel(Model):
         self._functions[:3] = [self.f, self.f.by_y, _Function(self, by_t)]
         self._matters[:] = True
 
-    def _handle(self, with_derivatives, with_curves=False):
+    def _handle(self, with_derivatives, with_curves=False, with_jacobian=True):
         missing = [name for name, f in (("jacobian", self.f.by_y), ("by_parameters", self.f.by_p)) if not f.code.address]
         if with_derivatives and missing:
             raise ValueError(f"derivatives of a model from C need its functions {' and '.join(missing)}: see Model.from_c")
         if with_curves:
             raise ValueError("Rosenbrock methods need second derivatives here, which a model from C does not have: use another method, such as BDF")
-        return super()._handle(with_derivatives)
+        return super()._handle(with_derivatives, False, with_jacobian)
 
     @cached_property
     def _curve(self):
@@ -100,7 +100,7 @@ class CModel(Model):
 
     def _diagnose(self, t, y, p, wanted, with_columns=True, with_curves=False):
         """Names the equations that are not finite."""
-        return "".join(f"\n  d{name}/dt is {v}" for name, v in list(zip(self._states, self.f(t, y[:len(self._y)], p))) if not np.isfinite(v))
+        return ["".join(f"\n  d{name}/dt is {v}" for name, v in zip(self._states, self.f(*one)) if not np.isfinite(v)) for one in zip(t, y[:, :len(self._y)], p)]
 
 
 def _pattern(matrix, size, what, always=()):

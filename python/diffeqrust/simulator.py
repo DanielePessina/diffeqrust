@@ -1,12 +1,26 @@
 """What an optimiser needs of a `Model`: numbers in a row go in, and plain arrays come out."""
 import threading
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import NamedTuple
 
 import numpy as np
 
-from .solvers import checked
+from .shape import inside
+from .solvers import BDF, EXPLICIT, Radau5, checked
 from .task import Directions, Task
+
+# For a Jacobian with few solves, each is made several times, with a part of the columns, so that more cores have work. There are at most `JOBS` solves
+# in all. The solver takes columns in blocks of `SIDES`, and each part has at least `BLOCKS` of them, as it solves the state once more.
+# That costs too much with explicit methods, and with fewer than `STATES` states.
+SIDES, BLOCKS, JOBS, STATES = 8, 3, 8, 16
+# Backward, only one column decides on the steps, and not each one. For these methods that leaves too large an error in the gradient, so a recorded solve
+# has this part of the tolerance. All numbers here are measured in docs/decisions.md.
+TIGHTER, TIGHTER_FOR = 0.1, (BDF, Radau5)
+# From how many columns of sensitivities on "auto" goes backward. They are solved eight at a time, so this is where the third eight begin. It pays
+# later for BDF, which takes more steps with the tighter tolerance, and for explicit methods, whose steps are shorter in a recorded solve.
+MANY, MANY_BDF, MANY_EXPLICIT = 17, 25, 49
+# What may end only a recorded solve: too many steps, a derivative that is missing, or no memory for the steps. See `_STATUS` in _core.py.
+NO_WAY_BACK = 2, 11, 12, 13
 
 
 @dataclass(frozen=True)
@@ -47,19 +61,21 @@ class Simulator:
                  without outputs.
     log10        The unknown ones whose logarithm to base 10 is in `x`, or True for all.
     solver       As in `Model.solve`.
-    gradient     How `value_and_gradient` finds the gradient: "forward", with a sensitivity for each unknown, or "backward", which is
-                 faster from about 20 of them on.
+    gradient     How `value_and_gradient` finds the gradient: "forward", with a sensitivity for each unknown, or "backward", through the
+                 steps, which costs hardly more for many. "auto" takes "backward" if a solve needs more than 16 sensitivities, 24 with `BDF`
+                 or 48 with an explicit method, and "forward" where there is no way back. Backward, `BDF` and `Radau5` solve at a tenth of the
+                 tolerance, for a gradient as exact as forward. A fit then needs `rtol=1e-4` or smaller.
 
     `names` lists the numbers in `x`, with each number of an array. `index` says what the values are. If a solve fails, its values are NaN, and
     `errors` has the reason for each experiment in the last call of this thread, or None. Several threads can use one `Simulator`.
     """
 
-    def __init__(self, model, experiments, unknown, observe=None, log10=(), solver=None, gradient="forward"):
+    def __init__(self, model, experiments, unknown, observe=None, log10=(), solver=None, gradient="auto"):
         experiments = [experiments] if isinstance(experiments, Experiment) else list(experiments)
         if not experiments or not all(isinstance(e, Experiment) for e in experiments):
             raise TypeError("a simulator needs a list of Experiment(t, schedule=..., parameters=...)")
-        if gradient not in ("forward", "backward"):
-            raise ValueError(f"gradient is 'forward' or 'backward', not {gradient!r}")
+        if gradient not in ("auto", "forward", "backward"):
+            raise ValueError(f"gradient is 'auto', 'forward' or 'backward', not {gradient!r}")
         self._model, self._gradient, self._last = model, gradient, threading.local()
         self._find_unknown(experiments, [unknown] if isinstance(unknown, str) else list(unknown))
         logs = self.names if log10 is True else self._expand(log10, "log10")
@@ -71,6 +87,10 @@ class Simulator:
         at, t0 = _all_times(experiments)
         self._task = Task.of(at, t0, self._fixed, np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
                              model._schedules([e.schedule or {} for e in experiments]), checked(solver))
+        solver = self._task.solver
+        self._many = MANY_EXPLICIT if isinstance(solver, EXPLICIT) else MANY_BDF if isinstance(solver, BDF) else MANY
+        self._back_solver = _tighter(solver, model.shape) if isinstance(solver, TIGHTER_FOR) else solver
+        self._split_columns(len(experiments))
         # Which places in the table solves x times are filled. The values are these rows of the table, one after another.
         self._filled = ~np.isnan(at)
         self._solve_of, _ = np.nonzero(self._filled)
@@ -112,6 +132,8 @@ class Simulator:
             raw, task = self._solved(x, record=True)
             value, w = loss(self._row(self._table(raw, task)[0]))
             return value, self._back(raw, x, w)
+        if self._gradient == "auto" and self._solver_columns >= self._many and (found := self._backward_if_possible(x, loss)):
+            return found
         values, jacobian = self._values_and_jacobian(x)
         value, w = loss(values)
         return value, self._weights(w) @ jacobian
@@ -122,7 +144,7 @@ class Simulator:
         """Fills `names`, the parameters `_fixed` of each experiment, and `_entries`: the solve, the parameter and the number in `x` that belong
         together."""
         model, known = self._model, list(self._model._parameters)
-        rows, own = [], []
+        rows, own, allowed = [], [], set(unknown)
         for k, e in enumerate(experiments):
             named = {}
             row = model._p_shape.over(_numbers(model._p_shape, e.parameters, 0, "", named), model._usual)
@@ -131,14 +153,13 @@ class Simulator:
             rows.append(row[0])
             given = model._p_shape.named(e.parameters)
             own.append({place: named.get(place) if given[place] else known[place] for place in range(len(known))})
-            if extra := [n for n in named.values() if n not in unknown]:
+            if extra := [n for n in named.values() if n not in allowed]:
                 raise ValueError(f"experiment {k} names {', '.join(map(repr, extra))}, which is not unknown")
         self._fixed = np.array(rows).reshape(len(experiments), -1)
         shared = {name for places in own for name in places.values()}
-        self.names = []
+        self.names, stands_for = [], inside(unknown, known)
         for name in unknown:
-            inside = [n for n in known if n == name or n.startswith((f"{name}.", f"{name}["))]
-            self.names += inside or [name]
+            self.names += [known[i] for i in stands_for[name]] or [name]
         if len(set(self.names)) < len(self.names):
             raise ValueError("a name in unknown occurs twice")
         if extra := [n for n in self.names if n not in shared]:
@@ -150,26 +171,39 @@ class Simulator:
 
     def _share_columns(self, solves):
         """Unknown numbers that never occur in the same experiment share a column of sensitivities."""
-        solve, _, number = self._entries
+        solve, place, number = self._entries
         self._active = np.zeros((solves, len(self.names)), bool)  # Whether a solve depends on a number.
         self._active[solve, number] = True
-        used, self._column = [], np.zeros(len(self.names), int)
-        for j in range(len(self.names)):
-            free = (c for c, taken in enumerate(used) if not (taken & self._active[:, j]).any())
-            if (c := next(free, len(used))) == len(used):
-                used.append(np.zeros(solves, bool))
-            used[c] |= self._active[:, j]
-            self._column[j] = c
-        self._columns = len(used)
+        used, self._columns, self._column = np.zeros_like(self._active.T), 0, np.zeros(len(self.names), int)  # `used`: columns x solves.
+        for j, own in enumerate(self._active.T):
+            # A number that every solve has can share with none.
+            free = [] if own.all() else np.flatnonzero(~used[:self._columns, own].any(axis=1))
+            self._column[j] = c = int(free[0]) if len(free) else self._columns
+            used[c] |= own
+            self._columns = max(self._columns, c + 1)
+        # Those that the solver has to find. The unknown numbers that only `outputs` uses cost it nothing.
+        self._solver_columns = len(np.unique(self._column[number[self._model._matters[place]]]))
+
+    def _split_columns(self, solves):
+        """Each solve is made `_parts` times for a Jacobian, with `_width` columns each. `_part` and `_slot` say where that of each unknown number is."""
+        _, place, number = self._entries
+        solved = np.unique(self._column[number[self._model._matters[place]]])
+        rest = np.setdiff1d(np.arange(self._columns), solved)  # Only `outputs` uses these, and they cost the solver nothing: all in the first part.
+        blocks = -(-len(solved) // SIDES)
+        whole = isinstance(self._task.solver, EXPLICIT) or self._model.shape.size < STATES
+        self._parts = 1 if whole else _parts(blocks, solves)
+        width = max(1, len(solved) if self._parts == 1 else SIDES * -(-blocks // self._parts))
+        rank = np.argsort(np.append(solved, rest))[self._column]
+        alone = rank >= len(solved)
+        self._part, self._slot = np.where(alone, 0, rank // width), np.where(alone, width + rank - len(solved), rank % width)
+        self._width = width + len(rest)
 
     def _expand(self, names, what):
-        found = []
-        for name in [names] if isinstance(names, str) else names:
-            inside = [n for n in self.names if n == name or n.startswith((f"{name}.", f"{name}["))]
-            if not inside:
+        found = inside([names] if isinstance(names, str) else names, self.names)
+        for name, own in found.items():
+            if not own:
                 raise ValueError(f"{what} names {name!r}, which is not unknown")
-            found += inside
-        return found
+        return [self.names[i] for own in found.values() for i in own]
 
     def _checked(self, x, what="x"):
         x = np.asarray(x, dtype=np.float64)
@@ -187,22 +221,38 @@ class Simulator:
 
     # The solves.
 
-    def _solved(self, x, wanted=None, record=False):
+    def _solved(self, x, wanted=None, record=False, parts=1):
         p, (solve, place, number) = self._fixed.copy(), self._entries
         p[solve, place] = self._numbers(x)[number]
-        task = self._task._replace(p=p)
-        wanted = self._model._everything(task, ()) if record else wanted or self._model._columns(None, len(p))
+        task = self._task._replace(p=p, solver=self._back_solver if record else self._task.solver).repeated(parts)
+        wanted = self._model._everything(task, (), False) if record else wanted or self._model._columns(None, len(p))
         raw = self._model._run(task, wanted, record)
-        self._last.errors = raw.errors
+        self._last.errors = [next(filter(None, raw.errors[k::len(p)]), None) for k in range(len(p))]
         return raw, task
 
     def _values_and_jacobian(self, x):
-        speeds, (solve, place, number) = np.zeros((self._columns, *self._fixed.shape)), self._entries
-        speeds[self._column[number], solve, place] = self._slopes(x)[number]
-        raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), len(self._fixed)))
+        (solve, place, number), solves, parts = self._entries, len(self._fixed), self._parts
+        speeds = np.zeros((self._width, parts * solves, self._fixed.shape[1]))
+        speeds[self._slot[number], self._part[number] * solves + solve, place] = self._slopes(x)[number]
+        raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), parts * solves), parts=parts)
         values, columns = self._table(raw, task, wanted)
-        jacobian = np.where(self._active[self._solve_of][:, None], columns[self._filled][..., self._column], 0.0)
+        # Each part has its own steps, so also values of its own. Their mean is nearly as exact as one solve with all columns, and NaN if a part failed.
+        values = values.reshape(parts, solves, *values.shape[1:]).mean(axis=0)
+        found = columns.reshape(parts, solves, *columns.shape[1:])[:, self._filled]
+        found = np.moveaxis(found[self._part, :, :, self._slot], 0, -1)
+        jacobian = np.where(self._active[self._solve_of][:, None], found, 0.0)
         return self._row(values), jacobian.reshape(-1, len(self.names))
+
+    def _backward_if_possible(self, x, loss):
+        """`value_and_gradient` by the way back. None if there is none, but maybe a way forward."""
+        raw, task = self._solved(x, record=True)
+        if np.isin(raw.codes, NO_WAY_BACK).any():
+            return None
+        value, w = loss(self._row(self._table(raw, task)[0]))
+        gradient = self._back(raw, x, w)
+        if any(raw.errors) or np.isfinite(gradient).all() or not np.isfinite(w).all():
+            return value, gradient
+        return value, self._weights(w) @ self.jacobian(x)
 
     def _back(self, raw, x, w):
         w = self._weights(w).reshape(-1, len(self._observed))
@@ -210,7 +260,7 @@ class Simulator:
         table = np.zeros((*self._filled.shape, n + m))
         for column, place in zip(w.T, self._places):
             table[self._filled, place] += column
-        by_p = raw.recorded.back(table[..., :n], table[..., n:] if self._places.max() >= n else None)[0]
+        ((by_p, *_),) = raw.recorded.back(table[None, ..., :n], table[None, ..., n:] if self._places.max() >= n else None)
         solve, place, number = self._entries
         return np.bincount(number, by_p[solve, place], len(self.names)) * self._slopes(x)
 
@@ -220,15 +270,13 @@ class Simulator:
         """Fills `_observed`, the names, and `_places`: where each is in a row of all states and then all outputs."""
         model, states = self._model, list(self._model.shape.names())
         outputs = [] if model.outputs is None else list(model._o_shape.names())
-        found = {}
-        for name in ([observe] if isinstance(observe, str) else observe) if observe is not None else ():
-            for names, begin in ((outputs, len(states)), (states, 0)):
-                inside = {n: begin + i for i, n in enumerate(names) if n == name or n.startswith((f"{name}.", f"{name}["))}
-                if inside:
-                    found |= inside
-                    break
-            else:
+        asked = [] if observe is None else [observe] if isinstance(observe, str) else list(observe)
+        found, among_outputs, among_states = {}, inside(asked, outputs), inside(asked, states)
+        for name in asked:
+            if not (own := among_outputs[name] or among_states[name]):
                 raise ValueError(f"observe names {name!r}, which is neither an output nor a state")
+            names, begin = (outputs, len(states)) if among_outputs[name] else (states, 0)
+            found |= {names[i]: begin + i for i in own}
         if observe is None:
             found = {n: len(states) * bool(outputs) + i for i, n in enumerate(outputs or states)}
         if not found:
@@ -255,6 +303,25 @@ class Simulator:
         if w.shape != self.index.time.shape:
             raise ValueError(f"there are {len(self.index.time)} values, and the derivative by them has the shape {w.shape}")
         return w
+
+
+def _parts(blocks, solves):
+    """Into how many parts to split the columns of each solve. All parts are equally wide, so one that is not full costs time for nothing. The number of cores
+    does not count, as it must not change the results."""
+    for parts in range(JOBS // solves, 1, -1):
+        width = -(-blocks // parts)
+        if width >= BLOCKS and parts * width - blocks <= blocks // 12:
+            return parts
+    return 1
+
+
+def _tighter(solver, shape):
+    """`solver` for a recorded solve, with `TIGHTER` times its tolerances. `atol` may be one number, or arranged as the state."""
+    atol = solver.atol
+    if np.ndim(atol) or isinstance(atol, dict):
+        atol = shape.over(atol, np.full((1, shape.size), 1e-9))[0]  # Those left out have 1e-9.
+        return replace(solver, rtol=TIGHTER * solver.rtol, atol=shape.arrange(TIGHTER * atol))
+    return replace(solver, rtol=TIGHTER * solver.rtol, atol=TIGHTER * atol)
 
 
 def _numbers(shape, given, start, path, named):

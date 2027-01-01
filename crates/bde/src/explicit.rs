@@ -155,7 +155,8 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
     let mut track = Track::new(p, t0, y);
     track.speeds = Speeds::new(false, t1 - t0, o);
-    save.tape.clear(p, &w.linear, t0);
+    track.speeds.along = sens.along.clone();
+    save.tape.clear(p, &w.linear, t0, o.rtol);
     let table = explicit_table::<M>();
     if tape {
         save.tape.table = table.clone();
@@ -232,7 +233,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
             h = h.min(h_max);
             // Turn to the fastest direction first, and then measure it.
             if tape {
-                fastest.at(p, &mut w.linear, t, y, 10);
+                fastest.at(p, &mut w.linear, t, &y[..n], 10);
                 fastest.follow(&w.linear.model, &w.linear.jac, 6);
             }
         }
@@ -261,7 +262,8 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         let t_new = if last { goal } else { t + signed };
         // Where a state inside the step is needed, that has to be good enough too.
         let inside = |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out);
-        if err <= 1.0 && track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
+        let some = |x: f64, which: &[usize], out: &mut [f64]| table.some_within(x, signed, &y[..n], &w.k, which, out);
+        if err <= 1.0 && track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
             table.slope_within(LOOK, &w.zero[..n], &w.k, &mut w.r);
             track.defect(p, &w.linear, t, signed, &inside, &w.r);
             r.evals += 1;

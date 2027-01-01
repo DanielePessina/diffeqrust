@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from diffeqrust import BDF, Model, Radau5, Rodas5P, Rosenbrock23, SolveError, formulas
+from diffeqrust import BDF, Model, Radau5, Rodas5P, Rosenbrock23, SolveError, _core, formulas
 from diffeqrust.solvers import EXPLICIT, STIFF
 from diffeqrust.symbols import Named
 
@@ -222,6 +222,35 @@ def test_a_start_before_the_first_time():
     np.testing.assert_array_equal(table(BOEHM.solve([60], t0=0)), table(late)[1:])
     with pytest.raises(ValueError, match="one direction, from the start at 10"):
         BOEHM.solve([5, 60], t0=10)
+
+
+def test_times_that_have_no_direction_are_an_error():
+    for t, t0 in [([0, np.nan, 2], None), ([0, 1, np.nan], None), ([np.nan, 1], None), ([2, 1, 0], 1), ([0, 1], np.nan), ([np.inf, np.inf], None)]:
+        with pytest.raises(ValueError, match="one direction"), np.errstate(invalid="ignore"):
+            BOEHM.solve(t, t0=t0)
+
+
+def test_one_solve_has_plain_numbers_and_shares_nothing_with_what_went_in():
+    t, p = np.array([0.0, 1, 2]), np.array([[0.5]])
+    m = Model(lambda t, y, p: {"x": -p.k * y.x}, {"x": 1.0}, {"k": 1.0})
+    first, again = m.solve(t, p), m.solve(t, p)
+    assert [type(v) for v in (first.ok, first.stopped, first.t_end, *first.stats.values())] == [bool, bool, float, *[int] * len(first.stats)]
+    y, times = first.y.x.copy(), first.t.copy()
+    t[:], p[:] = 7, 7
+    again.y.x[:], again.t[:], again.y_end["x"] = 7, 7, 7
+    m.solve([0, 3], {"k": 2.0})
+    np.testing.assert_array_equal([first.y.x, first.t], [y, times])
+    np.testing.assert_allclose(first.forward({"k": 1.0}).y.x, -times * np.exp(-0.5 * times), atol=1e-5)
+
+
+def test_the_library_gets_only_arrays_that_it_can_read():
+    numbers, _ = _core._array(np.float64)
+    fixed = np.arange(6.0).reshape(2, 3)
+    fixed.flags.writeable = False
+    assert numbers.from_param(np.empty((3, 0))) is None and numbers.from_param(fixed).value == fixed.ctypes.data
+    for wrong in (np.arange(6.0)[::2], np.ones((2, 3)).T, fixed.T, np.arange(3), [1.0], None):
+        with pytest.raises(TypeError, match="float64 without gaps"):
+            numbers.from_param(wrong)
 
 
 def test_a_table_for_pandas():

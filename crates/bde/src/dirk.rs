@@ -187,6 +187,11 @@ impl Table {
         }
     }
 
+    /// Only the states `which` at `x`.
+    pub(crate) fn some_within(&self, x: f64, h: f64, y: &[f64], k: &[f64], which: &[usize], out: &mut [f64]) {
+        sum_up_some(which, out, y, k, &self.weigh(self.first, self.last, parts(x), h)[..self.last + 1]);
+    }
+
     /// The slope of the state at `x`. `zero` is a state of zeros.
     pub(crate) fn slope_within(&self, x: f64, zero: &[f64], k: &[f64], out: &mut [f64]) {
         sum_up(out, zero, k, &self.weigh(self.first, self.last, part_slopes(x), 1.0)[..self.last + 1]);
@@ -234,7 +239,8 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
     let mut track = Track::new(p, t0, y);
     track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
-    save.tape.clear(p, &w.linear, t0);
+    track.speeds.along = sens.along.clone();
+    save.tape.clear(p, &w.linear, t0, o.rtol);
     let has_bare = w.linear.bare.contains(&true);
     let table = dirk_table::<M>(has_bare);
     if tape {
@@ -439,7 +445,8 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         }
         // Where a state inside the step is needed, that has to be good enough too.
         let inside = |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out);
-        if err <= 1.0 && track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
+        let some = |x: f64, which: &[usize], out: &mut [f64]| table.some_within(x, signed, &y[..n], &w.k, which, out);
+        if err <= 1.0 && track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
             table.slope_within(LOOK, &w.zero[..n], &w.k, &mut w.r);
             track.defect(p, &w.linear, t, signed, &inside, &w.r);
             r.evals += 1;

@@ -46,11 +46,35 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 **4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. Others are read from a table. If many terms go to one target, they are added up first and written once. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
 
+LLVM then lets a plain loop do two or more passes at once, in the lanes of the processor. A call of the system's `exp` would stop that, so loops of the equations, outputs and events get our own version: see [exp and others in loops](#exp-and-others-in-loops).
+
+Sums that are neighbours, such as those of the convolution above, are added up 32 at a time: see [Neighbouring sums](#neighbouring-sums).
+
 If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
 
-**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
+**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). In memory they stay as they are, ready to run. The key is a hash of the table's steps, of our own files that turn them into code (`lanes.py` is one), of the version of llvmlite, and of the processor.
+
+The loops of the Jacobian are found when the model is made, so a warning about them comes at once. Its machine code waits for the first method that needs it: explicit methods never do.
 
 Second derivatives, which Rosenbrock methods need, are more steps on the same tape: `along.py` has one rule for each kind of step.
+
+## Neighbouring sums
+
+`s[k]` above is the sum of `n[i] * n[k - i]`, and `s[k + 1]` reads the same `n[i]`, and the number behind `n[k - i]`. So one pass can add a term to each of 32 sums at once, `n[i]` times 32 neighbours, and the 32 results stay in registers (`neighbours.py`, with its source). What a sum has more than the others of its block is added by the usual loop.
+
+The rule looks at the places that the passes read: neighbouring sums with at least 16 terms on average, and formulas of products, sums and small whole powers. Convolutions have this form, and with them coagulation, breakage by size, and fields with a kernel. The product with a full matrix does not, as its rows are not next to each other in memory. Jacobians do not have such sums either.
+
+The terms are added in another order than before, so the last digits of a solve can change. Loops were always allowed to do that.
+
+1 January 2027, M1 Pro, one thread, [coagulation](../bench/models/coagulation.py) with its number of sizes changed, at a tolerance of 1e-6. Steps and errors are the same before and after:
+
+| Sizes | one f | Tsit5 | BDF | error of BDF |
+|---|---:|---:|---:|---:|
+| 100 | 1.6 -> 1.3 us | 0.54 -> 0.45 ms | 1.19 -> 1.13 ms | 2.7e-6 |
+| 500 | 35 -> 19 us | 9.0 -> 4.8 ms | 15.0 -> 8.7 ms | 5.4e-6 |
+| 1,000 | 144 -> 69 us | 35.1 -> 16.4 ms | 58.3 -> 29.9 ms | 7.1e-6 |
+
+Kvaerno5 and Radau5 spend most of their time on factors, and gain 2 to 11 %. The first solve, with nothing saved on disk, takes up to 13 ms longer.
 
 ## Networks
 
@@ -81,16 +105,40 @@ The rule looks at the places, not at the model: more than half of all passes are
 | Tsit5 | 15.6 ms, 4.3e-10 | 3.4 ms, 4.3e-10 | | |
 | BDF | 8.2 ms, 9.3e-9 | 5.1 ms, 9.3e-9 | 7.0 s, 1.8e-7 | 6.0 s, 2.1e-7 |
 
+## `exp` and others in loops
+
+`exp`, `log`, `sin`, `cos` and `tanh` of the system take one number at a time. `lanes.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
+
+| | Largest difference, in units in the last place | The system's function instead |
+|---|---:|---|
+| `exp`, `log` | 1 | never |
+| `sin`, `cos` | 2 | from 2^48 on |
+| `tanh` | 3 | never |
+
+0, infinity, NaN, and numbers below 2.2e-308 give what the system gives. If one argument in a loop needs the system's function, the loop notes it, and the whole function of the model is worked out once more with the system's functions. So such a call takes longer than before, but gives the system's numbers.
+
+The system's functions stay where ours would not help:
+
+- `pow`. As exact as the others, ours was only 3 % faster, and took 8 ms longer to compile.
+- Loops with fewer than 16 passes, small models, and code without loops.
+- Loops that do not read neighbours, or every second number. In `nerve`, where each loop reads every fourth number, LLVM does one pass at a time in any case.
+- Derivatives. Most of their time goes elsewhere, and their code would take up to 30 ms longer to compile.
+- Processors without FMA, which is `a * b + c` rounded once: x86 from before 2013. The code is made on the computer that runs it, which is asked for it.
+
+1 January 2027, M1 Pro, one thread: one `f` of 200 oscillators that all pull at each other, with 40,000 sines, went from 156 to 73 us, and one of a grid with 1,000 `exp` from 3.1 to 2.1 us.
+
+The last digits of a solve can therefore differ between two kinds of processors, as they already do between two systems.
+
 ## When there are loops
 
 The choice is in one place, `read` in `ways.py`. A *step* is a product, an `exp` and so on, and the size of a model is the number of steps with the formula of each state written out.
 
 | Model, with `compile="auto"` | What it gets |
 |---|---|
-| Up to 2,000 steps | SymEngine with `"optimized"`: a formula for each value. Ready soon, and fast to run |
+| Up to 2,000 steps | a formula for each value: `f` compiled with care, the others only translated. Ready soon, and fast to run |
 | More, and at least 8 passes for each loop | loops, written out if they read here and there: [Networks](#networks) |
-| More, but hardly any formula occurs twice | a formula for each value: `"optimized"` up to 5,000 steps, `"quick"` above |
-| Something that loops cannot do | a formula for each value: `"optimized"` if it is small, otherwise `"quick"` |
+| More, but hardly any formula occurs twice | a formula for each value: as for small models up to 5,000 steps, `"quick"` above |
+| Something that loops cannot do | a formula for each value: as for small models if it is small, otherwise `"quick"` |
 
 From 200 states on, a model without loops gives a warning. It says why, and names the line of the model. If one of the limits below was passed, the warning comes for small models too. `compile="quick"` and `"optimized"` never use loops.
 
@@ -113,4 +161,4 @@ If only a derivative passes a limit, only that function is made in the other way
 
 ## Checks
 
-`python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
+`python/test_lanes.py` compares `exp` and others in loops with the system's functions, and works out their polynomials again. `python/test_neighbours.py` compares convolutions of many forms with NumPy, and checks that every term is added once. `python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.

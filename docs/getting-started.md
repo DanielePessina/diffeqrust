@@ -22,7 +22,7 @@ This compiles the solver on your computer, which takes about a minute the first 
 |---|---|
 | macOS 15 or later, Apple silicon | works, and is tested |
 | Linux, arm64 | should build, but is not tested |
-| Linux, x86-64 | the same. It is slow without the [option below](#linux-on-x86-64) |
+| Linux, x86-64 | works, and is tested. See [below](#linux-on-x86-64) for processors from before about 2013, and for several computers |
 | Intel Macs, Windows | no |
 
 For a newer version: `uv lock --upgrade-package diffeqrust`, then `uv sync`.
@@ -33,11 +33,13 @@ Some parts need more packages. Name them in brackets: `"diffeqrust[jax] @ git+..
 
 ### Linux on x86-64
 
-Without more information, Rust makes code that runs on every such processor, and leaves out the fast instructions of the newer ones. Let it make code for yours. The library may then not run on another computer:
+The solver is built for the processor it finds. With AVX2 and FMA, which nearly all have since about 2013, it uses them, and then runs on no older one. If you install on one computer and run on another that is older, `import diffeqrust` says so. For one library that runs on all of them, but several times slower:
 
 ```sh
-RUSTFLAGS="-C target-cpu=native" uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
+
+`-C target-cpu=native` gains nothing more: between 0.89 and 1.08 times as fast on three processors of AMD and Intel, on 1 January 2027.
 
 ## A first model
 

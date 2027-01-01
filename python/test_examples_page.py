@@ -35,8 +35,12 @@ def check(program, want, names):
     number = r"\d+(?:\.\d*)?(?:e[+-]?\d+)?"
     words = lambda text: re.sub(number, "", text).split()
     assert words(out.getvalue()) == words(want)
+    # Rounding, which depends on the processor, changes how many steps a solve takes.
+    steps = lambda text: [int(n) for n in re.findall(r"(\d+) steps", text)]
+    np.testing.assert_allclose(steps(out.getvalue()), steps(want), rtol=0.1)
+    out, want = (re.sub(r"\d+ steps", "", text) for text in (out.getvalue(), want))
     # 1e-6 more, because an error of the solver that a program prints is not the same everywhere.
-    np.testing.assert_allclose(*([float(x) for x in re.findall(number, text)] for text in (out.getvalue(), want)), rtol=1e-3, atol=1e-6)
+    np.testing.assert_allclose(*([float(x) for x in re.findall(number, text)] for text in (out, want)), rtol=1e-3, atol=1e-6)
 
 
 @pytest.mark.parametrize("name, count", [("getting-started", 3), ("failed-solves", 2)])

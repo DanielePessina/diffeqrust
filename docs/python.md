@@ -140,7 +140,7 @@ g = r.backward({"blood": off})               # goes back: its derivative by each
 g.parameters.ke, g.start.gut, g.schedule.dose
 ```
 
-The loss stays in your hands: the solver only needs to know how it changes with each saved state. For `outputs`, write `r.backward(outputs={"effect": off})`. `g.schedule.dose` has the same rows as the schedule: the derivatives by each time and by each amount. `record` needs memory for each step, and works in `solve_many` too.
+The loss stays in your hands: the solver only needs to know how it changes with each saved state. For `outputs`, write `r.backward(outputs={"effect": off})`. `g.schedule.dose` has the same rows as the schedule: the derivatives by each time and by each amount. `record` needs memory for each step, and works in `solve_many` too. It takes longer than a plain solve, as its steps must [suit the derivatives too](sensitivities.md#the-steps-of-a-recorded-solve).
 
 The opposite is `r.forward`, in the direction of time: how does the result change if the parameters move this way? `r.forward({"ke": 1.0}).y.blood`. It solves once more, and does not need `record`. **[JAX, PyTorch](jax-and-pytorch.md) and the [`Simulator`](fitting.md) are all made of these two.** The literature calls them forward sensitivities and adjoints; JAX calls them `jvp` and `vjp`. In PyTorch, `backward` means the same as here, but `forward` means running the model, which is `solve` here.
 
@@ -156,7 +156,7 @@ start = {"blood": 10.0, "liver": {"drug": 0.0, "layers": np.zeros(20)}}
 # in results: r.y.liver.layers is times x 20
 ```
 
-**Compiled models stay on disk**, so the next session does not compile them again. `diffeqrust.cache.clear()` deletes them, and the environment variable `DIFFEQRUST_CACHE=off` keeps none.
+**Compiled models stay in memory and on disk**, so the same model is not compiled again when it is made again, or in the next session. `diffeqrust.cache.clear()` deletes them, and the environment variable `DIFFEQRUST_CACHE=off` keeps none on disk. Make a number that changes a parameter, not a constant in `rhs`: another constant is another model, and is compiled.
 
 **Sparse matrices.** Write `sparse_dot(A, y.layers)` instead of `A @ y.layers`.
 

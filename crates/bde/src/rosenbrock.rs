@@ -154,6 +154,14 @@ pub(crate) fn between<M: Rosenbrock>(x: f64, y0: &[f64], y1: &[f64], k: &[f64], 
     }
 }
 
+/// Only the states `which` of `between`.
+fn between_some<M: Rosenbrock>(x: f64, which: &[usize], y0: &[f64], y1: &[f64], k: &[f64], out: &mut [f64]) {
+    sum_up_some(which, out, y0, k, &weights_in_step::<M>(x).0[..M::stages()]);
+    for &i in which {
+        out[i] += x * (y1[i] - y0[i]);
+    }
+}
+
 /// The slope of that state in a step of size `h`. `zero` is a state of zeros.
 fn slope_between<M: Rosenbrock>(x: f64, h: f64, y0: &[f64], y1: &[f64], k: &[f64], zero: &[f64], out: &mut [f64]) {
     let s = M::stages();
@@ -255,7 +263,7 @@ impl Progress {
         // Derivatives: forward in columns, if `y` has them, or back over a tape.
         let wanted = save.tape.on || all > n;
         track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
-        save.tape.clear(p, &w.linear, t0);
+        save.tape.clear(p, &w.linear, t0, o.rtol);
         if save.tape.on {
             save.tape.for_rosenbrock::<M, P>(p);
         }
@@ -470,8 +478,9 @@ impl Progress {
         }
         let n = w.linear.n;
         let state = |x: f64, out: &mut [f64]| between_all::<M>(x, n, y, &w.y1, &w.k, out);
+        let some = |x: f64, which: &[usize], out: &mut [f64]| between_some::<M>(x, which, &y[..n], &w.y1, &w.k, out);
         // Is a state inside the step needed, or can the usual estimate miss an error?
-        let needed = self.track.inside(p, save, self.dir, self.t, self.t_new, &w.y1, &state);
+        let needed = self.track.inside(p, save, self.dir, self.t, self.t_new, &w.y1, &state, &some);
         if !needed && (p.autonomous() || !M::blind_to_time()) {
             return false;
         }
@@ -575,8 +584,10 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
         Ok(sens) => sens,
         Err(status) => return Report::new(status, t0),
     };
+    let along = sens.along.clone();
     let mut x = Bends::new(p, sens);
     let mut g = Progress::new::<M, P>(p, y, t0, t1, o, w, save);
+    g.track.speeds.along = along;
     // Each round is one attempt at a step.
     while g.prepare::<M, P>(&mut x, p, y, o, w, save) {
         let mut err = try_step::<M, P>(&mut g, p, &y[..w.linear.n], o, w);

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::border::{Packed, bde_last_trap_code, bde_last_trap_msg};
+use crate::places::UNSOLVED;
 use crate::prepared::*;
 use std::ffi::CStr;
 use std::ptr::{null, null_mut};
@@ -164,6 +165,7 @@ fn decaying() -> u64 {
 
 struct Many {
     y: Vec<f64>,
+    states: Vec<f64>,
     codes: Vec<i32>,
     counters: Vec<usize>,
     recorded: Vec<u64>,
@@ -171,15 +173,25 @@ struct Many {
 
 /// One solve from 1 at 0 to 1 for each of `p`, with a jump by 1 at 0.5. Recorded: for the derivatives by `p` and by the amount.
 fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
+    solve_with(handle, p, record, &vec![0; p.len()])
+}
+
+/// The same with other jumps than number 0.
+fn solve_with(handle: u64, p: &[f64], record: bool, jumps: &[usize]) -> Many {
     let count = p.len();
-    let mut m =
-        Many { y: vec![1.0; count], codes: vec![-1; count], counters: vec![0; COUNTERS * count], recorded: vec![0; if record { count } else { 0 }] };
+    let mut m = Many {
+        y: vec![1.0; count],
+        states: vec![7.0; count],
+        codes: vec![-1; count],
+        counters: vec![0; COUNTERS * count],
+        recorded: vec![0; if record { count } else { 0 }],
+    };
     let columns = if record { 2 } else { 0 };
     let (starts, which, ones) = ([0, 1, 1], [0], vec![1.0; 2 * count]);
     let plan_at: Vec<usize> = (0..=count).collect();
     let (stops, none, by_amount) = (vec![0.5; count], vec![usize::MAX; count], vec![if record { 1 } else { usize::MAX }; count]);
     let (zeros, saves) = (vec![0.0; count], vec![1_usize; count]);
-    let (jumps, mut states, mut ends) = (vec![0_usize; count], vec![0.0; count], vec![0.0; count]);
+    let mut ends = vec![0.0; count];
     let method = "bdf";
     // SAFETY: every length is that of its array.
     unsafe {
@@ -190,7 +202,7 @@ fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
             plan_at.as_ptr(), count + 1, stops.as_ptr(), count, jumps.as_ptr(), count, ones.as_ptr(), count, none.as_ptr(), count, by_amount.as_ptr(), count,
             m.y.as_mut_ptr(), count, zeros.as_ptr(), count, ones.as_ptr(), count,
             1e-9, 1e-11, null(), 0, 0.0, 10_000, 5, -1, 0, 0, null(), 0,
-            saves.as_ptr(), count, ones.as_ptr(), count, states.as_mut_ptr(), count, ends.as_mut_ptr(), count,
+            saves.as_ptr(), count, ones.as_ptr(), count, m.states.as_mut_ptr(), count, ends.as_mut_ptr(), count,
             m.counters.as_mut_ptr(), COUNTERS * count, m.codes.as_mut_ptr(), count, m.recorded.as_mut_ptr(), m.recorded.len(),
         );
     }
@@ -216,6 +228,38 @@ fn a_prepared_model_solves_one_and_many() {
 }
 
 #[test]
+fn states_that_a_solve_did_not_come_to_are_nan() {
+    let handle = decaying();
+    let m = solve_all(handle, &[1.0, f64::NAN, 2.0], false);
+    assert_eq!(m.codes.iter().map(|&code| code == 0).collect::<Vec<_>>(), [true, false, true]);
+    assert!(m.states[0] == m.y[0] && m.states[1].is_nan() && m.states[2] == m.y[2]);
+    assert_eq!(bde_model_free(handle), 1);
+}
+
+#[test]
+fn after_a_panic_no_place_looks_like_a_result() {
+    let handle = decaying();
+    for count in [1, 40] {
+        // One solve makes a jump that the model does not have.
+        let wrong = count / 2;
+        let jumps: Vec<usize> = (0..count).map(|i| if i == wrong { 9 } else { 0 }).collect();
+        let m = solve_with(handle, &vec![1.0; count], false, &jumps);
+        assert!(trap().0 == 1 && trap().1.contains("out of bounds"));
+        for i in 0..count {
+            let (code, y, state) = (m.codes[i], m.y[i], m.states[i]);
+            assert!(
+                if code == 0 { i != wrong && y == state && y < 1.0 } else { code == UNSOLVED && y.is_nan() && state.is_nan() },
+                "{i}: {code} {y} {state}"
+            );
+        }
+        assert_eq!(m.codes[wrong], UNSOLVED);
+    }
+    // The next solve is as always.
+    assert_eq!((solve_all(handle, &[1.0], false).codes, trap().0), (vec![0], 0));
+    assert_eq!(bde_model_free(handle), 1);
+}
+
+#[test]
 fn the_way_back_goes_through_a_jump() {
     let handle = decaying();
     // df/dp; the conditions, of which there are none; the state after the jump; its delay; and by its amount.
@@ -230,32 +274,34 @@ fn the_way_back_goes_through_a_jump() {
     let m = solve_all(handle, &p, true);
     assert_eq!((trap().0, &m.codes), (0, &vec![0, 0]));
     assert!(m.recorded.iter().all(|&r| r != 0));
-    let (weights, mut first, mut gradient, mut codes) = ([1.0; 2], [0.0; 2], [0.0; 4], [9; 2]);
+    let (mut first, mut gradient, mut codes) = ([0.0; 5], [0.0; 10], [9; 5]);
     // SAFETY: every length is that of its array.
-    let mut back = |recorded: &[u64]| unsafe {
+    let mut back = |recorded: &[u64], weights: &[f64]| unsafe {
         bde_model_back(
             handle,
             null(),
             0,
             recorded.as_ptr(),
-            2,
+            5,
             weights.as_ptr(),
-            2,
+            5,
             first.as_mut_ptr(),
-            2,
+            5,
             gradient.as_mut_ptr(),
-            4,
+            10,
             codes.as_mut_ptr(),
-            2,
+            5,
         );
     };
-    back(&m.recorded);
-    assert_eq!((trap(), codes), ((0, String::new()), [0; 2]));
-    for (i, p) in p.iter().enumerate() {
-        let (whole, half) = ((-p).exp(), (-p / 2.0).exp());
-        close(first[i], whole);
-        close(gradient[2 * i], -whole - half / 2.0);
-        close(gradient[2 * i + 1], half);
+    // The solves come several times, each time with a weight of its own.
+    let (which, weights) = ([0, 1, 1, 0, 1], [1.0, 1.0, -2.0, 3.0, 0.0]);
+    back(&which.map(|i: usize| m.recorded[i]), &weights);
+    assert_eq!((trap(), codes), ((0, String::new()), [0; 5]));
+    for (k, (i, by)) in which.into_iter().zip(weights).enumerate() {
+        let (whole, half) = ((-p[i]).exp(), (-p[i] / 2.0).exp());
+        close(first[k], by * whole);
+        close(gradient[2 * k], -by * (whole + half / 2.0));
+        close(gradient[2 * k + 1], by * half);
     }
     assert_eq!((bde_recorded_free(m.recorded[0]), bde_recorded_free(m.recorded[0]), bde_model_free(m.recorded[1])), (1, 0, 0));
     assert_eq!((bde_recorded_free(m.recorded[1]), bde_model_free(handle)), (1, 1));

@@ -64,6 +64,9 @@ pub(crate) const NOTHING: usize = usize::MAX;
 
 #[derive(Clone)]
 pub struct Tape {
+    /// A recorded solve can take one column along behind its state, so that its steps suit the derivatives too: that in the direction with these numbers, one for
+    /// each parameter. The column starts as dy0/dp in this direction; see `along.rs`. Without a column the steps suit only the state.
+    pub along: Vec<f64>,
     /// Nothing is noted if this is false.
     pub(crate) on: bool,
     /// The most numbers it may hold. A solve that needs more ends with `TapeFull`.
@@ -101,6 +104,8 @@ pub struct Tape {
     /// If that state was moved onto the constraints by itself: which J belongs to it.
     pub(crate) bound: Vec<usize>,
     pub(crate) end: f64,
+    /// The tolerance of the solve.
+    pub(crate) rtol: f64,
 }
 
 impl Tape {
@@ -120,6 +125,7 @@ impl Tape {
             dense: vec![],
         };
         Tape {
+            along: vec![],
             on,
             limit: None,
             full: false,
@@ -145,6 +151,7 @@ impl Tape {
             place: vec![],
             bound: vec![],
             end: 0.0,
+            rtol: 0.0,
         }
     }
 
@@ -164,19 +171,21 @@ impl Tape {
     }
 
     /// Forgets the solve before. The new one starts at `t`.
-    pub(crate) fn clear<P: Problem>(&mut self, p: &P, l: &Linear, t: f64) {
+    pub(crate) fn clear<P: Problem>(&mut self, p: &P, l: &Linear, t: f64, rtol: f64) {
         if !self.on {
             return;
         }
         // A model of ours without events and stops has no occasion to change.
         let still = !P::outside() && p.events() == 0 && !p.next_stop(t).is_finite();
         *self = Tape {
+            along: std::mem::take(&mut self.along),
             limit: self.limit,
             again: self.again && (still || p.memory_size().is_some()),
             size: p.memory_size().unwrap_or(0),
             n: p.size(),
             m: p.parameters(),
             mass: l.diagonal_mass().unwrap_or_default(),
+            rtol,
             ..Tape::new(true)
         };
     }
@@ -225,6 +234,7 @@ impl Tape {
 
     /// The way back needs J and df/dp here. False if the model does not give both, or if there is no room for them.
     pub(crate) fn keep_slopes<P: Problem>(&mut self, p: &mut P, l: &mut Linear, t: f64, y: &[f64]) -> bool {
+        let y = &y[..self.n];
         self.full = self.limit.is_some_and(|limit| self.numbers() > limit);
         if self.full {
             return false;
@@ -378,6 +388,9 @@ impl Tape {
     }
 }
 
+/// Even with new factors, a linear system of the way back takes about so many rounds of correction.
+const ROUNDS: usize = 3;
+
 /// What the way back works with. All are derivatives of the number. `state` is by the state just after the note at hand, and `x` the solution
 /// of a linear system. For BDF, `after` and `before` are by the differences after a step and before it. For the other methods, `after`
 /// has the parts of a step, each as long as a state: first by what each stage found, then by the state at the end, then by that at the start.
@@ -390,6 +403,9 @@ pub(crate) struct Back {
     pub(crate) side: Vec<f64>,
     pub(crate) r: Vec<f64>,
     pub(crate) have: bool,
+    /// The rounds of correction beyond `ROUNDS` in each solution since the last factors, and how many of them take as long as new factors.
+    pub(crate) more: f64,
+    pub(crate) worth: f64,
     pub(crate) c: f64,
     pub(crate) mass: Vec<f64>,
 }
@@ -458,6 +474,13 @@ impl Tape {
         }
     }
 
+    /// A good `exact` for `back`. What the corrections leave adds up over the steps, so it has to be far smaller than the error that the steps make
+    /// anyway. Measured on seven models with BDF, Kvaerno5 and Radau5 at tolerances from 1e-4 to 1e-9: with a hundredth of the tolerance, the error of the
+    /// gradient has the same two digits as with 1e-10. With 1e-7 at a tolerance of 1e-9, it grew up to 130 times.
+    pub fn exact(&self) -> f64 {
+        (0.01 * self.rtol).clamp(1e-10, 1e-6)
+    }
+
     /// Puts in `first` the derivatives by the first state, and in `gradient` those by the parameters, where the first state
     /// counts as given. `weights` has the derivatives by the saved states, one state after another. The model has to be the one that was
     /// solved, and `w` was made for it. False if there are no usable factors.
@@ -504,6 +527,8 @@ impl Tape {
             side: vec![0.0; n],
             r: vec![0.0; n],
             have: false,
+            more: 0.0,
+            worth: rounds_for_factors(l),
             c: 0.0,
             mass: self.mass.clone(),
         };
@@ -703,7 +728,7 @@ pub(crate) fn times_jac(model: &Pattern, jac: &[f64], by: f64, x: &[f64], out: &
 
 impl Back {
     /// Solves `(M / c - J)' x = side`. The factors of a later step help: each round corrects what they leave, until the last correction is
-    /// smaller than `exact` times the solution. New factors only if that is slow.
+    /// smaller than `exact` times the solution. New factors only if that is slow, or if more rounds than usual have cost as much by now.
     pub(crate) fn solve(&mut self, l: &mut Linear, jac: &[f64], c: f64, exact: f64) -> bool {
         copy(&mut l.jac, jac);
         let n = l.n;
@@ -713,13 +738,14 @@ impl Back {
                     return false;
                 }
                 self.have = true;
+                self.more = 0.0;
                 self.c = c;
             }
             let relax = relaxation(c, self.c);
             self.x.fill(0.0);
             copy(&mut self.r, &self.side);
             let mut previous = f64::INFINITY;
-            for _ in 0..12 {
+            for round in 1..=12usize {
                 l.solve_transposed(&mut self.r);
                 let (mut change, mut size) = (0.0f64, 0.0f64);
                 for i in 0..n {
@@ -729,6 +755,8 @@ impl Back {
                     size = size.max(self.x[i].abs());
                 }
                 if change <= exact * size {
+                    self.more += round.saturating_sub(ROUNDS) as f64;
+                    self.have = self.more <= self.worth;
                     return true;
                 }
                 let shrinks = change <= SLOW * previous;
@@ -738,11 +766,9 @@ impl Back {
                 previous = change;
                 // What is left of the side: `side - M x / c + J' x`.
                 for j in 0..n {
-                    let mut sum = self.side[j] - self.mass[j] * self.x[j] / c;
-                    for e in l.model.column(j) {
-                        sum = jac[e].mul_add(self.x[l.model.rows[e]], sum);
-                    }
-                    self.r[j] = sum;
+                    let entries = l.model.column(j);
+                    let by_jac = column_times(&l.model.rows[entries.clone()], &jac[entries], &self.x);
+                    self.r[j] = self.side[j] - self.mass[j] * self.x[j] / c + by_jac;
                 }
             }
         }

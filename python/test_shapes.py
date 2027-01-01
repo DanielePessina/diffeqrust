@@ -202,6 +202,28 @@ def test_parameters_that_are_one_array():
     assert m.solve_many([0, 1], np.stack([rates, 2 * rates, 0 * rates])).y.shape == (3, 2, 2)
 
 
+def test_what_a_dictionary_leaves_out_is_as_the_model_has_it():
+    usual = {"k": 1.0, "a": np.arange(3.0), "organ": {"v": 5.0, "d": np.full((2, 2), 7.0), "deep": {"x": -0.0}}, "none": {}, "last": 9.0}
+    m = Model(lambda t, y, p: -p.k * y, start=1.0, parameters=usual)
+    row = np.array([1, 0, 1, 2, 5, 7, 7, 7, 7, -0.0, 9])
+    at = lambda *changes: np.array([[dict(change).get(i, x) for i, x in enumerate(row)] for change in changes])
+    for given, want in [
+        ({}, at({})), ({"last": 2}, at({10: 2})), ({"last": True, "k": np.float32(0.5)}, at({0: 0.5, 10: 1})),
+        # One number serves a whole array, `None` is as if left out, and the order of the names does not matter.
+        ({"organ": {"deep": {"x": 4.0}, "d": 3.0}, "k": None}, at({5: 3, 6: 3, 7: 3, 8: 3, 9: 4})),
+        # One more axis in front: a row for each solve, and what has none is the same for all.
+        ({"last": [1.0, 2.0], "a": [4, 5, 6]}, at({1: 4, 2: 5, 3: 6, 10: 1}, {1: 4, 2: 5, 3: 6, 10: 2})),
+        ({"organ": {"d": np.stack([np.zeros((2, 2)), np.ones((2, 2))])}}, at({5: 0, 6: 0, 7: 0, 8: 0}, {5: 1, 6: 1, 7: 1, 8: 1})),
+        ({"k": np.empty(0)}, np.empty((0, 11))),
+    ]:
+        got = m._p_shape.over(given, m._usual)
+        assert got.tobytes() == want.tobytes() and got.shape == want.shape, given
+    np.testing.assert_array_equal(m._usual, [row])
+    # And only some of many single numbers.
+    flat = Model(lambda t, y, p: -p.k3 * y, start=1.0, parameters={f"k{i}": float(i) for i in range(100)})
+    np.testing.assert_array_equal(flat._p_shape.over({"k7": 0.5, "k3": 2}, flat._usual), [[{7: 0.5, 3: 2}.get(i, i) for i in range(100)]])
+
+
 def test_one_number():
     m = Model(lambda t, y, p: -p * y, start=2.0, parameters=np.array(0.5))
     r = m.solve([0, 1, 2], **TIGHT)
@@ -215,6 +237,11 @@ def test_mistakes_in_parameters_are_explained():
         (lambda: m.solve([0, 1], {"a": {"q": 1.0}}), "no parameter 'a.q'"),
         (lambda: m.solve([0, 1], {"a": {"k": np.ones(3)}, "b": 1.0}), "3 values for 2 parameters"),
         (lambda: m.solve([0, 1], {"a": {"k": np.ones((4, 2))}, "b": 1.0}), "parameters has 4: use solve_many"),
+        (lambda: m.solve([0, 1], {"b": {"k": 1.0}}), "b is one number, not a dictionary"),
+        (lambda: m.solve([0, 1], {"a": 1.0}), "a is a dictionary of 'k', and got an array of shape"),
+        (lambda: m.solve_many([0, 1], {"b": [1.0, 2.0], "a": {"k": np.ones((3, 2))}}), "the parts of the parameter are for 2 and 3 solves"),
+        # Of several mistakes, the first in the order of the model.
+        (lambda: m.solve([0, 1], {"b": np.ones((2, 2)), "a": {"k": np.ones(3)}}), "3 values for 2 parameters"),
         (lambda: Model(lambda t, y, p: -p.k * y, start=1.0, parameters=["k"]), "needs a value"),
     ]:
         with pytest.raises((ValueError, TypeError), match=message):

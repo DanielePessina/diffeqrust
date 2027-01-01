@@ -48,7 +48,8 @@ class TorchModel:
         model, tensors = self._model, {}
         given = [_taken(part, (name,), tensors) for name, part in (("parameters", parameters), ("start", start), ("schedule", schedule))]
         found = []  # The solution, for what is not a tensor.
-        y, outputs = _Solve.apply(lambda values, record: found.append(_run(run, t, given, values, options, record)) or found[0], model, list(tensors), *tensors.values())
+        record = torch.is_grad_enabled() and any(a.requires_grad for a in tensors.values())
+        y, outputs = _Solve.apply(lambda values: found.append(_run(run, t, given, values, options, record)) or found[0], lambda: found[0], list(tensors), *tensors.values())
         return Solution(model.shape.arrange(y), None if model.outputs is None else model._o_shape.arrange(outputs), found[0].ok, found[0].error)
 
 
@@ -88,29 +89,62 @@ def _has_tensor(tree):
 def _joined(tree):
     if _has_tensor(tree) and not isinstance(tree, torch.Tensor):
         return torch.stack([_joined(part) for part in tree])
-    return torch.as_tensor(tree).to("cpu", torch.float64)
+    return torch.as_tensor(tree).to("cpu", torch.float64, copy=True)  # The program may change its tensor before the way back.
 
 
 class _Solve(torch.autograd.Function):
-    """What PyTorch sees as one operation: tensors to all states and outputs, with the numbers in the last axis."""
+    """What PyTorch sees as one operation: tensors to all states and outputs, with the numbers in the last axis. `run` solves, and `solution` then gives what it found."""
 
     @staticmethod
-    def forward(ctx, run, model, paths, *tensors):
-        r = run([a.detach().numpy() for a in tensors], any(ctx.needs_input_grad))
-        ctx.solution, ctx.model, ctx.paths, ctx.shapes = r, model, paths, [a.shape for a in tensors]
+    def forward(run, solution, paths, *tensors):
+        r = run([a.detach().numpy() for a in tensors])
         lead = 1 + np.ndim(r.ok)
         outputs = np.zeros((*np.shape(r.ok), len(r.t), 0)) if r.outputs is None else flat(r.outputs, lead)
         return torch.from_numpy(np.array(flat(r.y, lead))), torch.from_numpy(np.array(outputs))
 
     @staticmethod
-    @torch.autograd.function.once_differentiable
+    def setup_context(ctx, inputs, result):
+        _, solution, paths, *tensors = inputs
+        ctx.solution = solution()
+        ctx.places = [(path, a.shape) for path, a in zip(paths, tensors)]
+        ctx.save_for_backward(*tensors)
+
+    @staticmethod
     def backward(ctx, by_y, by_outputs):
-        model, r = ctx.model, ctx.solution
-        found = r.backward(model.shape.arrange(by_y.numpy()), None if r.outputs is None else model._o_shape.arrange(by_outputs.numpy()))
-        many = np.ndim(r.ok)
+        needed = ctx.needs_input_grad[3:]
+        # An ordinary `backward` needs no operation of PyTorch, which takes longer. `vmap` and a second derivative do.
+        back = _Back.apply if torch.is_grad_enabled() or torch._C._are_functorch_transforms_active() else _Back.forward
+        found = iter(back(ctx.solution, [place for place, need in zip(ctx.places, needed) if need], by_y, by_outputs, *ctx.saved_tensors))
+        return None, None, None, *(next(found) if need else None for need in needed)
+
+
+class _Back(torch.autograd.Function):
+    """The way back, as an operation of its own. For the rows of a Jacobian, PyTorch puts axes in front of the weights with its `vmap`.
+    They are flattened to one, and all rows go back at once, on all cores. `tensors` are what went into the solve. They are only here so that
+    a second derivative by them is an error, and not zero."""
+
+    @staticmethod
+    def forward(solution, places, by_y, by_outputs, *tensors):
+        many = np.ndim(solution.ok)
+        front = by_y.shape[:by_y.ndim - 2 - many]
+        rows = [w.numpy().reshape(-1, *np.shape(solution.ok) or (1,), *w.shape[-2:]) if w.shape[-1] else None for w in (by_y, by_outputs)]
+        found = solution._past.backward_all(*rows)
         # What was given once for many solves gets the sum over them.
-        return None, None, None, *(torch.from_numpy(np.array(_by(found, path, many))).sum_to_size(shape) if needed else None
-                                   for path, shape, needed in zip(ctx.paths, ctx.shapes, ctx.needs_input_grad[3:]))
+        own = lambda gradient, path, shape: torch.from_numpy(np.array(_by(gradient, path, many))).sum_to_size(shape)
+        return tuple(torch.stack([own(gradient, *place) for gradient in found]).reshape((*front, *place[1])) for place in places)
+
+    @staticmethod
+    def setup_context(ctx, inputs, result):
+        pass
+
+    @staticmethod
+    def backward(ctx, *weights):
+        raise RuntimeError("a solve in PyTorch has only first derivatives")
+
+    @staticmethod
+    def vmap(info, axes, solution, places, by_y, by_outputs, *tensors):
+        rows = [w.expand(info.batch_size, *w.shape) if axis is None else w.movedim(axis, 0) for w, axis in zip((by_y, by_outputs), axes[2:])]
+        return _Back.apply(solution, places, *rows, *tensors), (0,) * len(places)
 
 
 def _by(gradient, path, many):

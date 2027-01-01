@@ -42,7 +42,7 @@ Everything meets in `bde::Problem`, the list of questions that a solver may ask 
 | Rosenbrock, ESDIRK, Radau, explicit | `rosenbrock.rs`, `dirk.rs`, `radau.rs`, `explicit.rs` in `crates/bde/src/` |
 | Where are the coefficients? | `crates/bde/src/*_tableaus.rs`, generated once from the sources in the README |
 | Events and saved times | `crates/bde/src/track.rs`, and [Events](events.md) |
-| Many solves on all cores | `crates/bde/src/batch.rs`; four at once per core: `crates/bde/src/lanes.rs` |
+| Many solves on all cores | `crates/bde/src/batch.rs`; four at once per core: `crates/bde/src/lanes.rs`; where the results go: `crates/capi/src/places.rs` |
 
 ## The linear solver
 
@@ -52,7 +52,7 @@ An implicit method solves linear systems with the same pattern of zeros again an
 - **For each new matrix:** compute the factors (`factor.rs`).
 - **For each right side:** solve, which is cheap.
 
-`complex.rs` is for Radau, `batch.rs` for four matrices at once, `many.rs` for eight right sides, and `transpose.rs` for going backwards. More: [Sparse LU](sparse-lu.md).
+`complex.rs` is for Radau, `batch.rs` for four matrices at once, `many.rs` for up to sixteen right sides, and `transpose.rs` for going backwards. More: [Sparse LU](sparse-lu.md).
 
 BDF can also solve them without factors, by GMRES. `crates/bde/src/turns.rs` decides, and may change its mind during a solve: [LU or GMRES](gmres.md).
 
@@ -61,14 +61,14 @@ BDF can also solve them without factors, by GMRES. `crates/bde/src/turns.rs` dec
 | | How | Files |
 |---|---|---|
 | Forwards | columns `dy/dp` stand behind the state, and each step solves for them too, with the same factors | `sens.rs`, `*_sens.rs` |
-| Backwards | the solve notes each step on a tape. `Tape::back` then goes from the last step to the first | `tape.rs`, `*_sens.rs` |
+| Backwards | the solve notes each step on a tape. `Tape::back` then goes from the last step to the first. One column for all parameters at once goes along, so that the steps suit the derivatives too | `tape.rs`, `along.rs`, `*_sens.rs` |
 
 Forwards costs more with each parameter, backwards hardly. More: [Sensitivities](sensitivities.md).
 
 ## From Python
 
 1. `symbols.py` calls the user's function once, with symbols instead of numbers. That gives formulas.
-2. `formulas.py` derives the Jacobian and the other derivatives, and makes machine code in memory. Both are done by SymEngine. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks. See [loops.md](loops.md).
+2. `formulas.py` derives the Jacobian and the other derivatives with SymEngine, and `machine.py` makes machine code of all formulas in memory, with LLVM. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks. See [loops.md](loops.md).
 3. `_core.py` passes the addresses of that code to the Rust library, `libbde`.
 4. `crates/capi/src/prepared.rs` makes a `bde::Problem` of them. The solver then runs without going back to Python.
 
