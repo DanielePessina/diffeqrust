@@ -78,7 +78,7 @@ mod lanes {
     }
 }
 
-/// For other processors the compiler finds the instructions. It needs `-C target-cpu=native` for a fast `fma`.
+/// For other processors the compiler finds the instructions. On x86-64, `fma` is fast only with `-C target-cpu=x86-64-v3` or `native`; `build.sh` takes care of that.
 #[cfg(not(target_arch = "aarch64"))]
 mod lanes {
     use std::array::from_fn;

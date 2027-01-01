@@ -32,11 +32,24 @@ def _library():
     own = Path(__file__).parent / ("libbde.dylib" if sys.platform == "darwin" else "libbde.so")
     path = Path(os.environ.get("DIFFEQRUST_LIBRARY") or own)
     try:
-        return ctypes.CDLL(str(path))
+        library = ctypes.CDLL(str(path))
     except OSError as e:
         why = f"{path.name} does not run here" if path.exists() else f"this copy has no {path.name}"
         raise ImportError(f"diffeqrust has no solver for this system ({sys.platform}, {platform.machine()}): {why}. "
                           "It supports macOS 15 or later on Apple silicon, and Linux if built there") from e
+    if library.bde_needs_v3() and (missing := _missing(Path("/proc/cpuinfo"))):
+        raise ImportError(f"diffeqrust was built for a newer processor: this one has no {', '.join(missing)}. Install it again on this computer, without the "
+                          "cache (uv sync --reinstall-package diffeqrust --no-cache), or with RUSTFLAGS=\"-C target-cpu=x86-64\" for one library that runs on all")
+    return library
+
+
+def _missing(info):
+    """Which instructions of x86-64-v3 the processor does not have, by the file where Linux lists them. Without them, the first solve would end Python."""
+    try:
+        flags = next((line for line in info.read_text().splitlines() if line.startswith("flags")), None)
+    except OSError:
+        return []
+    return [] if flags is None else [name for name in ("avx2", "fma", "bmi1", "bmi2", "f16c", "abm", "movbe") if name not in flags.split()]
 
 
 lib = _library()
