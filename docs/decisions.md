@@ -267,6 +267,17 @@ The cause: several steps before and after a solve looked through all names once 
 | Without `bench/quick.py` | | it counts instructions only on a Mac, and the machines of GitHub differ from run to run |
 | No job for macOS or Linux on Arm | *open* | the first is where we work |
 
+## 1 January 2027: the plan of the LU, for large models
+
+Trials on an M1 Pro, one thread, median of 3. No public name is new, and every plan is the same as before.
+
+| Decision | | Why |
+|---|---|---|
+| The gaps in the scratch memory are kept in a list, in place of a search through all parts in use | | each block searched all of them, so twice the states took four times as long. For two fields on a ring of 65,536 states, the plan takes 11 ms instead of 736 |
+| Children are put in order by lists of the columns with the same count | | each was put into its place among all its siblings: for 16,000 states of cells that share ten substances, the plan takes 10 ms instead of 514, with the row above |
+| The places themselves stay as they are, also where others would need less memory | | so every result keeps its digits. A test compares them with the simple rules |
+| No sorting and no tree of gaps | | they took 1.1 to 1.3 times as long as now for chains, where there is nothing to gain |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |
