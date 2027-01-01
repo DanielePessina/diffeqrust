@@ -111,7 +111,8 @@ def test_products_by_differences_with_events_and_doses():
 
 
 def test_bdf_up_to_order_six():
-    model = Model(lambda t, y, p: -p.k * (y - np.cos(t)), np.ones(3), {"k": np.array([1.0, 30.0, 1000.0])})
+    # With a rate of 1000, a change of 1e-13 moved the steps of order 6 from 430 to 670. With these, no step count moves.
+    model = Model(lambda t, y, p: -p.k * (y - np.cos(t)), np.ones(3), {"k": np.array([1.0, 3.0, 10.0])})
     steps = lambda order: model.solve([0.0, 20.0], solver=BDF(max_order=order, **TIGHT))
     runs = [steps(order) for order in (2, 5, 6)]
     assert runs[0].stats["accepted"] > runs[1].stats["accepted"] > runs[2].stats["accepted"]
