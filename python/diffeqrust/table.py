@@ -22,12 +22,17 @@ def read(frame, experiment, time, amount=None, to=None):
     amounts = np.zeros(len(times)) if amount is None else np.nan_to_num(column(amount).astype(np.float64))
     if not np.isfinite(times).all():
         raise ValueError(f"a row has no time in the column {time!r}")
+    rows = {}
+    for i, name in enumerate(owner.tolist()):
+        rows.setdefault(name, []).append(i)
+    if any(name != name for name in rows):  # NaN.
+        raise ValueError(f"a row has no experiment in the column {experiment!r}")
     found = []
-    for name in dict.fromkeys(owner.tolist()):
-        own = owner == name
-        dose, saved = own & (amounts != 0), np.unique(times[own & (amounts == 0)])
+    for name, own in rows.items():
+        at, amount = times[own], amounts[own]
+        dose, saved = amount != 0, np.unique(at[amount == 0])
         if not saved.size:
             raise ValueError(f"experiment {name!r} has no measurement")
-        schedule = {} if to is None else {to: list(zip(times[dose].tolist(), amounts[dose].tolist()))}
-        found.append(Experiment(saved, schedule=schedule, t0=float(times[own].min()), name=name))
+        schedule = {} if to is None else {to: list(zip(at[dose].tolist(), amount[dose].tolist()))}
+        found.append(Experiment(saved, schedule=schedule, t0=float(at.min()), name=name))
     return found

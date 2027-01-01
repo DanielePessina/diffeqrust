@@ -235,6 +235,22 @@ Rust's default for x86-64 has no instruction for a multiply-add, so each one was
 | `import diffeqrust` is an error on a processor without these instructions | | otherwise the first solve would end Python without a word |
 | No choice while it runs, with the code for both | *open* | every loop would exist twice, and nobody ships wheels yet |
 
+## 1 January 2027: many names
+
+Trials on an M1 Pro, before and after in turn, median of five. The results are the same to the last digit.
+
+The cause: several steps before and after a solve looked through all names once more for each name, each state or each experiment. That does not show with ten of them, and with thousands it took seconds.
+
+| Decision | | Why |
+|---|---|---|
+| What a name stands for, such as `bins` for `bins[0]` and `bins[1]`, is found for all asked names in one pass over the names of the model (`inside` in `shape.py`) | | a `Simulator` that observes 2,000 states by name is made in 4.3 instead of 437 ms |
+| The pass is made each time, and no dictionary of all names is kept in the model | | it is quick enough, and a model stays as small as it was |
+| An unknown number that every experiment uses gets a new column at once. The others are compared with all columns together | | 2,000 unknowns of an array: 7.2 instead of 1,470 ms. Each unknown gets the same column as before |
+| Where the columns of the asked parameters are is worked out once, and not for each state | | 10 sensitivities of a model with 500 states and 500 parameters with names take 5.1 instead of 47 ms, with the solve. With 3 parameters and 2 states it costs 0.004 of 0.29 ms |
+| `table.read` collects the rows of all experiments in one pass | | 8,000 experiments of ten rows take 78 ms. Before, 1.7 s with names as text, and 6.2 s with objects, as pandas has them |
+| `table.read` says so if a row has no experiment (NaN) | | before, the message was that experiment `nan` has no measurement |
+| `Misfit` in `workflows/` collects the times of all solves in one pass, and looks for a solve only among those of the same experiment | | 800 conditions of ten measurements take 32 instead of 286 ms |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |

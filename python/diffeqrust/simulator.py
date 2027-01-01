@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .shape import inside
 from .solvers import BDF, EXPLICIT, Radau5, checked
 from .task import Directions, Task
 
@@ -143,7 +144,7 @@ class Simulator:
         """Fills `names`, the parameters `_fixed` of each experiment, and `_entries`: the solve, the parameter and the number in `x` that belong
         together."""
         model, known = self._model, list(self._model._parameters)
-        rows, own = [], []
+        rows, own, allowed = [], [], set(unknown)
         for k, e in enumerate(experiments):
             named = {}
             row = model._p_shape.over(_numbers(model._p_shape, e.parameters, 0, "", named), model._usual)
@@ -152,14 +153,13 @@ class Simulator:
             rows.append(row[0])
             given = model._p_shape.named(e.parameters)
             own.append({place: named.get(place) if given[place] else known[place] for place in range(len(known))})
-            if extra := [n for n in named.values() if n not in unknown]:
+            if extra := [n for n in named.values() if n not in allowed]:
                 raise ValueError(f"experiment {k} names {', '.join(map(repr, extra))}, which is not unknown")
         self._fixed = np.array(rows).reshape(len(experiments), -1)
         shared = {name for places in own for name in places.values()}
-        self.names = []
+        self.names, stands_for = [], inside(unknown, known)
         for name in unknown:
-            inside = [n for n in known if n == name or n.startswith((f"{name}.", f"{name}["))]
-            self.names += inside or [name]
+            self.names += [known[i] for i in stands_for[name]] or [name]
         if len(set(self.names)) < len(self.names):
             raise ValueError("a name in unknown occurs twice")
         if extra := [n for n in self.names if n not in shared]:
@@ -174,14 +174,13 @@ class Simulator:
         solve, place, number = self._entries
         self._active = np.zeros((solves, len(self.names)), bool)  # Whether a solve depends on a number.
         self._active[solve, number] = True
-        used, self._column = [], np.zeros(len(self.names), int)
-        for j in range(len(self.names)):
-            free = (c for c, taken in enumerate(used) if not (taken & self._active[:, j]).any())
-            if (c := next(free, len(used))) == len(used):
-                used.append(np.zeros(solves, bool))
-            used[c] |= self._active[:, j]
-            self._column[j] = c
-        self._columns = len(used)
+        used, self._columns, self._column = np.zeros_like(self._active.T), 0, np.zeros(len(self.names), int)  # `used`: columns x solves.
+        for j, own in enumerate(self._active.T):
+            # A number that every solve has can share with none.
+            free = [] if own.all() else np.flatnonzero(~used[:self._columns, own].any(axis=1))
+            self._column[j] = c = int(free[0]) if len(free) else self._columns
+            used[c] |= own
+            self._columns = max(self._columns, c + 1)
         # Those that the solver has to find. The unknown numbers that only `outputs` uses cost it nothing.
         self._solver_columns = len(np.unique(self._column[number[self._model._matters[place]]]))
 
@@ -200,13 +199,11 @@ class Simulator:
         self._width = width + len(rest)
 
     def _expand(self, names, what):
-        found = []
-        for name in [names] if isinstance(names, str) else names:
-            inside = [n for n in self.names if n == name or n.startswith((f"{name}.", f"{name}["))]
-            if not inside:
+        found = inside([names] if isinstance(names, str) else names, self.names)
+        for name, own in found.items():
+            if not own:
                 raise ValueError(f"{what} names {name!r}, which is not unknown")
-            found += inside
-        return found
+        return [self.names[i] for own in found.values() for i in own]
 
     def _checked(self, x, what="x"):
         x = np.asarray(x, dtype=np.float64)
@@ -273,15 +270,13 @@ class Simulator:
         """Fills `_observed`, the names, and `_places`: where each is in a row of all states and then all outputs."""
         model, states = self._model, list(self._model.shape.names())
         outputs = [] if model.outputs is None else list(model._o_shape.names())
-        found = {}
-        for name in ([observe] if isinstance(observe, str) else observe) if observe is not None else ():
-            for names, begin in ((outputs, len(states)), (states, 0)):
-                inside = {n: begin + i for i, n in enumerate(names) if n == name or n.startswith((f"{name}.", f"{name}["))}
-                if inside:
-                    found |= inside
-                    break
-            else:
+        asked = [] if observe is None else [observe] if isinstance(observe, str) else list(observe)
+        found, among_outputs, among_states = {}, inside(asked, outputs), inside(asked, states)
+        for name in asked:
+            if not (own := among_outputs[name] or among_states[name]):
                 raise ValueError(f"observe names {name!r}, which is neither an output nor a state")
+            names, begin = (outputs, len(states)) if among_outputs[name] else (states, 0)
+            found |= {names[i]: begin + i for i in own}
         if observe is None:
             found = {n: len(states) * bool(outputs) + i for i, n in enumerate(outputs or states)}
         if not found:
