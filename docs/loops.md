@@ -46,9 +46,11 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 **4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. Others are read from a table. If many terms go to one target, they are added up first and written once. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
 
+LLVM then lets a plain loop do two or more passes at once, in the lanes of the processor. A call of the system's `exp` would stop that, so loops of the equations, outputs and events get our own version: see [exp and others in loops](#exp-and-others-in-loops).
+
 If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
 
-**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
+**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code (`lanes.py` is one), of the version of llvmlite, and of the processor.
 
 Second derivatives, which Rosenbrock methods need, are more steps on the same tape: `along.py` has one rule for each kind of step.
 
@@ -80,6 +82,30 @@ The rule looks at the places, not at the model: more than half of all passes are
 | one df/dy | 15 us | 2.2 us | 79 us | keeps its loops |
 | Tsit5 | 15.6 ms, 4.3e-10 | 3.4 ms, 4.3e-10 | | |
 | BDF | 8.2 ms, 9.3e-9 | 5.1 ms, 9.3e-9 | 7.0 s, 1.8e-7 | 6.0 s, 2.1e-7 |
+
+## `exp` and others in loops
+
+`exp`, `log`, `pow`, `sin`, `cos` and `tanh` of the system take one number at a time. `lanes.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
+
+| | Largest difference, in units in the last place | The system's function instead |
+|---|---:|---|
+| `exp`, `log` | 1 | never |
+| `sin`, `cos` | 2 | from 2^48 on |
+| `tanh` | 3 | never |
+| `pow` | 1 for exponents up to 10, otherwise 4 | a negative number, or an exponent from 128 on |
+
+0, infinity, NaN, and numbers below 2.2e-308 give what the system gives. If one argument in a loop needs the system's function, the loop notes it, and the whole function of the model is worked out once more with the system's functions. So such a call takes longer than before, but gives the system's numbers.
+
+The system's functions stay where ours would not help:
+
+- Loops with fewer than 16 passes, small models, and code without loops.
+- Loops that do not read neighbours, or every second number. In `nerve`, where each loop reads every fourth number, LLVM does one pass at a time in any case.
+- Derivatives. Most of their time goes elsewhere, and their code would take up to 30 ms longer to compile.
+- Processors without FMA, which is `a * b + c` rounded once: x86 from before 2013. The code is made on the computer that runs it, which is asked for it.
+
+1 January 2027, M1 Pro, one thread: one `f` of 200 oscillators that all pull at each other, with 40,000 sines, went from 156 to 73 us, and one of a grid with 1,000 `exp` from 3.1 to 2.1 us. `pow` gains only 3 % there, with two lanes.
+
+The last digits of a solve can therefore differ between two kinds of processors, as they already do between two systems.
 
 ## When there are loops
 
@@ -113,4 +139,4 @@ If only a derivative passes a limit, only that function is made in the other way
 
 ## Checks
 
-`python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
+`python/test_lanes.py` compares `exp` and others in loops with the system's functions, and works out their polynomials again. `python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.

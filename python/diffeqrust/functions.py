@@ -79,11 +79,11 @@ def _values(trace, size):
     """The code for the results of a trace: loops, or every pass written out if it reads here and there, as in a network."""
     loops = values(trace)
     if not irregular(loops):
-        return Machine(trace, loops, size)
+        return Machine(trace, loops, size, inline=True)
     trace = copy(trace)
     share_sums(trace)
     loops = values(trace, written=True)
-    return Machine(trace, loops, size, Written) if short(loops) else Machine(trace, values(trace), size)
+    return Machine(trace, loops, size, Written) if short(loops) else Machine(trace, values(trace), size, inline=True)
 
 
 class LoopFunction(Function):
