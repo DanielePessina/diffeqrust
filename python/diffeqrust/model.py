@@ -8,7 +8,7 @@ import numpy as np
 from . import _core, ways
 from .events import WAYS, Event
 from .reading import positions
-from .shape import Parts, Shape
+from .shape import Parts, Shape, inside
 from .simulator import Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
@@ -394,14 +394,22 @@ class Model:
         place[wanted.arrays[1].astype(np.int64)] = np.arange(wanted.count)
         place = place.tolist()
 
+        def where(at, wide):
+            first = place[at.start] if at.stop > at.start else 0
+            return None if first < 0 else (slice(first, first + at.stop - at.start), wide)
+
+        # Once, and not for each state: a model can have many parameters, and only some are asked for.
+        asked = self._p_shape.each(where)
+
         def one(at, own):
             found, lead = columns[..., at, :], columns.shape[:-2] + own
 
-            def by(at, wide):
-                first = place[at.start] if at.stop > at.start else 0
-                return None if first < 0 else found[..., first:first + at.stop - at.start].reshape(lead + wide)
+            def by(part):
+                if isinstance(part, dict):
+                    return Parts({name: by(inner) for name, inner in part.items()})
+                return part and found[..., part[0]].reshape(lead + part[1])
 
-            return self._p_shape.each(by)
+            return by(asked)
 
         return shape.each(one)
 
@@ -428,12 +436,11 @@ class Model:
 
     def _expand(self, names, known, what):
         """The positions of the numbers that these names stand for: `bins` is all of `bins[0]`, `bins[1]` and so on."""
-        found = {}
-        for name in dict.fromkeys([names] if isinstance(names, str) else names):
-            inside = {s: i for s, i in known.items() if s == name or s.startswith((f"{name}.", f"{name}["))}
-            if not inside:
+        found, every, at = {}, list(known), list(known.values())
+        for name, own in inside([names] if isinstance(names, str) else names, every).items():
+            if not own:
                 raise ValueError(f"{what} names {name!r}, which the model does not have")
-            found |= inside
+            found |= {every[i]: at[i] for i in own}
         return found
 
     def _check_balances(self):

@@ -3,6 +3,7 @@
 The solver sees one long row of numbers. The user sees what `start` or `parameters` looks like. JAX does the same with its "pytrees"
 (https://docs.jax.dev/en/latest/pytrees.html).
 """
+import re
 import sys
 
 import numpy as np
@@ -193,6 +194,20 @@ def names_in(tree, lead, path):
     if isinstance(tree, dict):
         return {name: a for key, part in tree.items() for name, a in names_in(part, lead, f"{path}.{key}" if path else key).items()}
     return {path + (f"[{', '.join(map(str, i))}]" if i else ""): tree[(slice(None),) * lead + i] for i in np.ndindex(tree.shape[lead:])}
+
+
+def inside(asked, names):
+    """For each name in `asked`, the positions in `names` of the numbers that it stands for: `bins` is all of `bins[0]`, `bins[1]` and so on. One pass
+    over `names`, however many are asked for."""
+    found = {name: [] for name in asked}
+    for i, name in enumerate(names):
+        for part in (*(name[:end.start()] for end in _ENDS.finditer(name)), name):
+            if part in found:
+                found[part].append(i)
+    return found
+
+
+_ENDS = re.compile(r"[.\[]")  # Where the name of a part can end.
 
 
 def _and(missing, unknown):

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from diffeqrust import Event, Experiment, Kvaerno5, Model, add, balance
+from diffeqrust.shape import inside
 from diffeqrust.table import read
 from tables import TIGHT, by_p, table
 from test_events import DOSES, GIVEN
@@ -119,6 +120,28 @@ def test_several_threads_use_one_simulator():
         np.testing.assert_array_equal(j, sim.jacobian(x))
 
 
+def test_a_name_stands_for_the_numbers_inside_it():
+    names = ["a", "a.b", "a.b[0]", "a.b[1]", "ab", "a[0, 1]", "c.a", "b", "[2]"]
+    asked = ["b", "a.b", "a", "a.b[1]", "", "c", "d", "a["]
+    meant = {name: [i for i, n in enumerate(names) if n == name or n.startswith((name + ".", name + "["))] for name in asked}
+    assert inside(asked, names) == meant and list(inside(asked, names)) == asked
+
+
+def test_each_unknown_takes_the_first_column_that_is_free():
+    rng = np.random.default_rng(1)
+    m = Model(lambda t, y, p: {"x": -(p.a + p.b + p.c) * y.x}, {"x": 1.0}, {"a": 1.0, "b": 1.0, "c": 1.0})
+    each = [{name: f"u{u}" for name, u in zip("abc", rng.choice(12, 3, replace=False))} for _ in range(20)]
+    unknown = list(rng.permutation(sorted({u for e in each for u in e.values()})))
+    sim, used = m.simulator([Experiment([0, 1], parameters=e) for e in each], unknown), []
+    for name, column in zip(unknown, sim._column):
+        own = {i for i, e in enumerate(each) if name in e.values()}
+        assert column == next((c for c, taken in enumerate(used) if not taken & own), len(used))
+        if column == len(used):
+            used.append(set())
+        used[column] |= own
+    assert sim._columns == len(used) > 3
+
+
 def test_mistakes_are_explained():
     one = lambda unknown=("ke",), e=Experiment([0, 1]), **more: DRUG.simulator([e], list(unknown), **more)
     for call, message in [
@@ -160,6 +183,7 @@ def test_mistakes_in_a_table():
         ({}, {"amount": "dose"}, "name both"),
         ({"time": [np.nan] * 7}, {}, "no time"),
         ({"dose": [5.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]}, {"amount": "dose", "to": "dose"}, "'b' has no measurement"),
+        ({"id": [1.0, np.nan, 1.0, 1.0, 1.0, np.nan, 1.0]}, {}, "a row has no experiment in the column 'id'"),
     ]:
         with pytest.raises(ValueError, match=message):
             read({**ROWS, **change}, "id", "time", **options)
