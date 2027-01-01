@@ -158,6 +158,24 @@ fn sub_row(row: &mut [f64], l: &[f64], b: &[f64], b_step: usize) {
     }
 }
 
+/// `to -= by[0] rows[0] + ... + by[3] rows[3]`. Faster than one row after the other, as `to` is read and written only once.
+#[inline]
+pub(crate) fn subtract_rows(to: &mut [f64], by: [f64; 4], rows: [&[f64]; 4]) {
+    let rows = rows.map(|row| &row[..to.len()]);
+    let by = by.map(|v| -v);
+    let v = by.map(F64x4::splat);
+    let parts = rows.map(|row| row.as_chunks::<4>().0);
+    let (to, to_rest) = to.as_chunks_mut::<4>();
+    let done = 4 * to.len();
+    for (i, y) in to.iter_mut().enumerate() {
+        let sum = (0..4).fold(F64x4::from_array(y), |sum, k| F64x4::fma(v[k], F64x4::from_array(&parts[k][i]), sum));
+        sum.write(y);
+    }
+    for (i, y) in to_rest.iter_mut().enumerate() {
+        *y = (0..4).fold(*y, |sum, k| by[k].mul_add(rows[k][done + i], sum));
+    }
+}
+
 /// `to += by * row`.
 #[inline(always)]
 pub(crate) fn add_row(to: &mut [f64], by: f64, row: &[f64]) {

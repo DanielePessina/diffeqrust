@@ -2,7 +2,7 @@
 //!
 //! `Factors::solve` is a chain of simple steps: `x = E3 E2 E1 b`. The transpose is the same chain backwards, each step
 //! transposed: `x = E1' E2' E3' b`. L and U are stored by rows, so here a row is added to many unknowns at once,
-//! where `solve` sums over a row.
+//! where `solve` sums over a row. As there, blocks of one or two columns have a shorter way: most blocks of a very sparse matrix are so small.
 
 use super::*;
 
@@ -19,14 +19,40 @@ impl Factors {
         for d in 0..p.blocks {
             let (at, w, rows) = p.block(d);
             let step = w + rows.len();
-            let y = &mut y[..rows.len()];
-            y.fill(0.0);
+            let u = &u[p.u_at[d]..p.u_at[d + 1]];
+            if w == 1 {
+                let v = x[at] * inv[at];
+                x[at] = v;
+                for (&i, u) in rows.iter().zip(&u[1..]) {
+                    x[i] -= u * v;
+                }
+                continue;
+            }
+            if w == 2 {
+                let (first, second) = u.split_at(step);
+                let one = x[at] * inv[at];
+                let two = (x[at + 1] - first[1] * one) * inv[at + 1];
+                (x[at], x[at + 1]) = (one, two);
+                for ((&i, u), v) in rows.iter().zip(&first[2..]).zip(&second[2..]) {
+                    x[i] -= u * one + v * two;
+                }
+                continue;
+            }
+            // First the unknowns of this block.
             let mine = &mut x[at..at + w];
-            for (k, row) in u[p.u_at[d]..p.u_at[d + 1]].chunks_exact(step).enumerate() {
+            for (k, row) in u.chunks_exact(step).enumerate() {
                 let v = mine[k] * inv[at + k];
                 mine[k] = v;
-                // The later unknowns of this block, then what the other blocks get.
                 add_row(&mut mine[k + 1..], -v, &row[k + 1..w]);
+            }
+            // Then what the other blocks get, from four rows at a time.
+            let y = &mut y[..rows.len()];
+            y.fill(0.0);
+            let (fours, rest) = mine.as_chunks::<4>();
+            for (v, some) in fours.iter().zip(u.chunks_exact(4 * step)) {
+                subtract_rows(y, *v, [0, 1, 2, 3].map(|k| &some[k * step + w..(k + 1) * step]));
+            }
+            for (v, row) in rest.iter().zip(u[4 * fours.len() * step..].chunks_exact(step)) {
                 add_row(y, -v, &row[w..]);
             }
             for (&i, y) in rows.iter().zip(&*y) {
@@ -37,13 +63,36 @@ impl Factors {
         for d in (0..p.blocks).rev() {
             let (at, w, rows) = p.block(d);
             let step = w + rows.len();
-            // What the rows below the block add.
-            for (&i, l) in rows.iter().zip(l[p.l_at[d]..p.l_at[d + 1]].chunks_exact(w)) {
+            let (u, l) = (&u[p.u_at[d]..p.u_at[d + 1]], &l[p.l_at[d]..p.l_at[d + 1]]);
+            if w == 1 {
+                let mut sum = x[at];
+                for (&i, l) in rows.iter().zip(l) {
+                    sum -= l * x[i];
+                }
+                x[at] = sum;
+                continue;
+            }
+            if w == 2 {
+                let (mut one, mut two) = (x[at], x[at + 1]);
+                for (&i, l) in rows.iter().zip(l.as_chunks::<2>().0) {
+                    one -= l[0] * x[i];
+                    two -= l[1] * x[i];
+                }
+                one -= u[step] * two;
+                (x[at], x[at + 1]) = if swap[at] == 1 { (two, one) } else { (one, two) };
+                continue;
+            }
+            // What the rows below the block add, four at a time.
+            let (fours, rest) = rows.as_chunks::<4>();
+            for (rows, l) in fours.iter().zip(l.chunks_exact(4 * w)) {
+                let by = rows.map(|i| x[i]);
+                subtract_rows(&mut x[at..at + w], by, [0, 1, 2, 3].map(|k| &l[k * w..(k + 1) * w]));
+            }
+            for (&i, l) in rest.iter().zip(l[4 * fours.len() * w..].chunks_exact(w)) {
                 let v = x[i];
                 add_row(&mut x[at..at + w], -v, l);
             }
             // Inside the block, last row first.
-            let u = &u[p.u_at[d]..p.u_at[d + 1]];
             let mine = &mut x[at..at + w];
             for i in (1..w).rev() {
                 let v = mine[i];

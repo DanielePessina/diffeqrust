@@ -317,3 +317,25 @@ fn a_direction_needs_a_number_for_each_parameter() {
         assert_eq!(r.status, right);
     }
 }
+
+#[test]
+fn what_the_corrections_leave_is_far_below_the_tolerance() {
+    for method in [Method::Bdf, Method::Kvaerno5, Method::Radau5] {
+        for rtol in [1e-3, 1e-6, 1e-9] {
+            let k = [0.04, 1e4, 3e7];
+            let mut p = Rates { k };
+            let (mut w, mut saves) = (Stiff::new(&p), Saves::recorded(&[40.0]));
+            let o = Options { rtol, atol: 1e-3 * rtol, ..Options::default() };
+            integrate(method, &mut p, &mut [1.0, 0.0, 0.0], 0.0, 40.0, o, &mut w, &mut saves);
+            let mut gradient = |exact: f64| {
+                let mut out = vec![0.0; 3];
+                assert!(saves.tape.back(&mut p, &mut w, &[40.0], &[1.0, 0.0, 0.0], exact, &mut [0.0; 3], &mut out));
+                out
+            };
+            let (found, best) = (gradient(saves.tape.exact()), gradient(1e-15));
+            for j in 0..3 {
+                assert!(k[j] * (found[j] - best[j]).abs() < 0.1 * rtol, "{method:?} {rtol} {}", k[j] * (found[j] - best[j]).abs() / rtol);
+            }
+        }
+    }
+}

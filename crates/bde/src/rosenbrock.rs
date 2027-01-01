@@ -263,7 +263,7 @@ impl Progress {
         // Derivatives: forward in columns, if `y` has them, or back over a tape.
         let wanted = save.tape.on || all > n;
         track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
-        save.tape.clear(p, &w.linear, t0);
+        save.tape.clear(p, &w.linear, t0, o.rtol);
         if save.tape.on {
             save.tape.for_rosenbrock::<M, P>(p);
         }
