@@ -65,15 +65,17 @@ fn residual(n: usize, m: &Made, order: &[usize]) -> f64 {
         }
         worst = worst.max(off.abs());
     }
-    // Eight at once: the same right side, times 1 to 8.
-    let mut many: Vec<f64> = right.iter().flat_map(|b| (1..=SIDES).map(move |c| c as f64 * b)).collect();
-    f.solve_many(&p, &mut many);
-    for i in 0..n {
-        for c in 0..SIDES {
-            worst = worst.max((many[SIDES * i + c] / (c + 1) as f64 - x[i]).abs());
-        }
-    }
     worst
+        .max(error_of_many::<1>(&p, &mut f, &right, &x))
+        .max(error_of_many::<2>(&p, &mut f, &right, &x))
+        .max(error_of_many::<4>(&p, &mut f, &right, &x))
+}
+
+/// `4 Q` at once: the same right side, times 1, 2, 3 and so on.
+fn error_of_many<const Q: usize>(p: &Plan, f: &mut Factors, right: &[f64], x: &[f64]) -> f64 {
+    let mut many: Vec<f64> = right.iter().flat_map(|b| (1..=4 * Q).map(move |c| c as f64 * b)).collect();
+    f.solve_many::<Q>(p, &mut many);
+    many.iter().enumerate().fold(0.0, |worst, (at, v)| worst.max((v / (at % (4 * Q) + 1) as f64 - x[at / (4 * Q)]).abs()))
 }
 
 #[test]

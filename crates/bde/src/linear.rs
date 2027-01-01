@@ -388,9 +388,9 @@ impl Linear {
         self.factors.solve_transposed(&self.plan, b);
     }
 
-    /// For `lu::SIDES` right sides, side by side.
-    pub(crate) fn solve_many(&mut self, b: &mut [f64]) {
-        self.factors.solve_many(&self.plan, b);
+    /// For `4 Q` right sides, side by side.
+    pub(crate) fn solve_many<const Q: usize>(&mut self, b: &mut [f64]) {
+        self.factors.solve_many::<Q>(&self.plan, b);
     }
 
     /// Factors `(a + i b) M - J`, next to the real factors. It uses `w`, so for `residual` it must come before `factor`.

@@ -143,6 +143,82 @@ fn a_stiff_problem_against_small_changes_of_the_parameters() {
     }
 }
 
+/// Each state decays at a rate of its own, which feeds the state before it, and the fifth one behind it.
+#[derive(Clone)]
+struct Fed {
+    k: Vec<f64>,
+}
+impl Fed {
+    /// The states that state `j` changes, and how much of what it loses each of them gets.
+    fn gets(&self, j: usize) -> [(usize, f64); 3] {
+        let n = self.k.len();
+        [(j, -1.0), ((j + n - 1) % n, 0.5), ((j + 5) % n, 0.25)]
+    }
+    fn places(&self) -> Pattern {
+        let n = self.k.len();
+        Pattern { starts: (0..=n).map(|j| 3 * j).collect(), rows: (0..n).flat_map(|j| self.gets(j).map(|(i, _)| i)).collect() }
+    }
+}
+impl Problem for Fed {
+    fn size(&self) -> usize {
+        self.k.len()
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out.fill(0.0);
+        for j in 0..y.len() {
+            for (i, part) in self.gets(j) {
+                out[i] += part * self.k[j] * y[j];
+            }
+        }
+    }
+    fn pattern(&self) -> Pattern {
+        self.places()
+    }
+    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+        for (j, out) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            *out = self.gets(j).map(|(_, part)| part * self.k[j]);
+        }
+        true
+    }
+    fn parameters(&self) -> usize {
+        self.k.len()
+    }
+    fn parameter_pattern(&self) -> Pattern {
+        self.places()
+    }
+    fn by_parameters(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+        for (j, out) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            *out = self.gets(j).map(|(_, part)| part * y[j]);
+        }
+        true
+    }
+}
+
+#[test]
+fn any_number_of_columns_against_small_changes_of_the_parameters() {
+    // They are solved sixteen, eight or four at once: full blocks, and blocks with places left.
+    for n in [7, 16, 19, 29] {
+        let k: Vec<f64> = (0..n).map(|j| 0.3 * 1.2f64.powi(j as i32)).collect();
+        let mut y = vec![0.0; n * (n + 1)];
+        y[..n].fill(1.0);
+        let (r, _) = run_with_columns(Method::Bdf, Fed { k: k.clone() }, &mut y, 2.0, 1e-9, &[]);
+        assert_eq!(r.status, Status::Success);
+        for j in 0..n {
+            let [up, down] = [1.0, -1.0].map(|way| {
+                let mut q = k.clone();
+                q[j] *= 1.0 + 1e-3 * way;
+                let mut z = vec![1.0; n];
+                run_with_columns(Method::Bdf, Fed { k: q }, &mut z, 2.0, 1e-12, &[]);
+                z
+            });
+            for i in 0..n {
+                let slope = (up[i] - down[i]) / 2e-3;
+                assert!((y[n * (j + 1) + i] * k[j] - slope).abs() < 1e-6, "{n} columns, number {j}, state {i}");
+            }
+        }
+    }
+}
+
 #[test]
 fn sensitivities_backwards_in_time() {
     let mut y = [2.0, 1.0];

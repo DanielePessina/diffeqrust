@@ -52,7 +52,7 @@ An implicit method solves linear systems with the same pattern of zeros again an
 - **For each new matrix:** compute the factors (`factor.rs`).
 - **For each right side:** solve, which is cheap.
 
-`complex.rs` is for Radau, `batch.rs` for four matrices at once, `many.rs` for eight right sides, and `transpose.rs` for going backwards. More: [Sparse LU](sparse-lu.md).
+`complex.rs` is for Radau, `batch.rs` for four matrices at once, `many.rs` for up to sixteen right sides, and `transpose.rs` for going backwards. More: [Sparse LU](sparse-lu.md).
 
 BDF can also solve them without factors, by GMRES. `crates/bde/src/turns.rs` decides, and may change its mind during a solve: [LU or GMRES](gmres.md).
 

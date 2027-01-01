@@ -9,7 +9,10 @@
 //! The columns come behind the state, in the same array. How they jump at events is explained in docs/sensitivities.md.
 
 use super::*;
-use lu::SIDES;
+use std::array::from_fn;
+
+/// How many columns are side by side in `slopes` and `solve`.
+const SIDES: usize = 8;
 
 #[derive(Clone)]
 pub(crate) struct Sens {
@@ -23,8 +26,13 @@ pub(crate) struct Sens {
     pub(crate) mass: Vec<f64>,
     /// A change in a parameter is measured in parts of this, its size.
     pub(crate) size: Vec<f64>,
-    /// Room for eight columns.
+    /// Room for eight columns side by side, or sixteen if there are more than eight.
     pub(crate) wide: Vec<f64>,
+    /// What `correct` multiplies by `J`, also side by side, and `J` by rows.
+    pub(crate) turned: Vec<F64x4>,
+    pub(crate) jac: ByRows,
+    /// The correction of one column.
+    pub(crate) step: Vec<f64>,
     /// How much of the error a round of `correct` leaves. 1: not known yet for these factors.
     pub(crate) rate: f64,
     /// `correct` may leave this part of the allowed error.
@@ -54,7 +62,22 @@ impl Sens {
                 if v > 0.0 && v.is_finite() { v } else { 1.0 }
             })
             .collect();
-        Some(Sens { n, m, pattern, by_p, mass, size, wide: vec![0.0; SIDES * n], rate: 1.0, enough, along })
+        let lanes = if m > SIDES { 4 } else { 2 };
+        Some(Sens {
+            n,
+            m,
+            pattern,
+            by_p,
+            mass,
+            size,
+            wide: vec![0.0; 4 * lanes * n],
+            turned: vec![F64x4::splat(0.0); lanes * n],
+            jac: ByRows::default(),
+            step: vec![0.0; n],
+            rate: 1.0,
+            enough,
+            along,
+        })
     }
 
     pub(crate) fn none(n: usize, enough: f64) -> Sens {
@@ -66,6 +89,9 @@ impl Sens {
             mass: vec![],
             size: vec![],
             wide: vec![],
+            turned: vec![],
+            jac: ByRows::default(),
+            step: vec![],
             rate: 1.0,
             enough,
             along: Along::default(),
@@ -160,7 +186,7 @@ impl Sens {
                 }
                 add_eight(l, k, &v, &mut self.wide);
             }
-            self.add_parameters(first, count);
+            self.add_parameters(first, count, SIDES);
             for (i, (row, &mass)) in self.wide.as_chunks::<SIDES>().0.iter().zip(&self.mass).enumerate() {
                 let by = if mass != 0.0 { 1.0 / mass } else { 1.0 };
                 for x in 0..count {
@@ -170,11 +196,11 @@ impl Sens {
         }
     }
 
-    /// Adds df/dp to the `count` columns in `wide`, the parameters from `first` on.
-    fn add_parameters(&mut self, first: usize, count: usize) {
+    /// Adds df/dp to the `count` columns in `wide`, the parameters from `first` on. A row of `wide` has `sides` numbers.
+    fn add_parameters(&mut self, first: usize, count: usize, sides: usize) {
         for x in 0..count {
             for e in self.pattern.column(first + x) {
-                self.wide[SIDES * self.pattern.rows[e] + x] += self.by_p[e];
+                self.wide[sides * self.pattern.rows[e] + x] += self.by_p[e];
             }
         }
     }
@@ -272,16 +298,24 @@ impl Sens {
         per: &[f64],
     ) -> bool {
         corr.fill(0.0);
+        if !self.along.on() {
+            self.jac.renew(l);
+        }
         let mut previous = 0.0;
         // An error in a constraint does not fade when steps get shorter: see how fast it goes in each step.
         if l.singular {
             self.rate = 1.0;
         }
-        // Each round corrects all columns, eight at a time.
+        // Each round corrects all columns: sixteen at a time, and the last ones eight or four at once if they fit.
         for round in 0..4 {
             let mut size = 0.0f64;
-            for j in (0..self.m).step_by(SIDES) {
-                size = larger(size, self.correct_some(l, j, SIDES.min(self.m - j), c, relax, guess, psi, corr, per));
+            for j in (0..self.m).step_by(16) {
+                let some = match self.m - j {
+                    1..=4 => self.correct_some::<1>(l, j, c, relax, guess, psi, corr, per),
+                    5..=8 => self.correct_some::<2>(l, j, c, relax, guess, psi, corr, per),
+                    _ => self.correct_some::<4>(l, j, c, relax, guess, psi, corr, per),
+                };
+                size = larger(size, some);
             }
             // How fast do the corrections shrink? Stop if too slowly.
             if round > 0 {
@@ -299,13 +333,12 @@ impl Sens {
         false
     }
 
-    /// One round for the `count` columns from `first` on, at most eight. In `wide` they are side by side. Returns the size
-    /// of the largest correction.
-    pub(crate) fn correct_some(
+    /// One round for the `4 Q` columns from `first` on, or as many as there are. In `wide` they are side by side. Returns the
+    /// size of the largest correction.
+    fn correct_some<const Q: usize>(
         &mut self,
         l: &mut Linear,
         first: usize,
-        count: usize,
         c: f64,
         relax: f64,
         guess: &[f64],
@@ -317,40 +350,45 @@ impl Sens {
             return self.correct_one(l, c, relax, guess, psi, corr, per);
         }
         let n = self.n;
-        self.wide.fill(0.0);
+        let count = (4 * Q).min(self.m - first);
+        let [a, b, done] = [guess, psi, &*corr].map(|x| side_by_side::<Q>(x, n, first, count));
+        let turned = self.turned.as_chunks_mut::<Q>().0;
+        let wide = self.wide.as_chunks_mut::<4>().0.as_chunks_mut::<Q>().0;
         // J times the columns.
-        for k in 0..n {
-            let mut v = [0.0; SIDES];
-            for x in 0..count {
-                v[x] = guess[(first + x) * n + k] + corr[(first + x) * n + k];
-            }
-            add_eight(l, k, &v, &mut self.wide);
+        for (i, row) in turned[..n].iter_mut().enumerate() {
+            *row = from_fn(|q| F64x4::from_array(&from_fn(|s| a[q][s][i] + done[q][s][i])));
         }
+        self.jac.times_many(turned, wide);
         // Plus df/dp.
-        self.add_parameters(first, count);
+        self.add_parameters(first, count, 4 * Q);
         // Minus the other side of the equation.
         let per_c = 1.0 / c;
-        for i in 0..n {
-            for x in 0..count {
-                let at = (first + x) * n + i;
-                self.wide[SIDES * i + x] -= per_c * self.mass[i] * (psi[at] + corr[at]);
+        let wide = self.wide.as_chunks_mut::<4>().0.as_chunks_mut::<Q>().0;
+        for (i, (row, mass)) in wide.iter_mut().zip(&self.mass).enumerate() {
+            let by = per_c * mass;
+            for q in 0..Q {
+                let known: [f64; 4] = from_fn(|s| b[q][s][i] + done[q][s][i]);
+                for s in 0..4 {
+                    row[q][s] -= by * known[s];
+                }
             }
         }
         // Solve for the corrections of these columns.
-        l.solve_many(&mut self.wide);
+        l.solve_many::<Q>(&mut self.wide[..4 * Q * n]);
         // Apply them, and find the largest.
         let mut most = 0.0;
+        let (wide, step) = (self.wide.as_chunks::<4>().0.as_chunks::<Q>().0, &mut self.step);
         for x in 0..count {
-            let mut sum = 0.0;
-            for i in 0..n {
-                let at = (first + x) * n + i;
-                let v = relax * self.wide[SIDES * i + x];
-                corr[at] += v;
-                sum += (v * per[at]) * (v * per[at]);
+            let column = (first + x) * n..(first + x + 1) * n;
+            for (v, row) in step.iter_mut().zip(wide) {
+                *v = relax * row[x / 4][x % 4];
             }
-            most = larger(most, sum);
+            for (to, v) in corr[column.clone()].iter_mut().zip(&*step) {
+                *to += v;
+            }
+            most = larger(most, rms(step, &per[column]));
         }
-        (most / n as f64).sqrt()
+        most
     }
 
     /// The same for the column of a recorded solve: eight at a time would only cost time.
@@ -382,7 +420,7 @@ impl Sens {
                     row[x] = v;
                 }
             }
-            l.solve_many(&mut self.wide);
+            l.solve_many::<2>(&mut self.wide[..SIDES * n]);
             for (x, column) in some.chunks_exact_mut(n).enumerate() {
                 for (v, row) in column.iter_mut().zip(self.wide.as_chunks::<SIDES>().0) {
                     *v = row[x];
@@ -416,6 +454,14 @@ fn add_eight(l: &Linear, k: usize, v: &[f64; SIDES], wide: &mut [f64]) {
         F64x4::fma(by, v0, F64x4::load(row, 0)).store(row, 0);
         F64x4::fma(by, v1, F64x4::load(row, 4)).store(row, 4);
     }
+}
+
+/// The `count` columns of `x` from `first` on, and the first one again in the places that are left.
+#[inline(always)]
+fn side_by_side<const Q: usize>(x: &[f64], n: usize, first: usize, count: usize) -> [[&[f64]; 4]; Q] {
+    let mut columns = x[first * n..][..count * n].chunks_exact(n);
+    let one = &x[first * n..][..n];
+    from_fn(|_| from_fn(|_| columns.next().unwrap_or(one)))
 }
 
 /// The largest error of the state or a column, each measured by itself.
