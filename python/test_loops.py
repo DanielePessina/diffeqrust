@@ -14,7 +14,7 @@ from diffeqrust.machine import Loaded
 from diffeqrust.reading import Reading
 from diffeqrust.shape import Shape
 import loop_models
-from tables import by_p, each, table, tight
+from tables import by_p, each, table, tight, from_matrices, moved_inputs
 
 
 @pytest.fixture
@@ -173,6 +173,15 @@ def test_gradients(both, method):
     assert all(isinstance(f, LoopFunction) for f in (both[0].f, both[0].f.along()))
     for name in found[0]:
         np.testing.assert_allclose(found[0][name], found[1][name], rtol=1e-6)
+
+
+def test_what_a_recorded_solve_asks_for(both):
+    """In one function with loops, the same as from the matrices."""
+    loops = both[0]._moved
+    assert isinstance(loops, LoopFunction)
+    x = moved_inputs(both[0])
+    np.testing.assert_allclose(loops.code(x), from_matrices(both[0], x), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(both[1]._moved.code(x), loops.code(x), rtol=1e-12, atol=1e-12)
 
 
 def test_many_threads_at_once(both):

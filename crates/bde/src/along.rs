@@ -59,6 +59,11 @@ impl Along {
         true
     }
 
+    /// `df/dy k` and this sum together, in one call of the model. False if it has none for that, or if some derivative is not finite: see `sum`.
+    pub(crate) fn moved<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], k: &[f64], out: &mut [f64]) -> bool {
+        self.by.as_ref().is_some_and(|by| p.moved(t, y, k, by, out)) && all_finite(out)
+    }
+
     pub(crate) fn by_parameters<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         self.sum(&self.own, out, |all| p.by_parameters(t, y, all))
     }

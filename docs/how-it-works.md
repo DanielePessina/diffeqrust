@@ -61,7 +61,7 @@ BDF can also solve them without factors, by GMRES. `crates/bde/src/turns.rs` dec
 | | How | Files |
 |---|---|---|
 | Forwards | columns `dy/dp` stand behind the state, and each step solves for them too, with the same factors | `sens.rs`, `*_sens.rs` |
-| Backwards | the solve notes each step on a tape. `Tape::back` then goes from the last step to the first. One column for all parameters at once goes along, so that the steps suit the derivatives too | `tape.rs`, `along.rs`, `*_sens.rs` |
+| Backwards | the solve notes each step on a tape. `Tape::back` then goes from the last step to the first. One column for all parameters at once goes along, so that the steps suit the derivatives too. For explicit methods the model gives its slope in one call, `Problem::moved` | `tape.rs`, `along.rs`, `*_sens.rs` |
 
 Forwards costs more with each parameter, backwards hardly. More: [Sensitivities](sensitivities.md).
 

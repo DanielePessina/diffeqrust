@@ -87,11 +87,26 @@ class Function:
         Jacobian in them, so their derivatives need those of `D`: second ones of the model. See docs/sensitivities.md."""
         k, _ = symbols(len(self._model._y), "k")
         tau, _ = symbols(1, "tau")
-        starts, rows = (a.astype(np.int64) for a in self.by_y.pattern)
         terms = [[slope * tau[0]] for slope in self.by_t.formulas]
-        for row, column, slope in zip(rows, np.repeat(np.arange(len(k)), np.diff(starts)), self.by_y.formulas):
-            terms[row].append(slope * k[column])
+        _add_products(terms, self.by_y, k)
         return Function(self._model, [se.Add(*some) for some in terms], more=[*k, *tau])
+
+    def moved(self):
+        """`df/dy k + df/dp v`, how fast `f` changes if the state moves along `k` and the parameters along `v`. A recorded solve with an explicit
+        method asks for it at every stage: it costs about as much as two calls of `f`, and the matrices of a large model many times that."""
+        k, _ = symbols(len(self._model._y), "k")
+        v, _ = symbols(len(self._model._p), "v")
+        terms = [[] for _ in self.formulas]
+        _add_products(terms, self.by_y, k)
+        _add_products(terms, self.by_p, v)
+        return Function(self._model, [se.Add(*some) for some in terms], more=[*k, *v], often=True)
+
+
+def _add_products(terms, matrix, by):
+    """Adds each entry of `matrix`, times the number in `by` for its column, to the terms of its row."""
+    starts, rows = (a.astype(np.int64) for a in matrix.pattern)
+    for row, column, slope in zip(rows, np.repeat(np.arange(len(by)), np.diff(starts)), matrix.formulas):
+        terms[row].append(slope * by[column])
 
 
 def _values(trace, size):
@@ -181,6 +196,15 @@ class LoopFunction(Function):
         except NoLoops as why:
             self._way.warn(why)
             return super().along()
+
+    def moved(self):
+        try:
+            k, _ = symbols(len(self._model._y), "k")
+            v, _ = symbols(len(self._model._p), "v")
+            return LoopFunction(self._model, self._way, self._way.moved(self._trace), more=[*k, *v])
+        except NoLoops as why:
+            self._way.warn(why)
+            return super().moved()
 
 
 class LoopSlopes(Function):

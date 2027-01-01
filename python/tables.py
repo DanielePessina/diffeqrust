@@ -17,6 +17,22 @@ def each(methods):
     return pytest.mark.parametrize("method", methods, ids=lambda m: m.__name__)
 
 
+def moved_inputs(model):
+    """Points for `model._moved`: the inputs of the model, then how fast each state and each parameter moves."""
+    random = np.random.default_rng(5)
+    return random.uniform(0.2, 1.5, (4, len(model._inputs) + len(model._y) + len(model._p)))
+
+
+def from_matrices(model, x):
+    """`df/dy k + df/dp v` at these points, with every entry of the matrices."""
+    own, k = len(model._inputs), len(model._y)
+    out = np.zeros((len(x), k))
+    for matrix, speeds in ((model.f.by_y, x[:, own:own + k]), (model.f.by_p, x[:, own + k:])):
+        for row, column, values in matrix.entries(x[:, :own]):
+            out[:, row] += values * speeds[:, column]
+    return out
+
+
 def lead(r):
     """The number of axes before that of the time."""
     return np.ndim(r.ok)

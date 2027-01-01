@@ -1,4 +1,4 @@
-"""Second derivatives for models with loops: the derivative along a direction, as more steps on the tape."""
+"""The derivative of a model with loops along a direction, as more steps on the tape: for second derivatives, and for recorded solves."""
 import numpy as np
 
 from . import tape as T
@@ -17,16 +17,15 @@ RULES = {
 }
 
 
-def along(tape, trace):
-    """The rows of `D = df/dy k + tau df/dt`: how fast the results of `trace` change if the state moves along `k` and the time along `tau`.
-    `k` and `tau` are new inputs."""
+def along(tape, trace, moving, where):
+    """The rows of how fast the results of `trace` change if its inputs move. `moving` says for each kind of them that does, of which kind its speeds are: new
+    inputs. `where` is as in `Trace`."""
     change = np.zeros(len(trace.op) + 1, np.int64)  # For each step, the row of its change. T.ZERO: it has none.
     assert T.ZERO == 0
-    time, state = (np.flatnonzero((trace.op == T.INPUT) & (trace.value == kind)) for kind in (T.TIME, T.STATE))
-    change[time] = tape.inputs(T.ALONG_TIME, 1)[0]
-    if len(state):
-        first = trace.a[state] - 1
-        change[state] = tape.inputs(T.ALONG, int(first.max()) + 1)[first]
+    for kind, speed in moving.items():
+        if len(own := np.flatnonzero((trace.op == T.INPUT) & (trace.value == kind))):
+            place = trace.a[own] - where[kind]
+            change[own] = tape.inputs(speed, int(place.max()) + 1)[place]
     value = lambda rows: tape.values(trace.origin[rows])
     for rows in trace.levels[1:]:
         for op in np.unique(trace.op[rows]):

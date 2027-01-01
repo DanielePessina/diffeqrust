@@ -48,6 +48,8 @@ struct Derivatives {
     /// `k` and `tau` behind the other numbers. Without columns until `bde_model_curves`.
     curve: Matrix,
     curve_by_p: Matrix,
+    /// See `Problem::moved`. Empty until `bde_model_moved`.
+    moved: Code,
 }
 
 /// The columns that a solve has behind the state. Column `j` says how the state changes when the parameters `which[e]`
@@ -70,6 +72,15 @@ impl Columns {
 
     fn count(&self) -> usize {
         self.starts.len() - 1
+    }
+
+    /// Adds how fast each parameter moves, if the columns go along `by` together.
+    fn add_speeds(&self, by: &[f64], out: &mut [f64]) {
+        for (own, by) in self.starts.windows(2).zip(by) {
+            for e in own[0]..own[1] {
+                out[self.which[e]] += by * self.weights[e];
+            }
+        }
     }
 
     /// Where the columns of `m` have entries, `m` being the derivatives by the parameters, with `n` rows. And for each entry
@@ -256,6 +267,8 @@ struct Live {
     /// The array that the functions read. `flags` is where the flags start.
     x: Vec<f64>,
     flags: usize,
+    /// What `Problem::moved` reads: `x`, then the speeds of the states and of the parameters. Empty until the solver asks for it.
+    moving: Vec<f64>,
     g: Vec<f64>,
     /// The flags before the events at the instant `last`, and which switches had their event there.
     was: Vec<f64>,
@@ -284,6 +297,7 @@ impl Live {
             plan,
             x,
             flags,
+            moving: vec![],
             g: vec![0.0; parts.ways.len()],
             was: vec![0.0; m],
             answered: vec![false; m],
@@ -504,6 +518,25 @@ impl Problem for Model<'_> {
     fn by_parameters(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         self.live.at(t, y);
         self.parts.slopes.by_p.put_columns(&self.live.x, &self.live.wanted, self.live.place.as_deref(), out);
+        true
+    }
+
+    fn moved(&mut self, t: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
+        let code = self.parts.slopes.moved;
+        if !code.exists() {
+            return false;
+        }
+        self.live.at(t, y);
+        let l = &mut self.live;
+        let (n, size) = (k.len(), l.x.len());
+        // The speeds of the parameters stay, so they are written once.
+        if l.moving.is_empty() {
+            l.moving = vec![0.0; size + l.flags - 1];
+            l.wanted.add_speeds(by, &mut l.moving[size + n..]);
+        }
+        l.moving[..size].copy_from_slice(&l.x);
+        l.moving[size..size + n].copy_from_slice(k);
+        code.call(&l.moving, out);
         true
     }
 
@@ -763,6 +796,20 @@ pub unsafe extern "C" fn bde_model_curves(
             ready.parts.slopes.curve = curve;
             ready.parts.slopes.curve_by_p = curve_by_p;
         });
+    });
+}
+
+/// Gives a model the function for recorded solves with explicit methods, after `bde_model_slopes`: `df/dy k + df/dp v`. It reads what the other functions read, then `k`, then `v`.
+/// `function` has its address and that of its data.
+///
+/// # Safety
+/// As for `bde_model_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bde_model_moved(handle: u64, function: *const Code, function_len: usize) {
+    guard(|| {
+        // SAFETY: the caller promises that the array is as long as given.
+        let code = unsafe { slice(function, function_len / 2) }[0];
+        MODELS.with(handle, |ready| ready.parts.slopes.moved = code);
     });
 }
 

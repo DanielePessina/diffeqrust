@@ -14,7 +14,7 @@ import numpy as np
  EXP, LOG, SIN, COS, TAN, ASIN, ACOS, ATAN, SINH, COSH, TANH) = range(29)
 CONDITIONS = (LESS, LESS_EQUAL, AND, OR, NOT, FLAG, SAME)  # SAME: a flag at which the solver does not stop, as it stays as it is.
 # The kinds of inputs, in the order in which a compiled function finds them.
-TIME, STATE, PARAMETER, SWITCH, AMOUNT, ALONG, ALONG_TIME = range(7)
+TIME, STATE, PARAMETER, SWITCH, AMOUNT, ALONG, ALONG_TIME, ALONG_PARAMETER = range(8)
 
 ZERO, ONE = 0, 1    # The rows of the numbers 0 and 1. So arrays that NumPy fills with zeros, as `np.tril` does, are right as they are.
 ROWS = 5_000_000    # A model with more steps than this is too large to be written out.
