@@ -125,7 +125,7 @@ Outputs are worked out after the solve, at the times asked for. So they do not c
 - All experiments are one call of the solver, each with its own times, doses, start and parameters. A thread takes the next one when it is done.
 - A row of `x` becomes one row of parameters for each experiment. A name in `log10` means that `x` has the logarithm, and all derivatives are by that logarithm.
 - The Jacobian needs one column of sensitivities for each unknown. Unknowns that never occur in the same experiment, such as `ke_mouse` and `ke_human`, share a column. So ten experiments with an own rate each cost one column and not ten.
-- One solve keeps one core busy. So a Jacobian with fewer than five solves and 41 columns or more makes each solve several times, with a part of the columns in each. The number of parts depends only on the problem. The values are those of the first part.
+- One solve keeps one core busy. So a Jacobian with fewer than five solves and 41 columns or more makes each solve several times, with a part of the columns in each. Explicit methods and models with fewer than 16 states do not. The number of parts depends only on the problem. The values are the mean of those that the parts found.
 - `forward` needs one column, and `backward` one recorded solve.
 - `sim.index` has three arrays, `experiment`, `time` and `name`, each as long as the values. As a data frame: `pandas.DataFrame(sim.index._asdict())`.
 - A solve that fails gives NaN, so that the optimiser turns back. pyPESTO does the same with its own simulator.
