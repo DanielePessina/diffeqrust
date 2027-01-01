@@ -122,7 +122,7 @@ fn the_food_web_against_scipy() {
         let mut w = Stiff::new(&p);
         let mut y = p.start();
         let mut saves = Saves::at(&times);
-        let o = Options { rtol: 1e-7, atol: 1e-7, ..Default::default() };
+        let o = Options { rtol: 1e-7, atol: 1e-7.into(), ..Default::default() };
         let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut w, &mut saves);
         assert_eq!(r.status, Status::Success);
         for (at, point) in [(0, 0), (1, 27), (2, 399)] {
@@ -145,7 +145,7 @@ fn foodweb_states(method: Method, times: &[f64], rtol: f64) -> Vec<f64> {
     let mut y = p.start();
     let mut w = Stiff::new(&p);
     let mut saves = Saves::at(times);
-    let o = Options { rtol, atol: rtol, ..Default::default() };
+    let o = Options { rtol, atol: rtol.into(), ..Default::default() };
     let r = integrate(method, &mut p, &mut y, 0.0, 0.01, o, &mut w, &mut saves);
     assert_eq!(r.status, Status::Success);
     saves.states

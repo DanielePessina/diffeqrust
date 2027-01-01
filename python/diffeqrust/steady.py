@@ -49,9 +49,6 @@ class Rest(NamedTuple):
     named: np.ndarray
     t_max: np.ndarray
 
-    def repeated(self, times):
-        return Rest(*(np.concatenate([a] * times) for a in self))
-
 
 def before(task, t_max, states):
     """The task whose given start has the parameters of runs to rest, as one with these runs, for a model with so many `states`."""
@@ -73,7 +70,6 @@ class Rested(NamedTuple):
 
 def run(model, task, wanted, record):
     """`Model._run` for a task with runs to rest: first these, then the solves."""
-    model._check_solver(task.solver)
     rested = _to_rest(model, task, wanted, record)
     y0, named, rows, which = task.y0.copy(), task.named.copy(), rested.rows, rested.run
     y0[rows], named[rows] = rested.states[which], True  # NaN for one that failed, so that its solves do not begin.

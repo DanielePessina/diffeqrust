@@ -313,16 +313,10 @@ pub(crate) fn radau_with<P: Problem>(
 
     // The estimate is of order 3 and the result of order 5, so the estimate is far too large when steps are
     // small. As in Hairer and Wanner's code, a tolerance `x` therefore becomes `0.1 x^(2/3)`.
-    let mut inner = o;
-    let mut floors = o.atols.to_vec();
-    if o.rtol > 0.0 {
-        inner.rtol = 0.1 * o.rtol.powf(2.0 / 3.0);
-        inner.atol = o.atol * (inner.rtol / o.rtol);
-        for a in &mut floors {
-            *a *= inner.rtol / o.rtol;
-        }
-    }
-    inner.atols = &floors;
+    let rtol = if o.rtol > 0.0 { 0.1 * o.rtol.powf(2.0 / 3.0) } else { 0.0 };
+    let looser = if o.rtol > 0.0 { rtol / o.rtol } else { 1.0 };
+    let floors: Vec<f64> = (0..n).map(|i| o.floor(i) * looser).collect();
+    let inner = Options { rtol, atol: (&floors).into(), ..o };
     // The error at which Newton's method may stop.
     let small = match newton {
         Some(part) => part * o.rtol / inner.rtol,

@@ -47,6 +47,12 @@ class PlainModel(Model):
     def _without_rates(self):
         return self._masses.size > 0
 
+    def _checked(self, solver, derived=False):
+        solver = solver.for_all() if self._without_rates else solver
+        if self._without_rates and isinstance(solver, EXPLICIT):
+            raise ValueError(f"{type(solver).__name__} cannot solve a model with a mass matrix: use another method")
+        return solver
+
     def _columns(self, asked, count):
         if asked:
             raise ValueError("a model from a function has no sensitivities: write it as Model(rhs, start, parameters)")
@@ -60,11 +66,7 @@ class PlainModel(Model):
             raise ValueError("a model from a function has no derivatives: write it as Model(rhs, start, parameters)")
         first = np.where(task.named, task.y0, self._start.ravel())
         begin, stops, which, amounts, *_ = in_order(self.events, self._delay, task, wanted)
-        at, t0, solver = task.at[0], task.t0[0], task.solver
-        if self._without_rates:
-            solver = solver.for_all()
-        if isinstance(solver, EXPLICIT) and self._without_rates:
-            raise ValueError(f"{type(solver).__name__} cannot solve a model with a mass matrix: use another method")
+        at, t0, solver = task.at[0], task.t0[0], self._checked(task.solver)
         one = lambda i: self._one_solve(at, t0, first[i], [v[int(begin[i]):int(begin[i + 1])] for v in (stops, which, amounts)], solver, task.before)
         solves = [one(i) for i in range(len(first))]
         codes, ends, y, saved, counters, happened = zip(*solves)

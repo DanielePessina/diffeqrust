@@ -634,7 +634,7 @@ fn a_saved_state_is_the_one_after_events_and_stops_or_before_them_if_asked() {
             let mut y = [1.0];
             let mut w = Stiff::new(&p);
             let mut saves = Saves::at(&[0.5, 1.0, 1.0, 1.5]);
-            let o = Options { rtol: 1e-9, atol: 1e-9, before, ..Options::default() };
+            let o = Options { rtol: 1e-9, atol: 1e-9.into(), before, ..Options::default() };
             let r = integrate(method, &mut p, &mut y, 0.0, 1.5, o, &mut w, &mut saves);
             assert_eq!(r.status, Status::Success);
             let fall = (-0.5f64).exp();

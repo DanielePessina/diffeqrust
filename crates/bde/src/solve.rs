@@ -193,7 +193,7 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
     w.fit(s, n);
     let span = (t1 - t0).abs();
     let dir = if t1 > t0 { 1.0 } else { -1.0 };
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    let h_max = o.longest(span);
 
     // The slope at the start.
     f(t0, y, &mut w.k[..n]);

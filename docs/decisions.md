@@ -14,6 +14,28 @@ Nothing is published yet. Until the first release, the guides and `python/README
 | No source package | | the Rust code is outside `python/`, which a source package cannot reach. Where there is no wheel, the install from GitHub compiles it |
 | A tag `v...` publishes, by PyPI's trusted publishing | | no token has to be kept |
 
+## 1 January 2027: one `atol` in Rust
+
+| Decision | | Why |
+|---|---|---|
+| `atol: 1e-9.into()` or `atol: (&list).into()`, and no `atols` | | as in Python, what is given says what is meant. With two fields, a list that was empty by mistake meant the other one. It is an error now |
+| The C interface keeps two arguments | | C has no such type, and only our Python calls it |
+
+## 1 January 2027: starts at rest
+
+| Decision | | Why |
+|---|---|---|
+| `start=steady({"dose": 0.0}, t_max=1e6)` | | it stands where a start stands, so it is the same in `solve`, `solve_many`, fits, JAX and PyTorch. A state worked out by a call of its own would be wrong in a fit, where it changes with the unknowns |
+| What `steady` is not given is as in the solve, not the usual value | | in a fit, the unknowns have to be the same before and after |
+| The model runs for the whole `t_max`, and is at rest if nothing changes by more than the tolerance over the last half | | to stop when all rates are small needs a limit in the unit of time of the model, and takes a part that has hardly begun to move for one at rest. The whole run costs little: from 100 to 1e6, nine small models mostly took 5 to 100 steps more |
+| 1e6, in the unit of the model | | no number suits all. Too short is an error and never a wrong start |
+| Not Newton's method on `rhs = 0` | | with a total that never changes, as in most networks, that has many solutions and a singular matrix. Derivatives go through the run for the same reason |
+| An explicit method leaves the run to `Kvaerno5` | | its own steps would stay short up to `t_max`. `BDF` needs a tighter tolerance for gradients, and this does not |
+| `g.start` is by the parameters given to `steady` | | they are what was given for the start |
+| Equations that read the time see that before the start. The others run from zero | | the times near zero have more digits, which fast models need in their first steps |
+| A loose tolerance can damp an oscillation that should never end, and then there seems to be a rest: the prey and hunters of Lotka and Volterra, `Kvaerno5` at 1e-4 | *open* | the eigenvalues of the Jacobian would show it, at the price of a full matrix |
+| On the way back, each solve of a batch goes through the shared run by itself | *open* | a fit needs only the sum, so once would do. It is worth it if many experiments share a run |
+
 ## 1 January 2027: `Auto`, which changes to a stiff method by itself
 
 Trial on an M1 Pro, one thread: 15 of the models in [Timings](timings.md) and two of diffusion, at 1e-3, 1e-6 and 1e-9. At the same tolerance, `Auto` takes 0.75 of the time of `BDF` in the geometric mean. On the four models that are not stiff it takes 0.09 to 0.70, on the others mostly 0.9 to 1.2, and 1.29 at worst. The errors are mostly alike, but that of `cahn_hilliard` at 1e-6 was nine times as large.
@@ -26,11 +48,26 @@ Trial on an M1 Pro, one thread: 15 of the models in [Timings](timings.md) and tw
 | Derivatives, `balance` and a mass matrix get the stiff method from the start | | the explicit methods cannot do the last two, and their derivatives need shorter steps |
 | A model is stiff where step times largest eigenvalue is above 2.4 for 8 steps, and that part of the solution fades | | the methods are stable up to 3.3 and 3.5. What only turns is as hard for the stiff methods |
 | The eigenvalue comes from products by the Jacobian, as differences of `f`, and at most one evaluation in 20 is for that | | it bounds the cost for every model. Comparing two stages, as other codes do, costs nothing, but saw up to nine times too little at tight tolerances |
+| `Bs3` is not a first method | | it is for low accuracy, and its limit of stability is another |
 | No change if fewer steps are left than were made | | a start of `BDF` has to pay off. Staying at most doubles the steps |
-| No question whether `BDF` could take longer steps | | the trial lost little without it: where `Tsit5` alone could finish, `Auto` was slower than that by more than a fifth only once, on diffusion at 1e-6, and there it was still faster than `BDF` |
 | `BDF` begins at order 1 after the change, as after a dose | *open* | in `cahn_hilliard` small errors grow, and `BDF` started there from an almost exact state has the same error. `Radau5` and `Kvaerno5` do not. The last steps of `Tsit5` could give `BDF` a start at a higher order |
-| `bs3` is not a first method | | it is for low accuracy, and its limit of stability is another |
-| The name for the library is `tsit5+bdf`, and the time of the change goes back with the counters | | no more arguments for two functions of C |
+
+## 1 January 2027: files by subject
+
+| Decision | | Why |
+|---|---|---|
+| Folders in `crates/bde/src`, in `python/diffeqrust` (`compile/`) and for the Python tests | | 41 and 31 files next to each other did not show where to begin. Public names stay as they were |
+| The crates stay apart | | the compiler then makes sure that `lu` knows nothing of solvers, and `bde` nothing of C. Python gets one file anyway |
+| A Rust file names its imports | | with `use super::*` nobody could see what a file depends on |
+| Python loads `libbde_capi`, and not `libbde` | | two crates built a library of the same name. The functions in it keep theirs |
+| The steps of a Python model are `Notes`, in `compile/notes.py`, and no `Tape` | | a tape is what a solve records for the way back. `lanes.py` became `arithmetic.py`, as lanes are four solves at once |
+| No PyO3 | | nearly all that crosses the border are arrays and addresses of compiled functions, so it would save little |
+
+## 1 January 2027: benchmarks move out
+
+| Decision | | Why |
+|---|---|---|
+| `bench/` and `crates/quick` are in a repository of their own | | they time this package against its older versions and against other packages, with data and programs that no user needs. The tests here keep small copies of eleven models, in `python/loop_models.py` |
 
 ## 1 January 2027: a second cleanup
 
@@ -593,35 +630,3 @@ Trials on an M1 Pro, one thread.
 | 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
 | Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
 | The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
-
-## 1 January 2027: benchmarks move out
-
-| Decision | | Why |
-|---|---|---|
-| `bench/` and `crates/quick` are in a repository of their own | | they time this package against its older versions and against other packages, with data and programs that no user needs. The tests here keep small copies of eleven models, in `python/loop_models.py` |
-
-## 1 January 2027: files by subject
-
-| Decision | | Why |
-|---|---|---|
-| Folders in `crates/bde/src`, in `python/diffeqrust` (`compile/`) and for the Python tests | | 41 and 31 files next to each other did not show where to begin. Public names stay as they were |
-| The crates stay apart | | the compiler then makes sure that `lu` knows nothing of solvers, and `bde` nothing of C. Python gets one file anyway |
-| A Rust file names its imports | | with `use super::*` nobody could see what a file depends on |
-| Python loads `libbde_capi`, and not `libbde` | | two crates built a library of the same name. The functions in it keep theirs |
-| The steps of a Python model are `Notes`, in `compile/notes.py`, and no `Tape` | | a tape is what a solve records for the way back. `lanes.py` became `arithmetic.py`, as lanes are four solves at once |
-| No PyO3 | | nearly all that crosses the border are arrays and addresses of compiled functions, so it would save little |
-
-## 1 January 2027: starts at rest
-
-| Decision | | Why |
-|---|---|---|
-| `start=steady({"dose": 0.0}, t_max=1e6)` | | it stands where a start stands, so it is the same in `solve`, `solve_many`, fits, JAX and PyTorch. A keyword `steady=` would compete with `start` in each of them. A state worked out by a call of its own would be wrong in a fit, where it changes with the unknowns |
-| What `steady` is not given is as in the solve, not the usual value | | in a fit, the unknowns have to be the same before and after |
-| The model runs for the whole `t_max`, and is at rest if nothing changes by more than the tolerance over the last half | | to stop when all rates are small needs a limit in the unit of time of the model, and takes a part that has hardly begun to move for one at rest. The whole run costs little: from 100 to 1e6, nine small models mostly took 5 to 100 steps more. Those at rest changed by at most 0.05 of the tolerance, the others by 10 times and more |
-| 1e6, in the unit of the model | | no number suits all. Too short is an error and never a wrong start |
-| Not Newton's method on `rhs = 0` | | with a total that never changes, as in most networks, that has many solutions and a singular matrix. Derivatives go through the run for the same reason |
-| An explicit method leaves the run to `Kvaerno5` | | its own steps would stay short up to `t_max`. `BDF` needs a tighter tolerance for gradients, and this does not |
-| Equations that read the time see that before the start. The others run from zero | | the times near zero have more digits, which fast models need in their first steps |
-| `g.start` is by the parameters given to `steady` | | they are what was given for the start |
-| A loose tolerance can damp an oscillation that should never end, and then there seems to be a rest: the prey and hunters of Lotka and Volterra, `Kvaerno5` at 1e-4 | *open* | the eigenvalues of the Jacobian would show it, at the price of a full matrix |
-| On the way back, each solve of a batch goes through the shared run by itself | *open* | a fit needs only the sum, so once would do. It is worth it if many experiments share a run |

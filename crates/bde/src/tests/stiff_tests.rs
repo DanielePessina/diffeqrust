@@ -43,7 +43,7 @@ fn wave_exact() -> Vec<f64> {
     let mut work = Work::new();
     let mut y = WAVE_START.to_vec();
     let mut all = y.clone();
-    let o = Options { rtol: 1e-13, atol: 1e-13, ..Default::default() };
+    let o = Options { rtol: 1e-13, atol: 1e-13.into(), ..Default::default() };
     for ends in wave_times().windows(2) {
         solve::<Dopri5>(&mut |t, y, out| p.rhs(t, y, out), &mut y, ends[0], ends[1], o, &mut work);
         all.extend(&y);
@@ -233,7 +233,7 @@ fn robertson_as_an_ode_and_as_a_dae_without_a_jacobian_from_the_model() {
         for method in ALL {
             let mut p = Chemistry { dae, way: 1.0 };
             let mut y = [1.0, 0.0, 0.0];
-            let o = Options { rtol: 1e-7, atol: 1e-11, ..Default::default() };
+            let o = Options { rtol: 1e-7, atol: 1e-11.into(), ..Default::default() };
             let r = run(method, &mut p, &mut y, 0.0, 40.0, o, &mut Saves::none());
             if dae && !FOR_DAES.contains(&method) {
                 assert_eq!(r.status, Status::NotForDaes);
@@ -258,7 +258,7 @@ fn a_finer_tolerance_gives_a_smaller_error_forwards_and_backwards_also_at_the_sa
             let mut w = Stiff::new(&p);
             let mut y = WAVE_START;
             let mut saves = Saves::at(&wave_times());
-            let o = Options { rtol, atol: rtol, ..Default::default() };
+            let o = Options { rtol, atol: rtol.into(), ..Default::default() };
             let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut w, &mut saves);
             assert_eq!(r.status, Status::Success);
             // The work that is reported is the work that was done.
@@ -297,7 +297,7 @@ impl Problem for Mixed {
 fn a_mass_matrix_may_have_entries_off_the_diagonal() {
     for method in ALL {
         let mut y = [0.0, 1.0];
-        let o = Options { rtol: 1e-7, atol: 1e-7, ..Default::default() };
+        let o = Options { rtol: 1e-7, atol: 1e-7.into(), ..Default::default() };
         let r = run(method, &mut Mixed, &mut y, 0.0, 2.0, o, &mut Saves::none());
         // The explicit methods take none.
         if method.is_explicit() {
@@ -316,7 +316,7 @@ fn a_dae_whose_mass_matrix_is_not_diagonal_also_at_the_saved_times() {
         for rtol in [1e-5, 1e-8] {
             let mut p = Tied { calls: 0 };
             let mut saves = Saves::at(&wave_times());
-            let o = Options { rtol, atol: rtol, ..Default::default() };
+            let o = Options { rtol, atol: rtol.into(), ..Default::default() };
             let r = run(method, &mut p, &mut [1.0, 1.0], 0.0, 1.0, o, &mut saves);
             assert_eq!(r.status, Status::Success);
             assert_eq!(r.evals, p.calls);
@@ -362,7 +362,7 @@ fn a_bouncing_ball_bounces_at_the_right_times() {
         let mut p = Ball { bounces: vec![], limit: 100 };
         let mut w = Stiff::new(&p);
         let mut saves = Saves::at(&[0.1, 0.3, 1.0, 2.0]);
-        let o = Options { rtol: 1e-9, atol: 1e-9, ..Default::default() };
+        let o = Options { rtol: 1e-9, atol: 1e-9.into(), ..Default::default() };
         let r = integrate(method, &mut p, &mut [1.0, 0.0], 0.0, 2.5, o, &mut w, &mut saves);
         assert_eq!(r.status, Status::Success);
         assert_eq!(r.events, p.bounces.len());
@@ -411,7 +411,7 @@ fn doses_are_given_exactly_on_time() {
     for method in ALL {
         let mut p = Doses { given: 0 };
         let mut y = [1.0];
-        let o = Options { rtol: 1e-8, atol: 1e-10, ..Default::default() };
+        let o = Options { rtol: 1e-8, atol: 1e-10.into(), ..Default::default() };
         let r = run(method, &mut p, &mut y, 0.0, 3.5, o, &mut Saves::none());
         assert_eq!(r.status, Status::Success);
         assert_eq!(p.given, 3);
@@ -464,17 +464,18 @@ fn each_state_can_have_its_own_tolerance_or_none() {
         let mut w = Stiff::new(&Scales);
         let mut y = [1.0, 1e-6, 0.0];
         let mut run = |y: &mut [f64], o| integrate(method, &mut Scales, y, 0.0, 2.0, o, &mut w, &mut Saves::none());
-        let r = run(&mut y, Options { rtol: 0.0, atols: &floors, ..Default::default() });
+        let r = run(&mut y, Options { rtol: 0.0, atol: (&floors).into(), ..Default::default() });
         assert_eq!(r.status, Status::Success);
         assert!((y[0] - (-2f64).exp()).abs() < 2e-5);
         assert!((y[1] - 1e-6 / 3.0).abs() < 2e-11);
         // With the third state in the test there are many more steps.
         y = [1.0, 1e-6, 0.0];
-        let all = run(&mut y, Options { rtol: 0.0, atol: 1e-7, ..Default::default() });
+        let all = run(&mut y, Options { rtol: 0.0, atol: 1e-7.into(), ..Default::default() });
         assert_eq!(all.status, Status::Success);
         assert!(all.accepted > 2 * r.accepted);
-        // One for each state, or none at all.
-        assert_eq!(run(&mut y, Options { atols: &floors[..2], ..Default::default() }).status, Status::BadInput);
+        for wrong in [&floors[..2], &[]] {
+            assert_eq!(run(&mut y, Options { atol: wrong.into(), ..Default::default() }).status, Status::BadInput);
+        }
     }
 }
 
@@ -486,7 +487,7 @@ fn a_start_that_breaks_the_constraints_is_repaired_and_keeps_what_the_model_reme
     for method in ALL {
         // The sum should be 2, not 9.
         let mut y = [5.0, 4.0];
-        let o = Options { rtol: 1e-8, atol: 1e-8, ..Default::default() };
+        let o = Options { rtol: 1e-8, atol: 1e-8.into(), ..Default::default() };
         let r = run(method, &mut Coupled, &mut y, 0.0, 1.0, o, &mut Saves::none());
         if !FOR_DAES.contains(&method) {
             assert_eq!(r.status, Status::NotForDaes);
@@ -525,7 +526,7 @@ fn a_kept_jacobian_saves_jacobians_and_gives_the_same_answer() {
         for exact in [false, true] {
             let [never, long, usual] = [Some(0), Some(50), None].map(|keep_jacobian| {
                 let mut y = [2.0, 0.0];
-                let o = Options { rtol: 1e-7, atol: 1e-9, keep_jacobian, ..Default::default() };
+                let o = Options { rtol: 1e-7, atol: 1e-9.into(), keep_jacobian, ..Default::default() };
                 let r = run(method, &mut Oscillator { exact }, &mut y, 0.0, 100.0, o, &mut Saves::none());
                 assert_eq!(r.status, Status::Success);
                 assert!(r.jacobians <= r.factorisations);
@@ -558,7 +559,7 @@ impl Problem for Crowd {
 fn a_jacobian_that_takes_many_evaluations_is_kept_by_default() {
     for method in [Method::Bdf, Method::KenCarp4] {
         let [never, long, usual] = [Some(0), Some(50), None].map(|keep_jacobian| {
-            let o = Options { rtol: 1e-6, atol: 1e-9, keep_jacobian, ..Default::default() };
+            let o = Options { rtol: 1e-6, atol: 1e-9.into(), keep_jacobian, ..Default::default() };
             let r = run(method, &mut Crowd, &mut [1.0; 12], 0.0, 10.0, o, &mut Saves::none());
             assert_eq!(r.status, Status::Success);
             r.evals
@@ -573,7 +574,7 @@ fn check_far(method: Method, mut p: Chemistry, t0: f64, t1: f64, tol: f64, exact
     let mut y = [1.0, 0.0, 0.0];
     // The sum in the DAE rounds at 1e-16, and BDF cannot get a state from it that is better.
     let atol = if p.dae && method == Method::Bdf { (1e-8 * tol).max(1e-16) } else { 1e-8 * tol };
-    let o = Options { rtol: tol, atol, max_steps: 1_000_000, ..Default::default() };
+    let o = Options { rtol: tol, atol: atol.into(), max_steps: 1_000_000, ..Default::default() };
     let r = run(method, &mut p, &mut y, t0, t1, o, &mut Saves::none());
     assert!(r.status == Status::Success && r.t == t1);
     // The error of the methods of low order falls more slowly than the tolerance.
@@ -639,7 +640,7 @@ fn where_a_dae_starts_and_how_fast_does_not_depend_on_where_it_ends() {
     let (s, c) = 1f64.sin_cos();
     for span in [1e-6, 1.0, 1e6, 1e11, -1.0, -1e11] {
         let mut y = [2.0, 0.0];
-        assert!(w.settle(&mut Waves, 1.0, span, &mut y, Options { rtol: 1e-6, atol: 1e-6, ..Default::default() }));
+        assert!(w.settle(&mut Waves, 1.0, span, &mut y, Options { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() }));
         assert!((y[0] - 2.0).abs() < 1e-8 && (y[1] - 2.0 - s).abs() < 1e-6);
         assert!((w.ft[0] + 2.0).abs() < 1e-4 && (w.ft[1] + 2.0 - c).abs() < 1e-4);
     }
@@ -664,7 +665,7 @@ fn a_solve_that_has_to_give_up_says_why() {
         assert!(r.status == Status::NonFinite && (r.t - 0.5).abs() < 1e-7);
         // So far from zero, the time cannot move by less than 1e-5. This start needs that, but each number is finite.
         let mut q = Chemistry { dae: false, way: 1.0 };
-        let o = Options { rtol: 1e-12, atol: 1e-18, ..Default::default() };
+        let o = Options { rtol: 1e-12, atol: 1e-18.into(), ..Default::default() };
         let r = run(method, &mut q, &mut [1.0, 0.0, 0.0], 1e11, 1.1e11, o, &mut Saves::none());
         assert_eq!(r.status, Status::StepTooSmall);
     }

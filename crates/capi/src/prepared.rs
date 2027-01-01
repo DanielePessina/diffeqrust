@@ -11,7 +11,7 @@ use super::handles::Handles;
 use super::matrices::{Columns, Matrix, Slopes};
 use super::model::{Derivatives, Live, Model, Parts, Plan};
 use super::places::Places;
-use super::{kept, linear_of, method_of, tell};
+use super::{atol_of, kept, linear_of, method_of, tell};
 use bde::{Method, Options, Pattern, Saves, Solved, Start, Status, Stiff, integrate};
 use std::mem;
 use std::sync::Arc;
@@ -477,8 +477,7 @@ pub unsafe extern "C" fn bde_model_solve(
         let (method, stiff) = method_of(method);
         let o = Options {
             rtol,
-            atol,
-            atols,
+            atol: atol_of(atol, atols),
             h_max,
             max_steps,
             max_order,

@@ -255,7 +255,9 @@ class Simulator:
         p[solve, place] = self._numbers(x)[number]
         m = len(self._model._parameters)
         rest = self._rest and self._rest._replace(values=p[:, m:])
-        task = self._task._replace(p=np.ascontiguousarray(p[:, :m]), rest=rest, solver=self._back_solver if record else self._task.solver).repeated(parts)
+        task = self._task._replace(p=np.ascontiguousarray(p[:, :m]), rest=rest, solver=self._back_solver if record else self._task.solver)
+        if parts > 1:  # All of them, then all of them again.
+            task = task.of_rows(np.tile(np.arange(len(p)), parts))
         wanted = self._model._everything(task, (), False) if record else wanted or self._model._columns(None, len(p))
         raw = self._model._run(task, wanted, record)
         self._last.errors = [next(filter(None, raw.errors[k::len(p)]), None) for k in range(len(p))]

@@ -95,7 +95,7 @@ pub extern "C" fn tanks(k2: f64, first: f64, second: f64, at: f64) -> *mut Vec<f
 #[unsafe(no_mangle)]
 pub extern "C" fn robertson() -> *mut Vec<f64> {
     let times: Vec<f64> = (0..100).map(|i| 10f64.powf(-3.0 + 8.0 * i as f64 / 99.0)).collect();
-    give(states(Robertson, &[1.0, 0.0, 0.0], &times, Options { atol: 1e-12, ..Options::default() }).1)
+    give(states(Robertson, &[1.0, 0.0, 0.0], &times, Options { atol: 1e-12.into(), ..Options::default() }).1)
 }
 
 #[test]

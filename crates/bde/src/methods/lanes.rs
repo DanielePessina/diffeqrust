@@ -132,7 +132,7 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
                     done.push((i, finish(i, p, Solved { y, report: Report::new(status, t0), saves })));
                     continue;
                 }
-                let track = Track::new(&mut p, t0, &y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
+                let track = Track::new(&mut p, t0, &y, Speeds::new(!w.linear.mass.is_empty(), w.linear.n, t1 - t0, o));
                 let g = Progress::new::<M, P>(&mut p, track, &y, t0, t1, o, &mut w, &mut saves);
                 lanes.push(Lane { i, p, y, g, w, saves, error: None, alone: false, look: false });
             }

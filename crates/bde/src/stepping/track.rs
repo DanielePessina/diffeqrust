@@ -262,12 +262,12 @@ impl Track {
         if own.is_empty() {
             own.push(Stiff::new(p));
         }
-        let atols = take(&mut self.speeds.atols);
-        let o = Options { rtol: self.speeds.rtol, atol: self.speeds.atol, atols: &atols, ..Options::default() };
+        let floors = take(&mut self.speeds.floors);
+        let o = Options { rtol: self.speeds.rtol, atol: (&floors).into(), ..Options::default() };
         self.broken = !self.settle(&mut own[0], p, t, self.speeds.span, &mut y, o);
         let dae = own[0].linear.singular;
         self.speeds.own = own;
-        self.speeds.atols = atols;
+        self.speeds.floors = floors;
         if self.broken || !dae {
             return;
         }

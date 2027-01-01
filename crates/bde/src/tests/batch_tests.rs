@@ -45,7 +45,7 @@ fn kicked(i: usize) -> (Kicked, Vec<f64>) {
 #[test]
 fn a_batch_gives_the_results_of_single_solves_and_with_lanes_nearly() {
     let times = [0.5, 3.0, 7.7];
-    let o = Options { rtol: 1e-6, atol: 1e-6, ..Default::default() };
+    let o = Options { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() };
     let mut w = Stiff::new(&kicked(0).0);
     let method = Method::Rodas5P;
     let plain = solve_batch_with(false, method, 70, &kicked, 0.0, 10.0, o, &mut w, &times);

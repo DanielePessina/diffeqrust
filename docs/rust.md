@@ -38,7 +38,7 @@ fn main() {
         dy[1] = -3.0 * y[1] + y[0] * y[1];
     };
     let mut y = [1.0, 1.0];
-    let options = Options { rtol: 1e-8, atol: 1e-8, ..Options::default() };
+    let options = Options { rtol: 1e-8, atol: 1e-8.into(), ..Options::default() };
     let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 10.0, options, &mut Work::new());
 
     assert_eq!(report.status, Status::Success);
@@ -100,9 +100,33 @@ fn main() {
 - Make `work` once per model, and use it for many solves.
 - `Options::default()` has `rtol: 1e-6` and `atol: 1e-9`. Which method and tolerance to take: [Choose a method](methods.md).
 
+## Tolerances
+
+`atol` takes a number, or a list with one for each state. Infinity leaves a state out of the error control. Here the second state is a million times smaller than the first, and nobody needs the third:
+
+```rust
+use bde::{Options, Status, Tsit5, Work, solve};
+
+fn main() {
+    let mut rates = |t: f64, y: &[f64], dy: &mut [f64]| {
+        dy[0] = -y[0];
+        dy[1] = -2.0 * y[1];
+        dy[2] = (100.0 * t).sin();
+    };
+    let same = Options { atol: 1e-8.into(), ..Options::default() };
+    let each = Options { atol: (&[1e-8, 1e-14, f64::INFINITY]).into(), ..Options::default() };
+    for options in [same, each] {
+        let mut y = [1.0, 1e-6, 0.0];
+        let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 2.0, options, &mut Work::new());
+        assert_eq!(report.status, Status::Success);
+        println!("{} steps, second state {:.5e}", report.accepted, y[1]);
+    }
+}
+```
+
 ## Did it work?
 
-Always look at `report.status`. It is `Success`, `Stopped` if an event ended the solve, or the reason of a failure. `y` then belongs to the time `report.t`. The report also counts steps, evaluations and factorisations. All statuses are explained in [solve.rs](../crates/bde/src/solve.rs).
+Always look at `report.status`. It is `Success`, `Stopped` if an event ended the solve, or the reason of a failure. `y` then belongs to the time `report.t`. The report also counts steps, evaluations and factorisations. All statuses are explained in [options.rs](../crates/bde/src/options.rs).
 
 | Status | The message in Python, explained in [When a solve fails](failed-solves.md#reasons) |
 |---|---|

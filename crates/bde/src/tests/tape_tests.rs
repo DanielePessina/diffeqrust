@@ -269,7 +269,7 @@ fn along_and_back<P: Problem>(method: Method, mut p: P, y0: &[f64], t1: f64, alo
     let mut saves = Saves::recorded(&[t1 / 2.0, t1]);
     saves.tape.along = along.to_vec();
     let mut y = [y0, &vec![0.0; n]].concat();
-    let o = Options { rtol: 1e-7, atol: 1e-10, ..Options::default() };
+    let o = Options { rtol: 1e-7, atol: 1e-10.into(), ..Options::default() };
     assert_eq!(integrate(method, &mut p, &mut y, 0.0, t1, o, &mut w, &mut saves).status, Status::Success);
     // The saved states have no column.
     assert_eq!(saves.states.len(), 2 * n);
@@ -314,7 +314,7 @@ fn what_the_corrections_leave_is_far_below_the_tolerance() {
             let k = [0.04, 1e4, 3e7];
             let mut p = Rates { k };
             let (mut w, mut saves) = (Stiff::new(&p), Saves::recorded(&[40.0]));
-            let o = Options { rtol, atol: 1e-3 * rtol, ..Options::default() };
+            let o = Options { rtol, atol: (1e-3 * rtol).into(), ..Options::default() };
             integrate(method, &mut p, &mut [1.0, 0.0, 0.0], 0.0, 40.0, o, &mut w, &mut saves);
             let mut gradient = |exact: f64| {
                 let mut out = vec![0.0; 3];

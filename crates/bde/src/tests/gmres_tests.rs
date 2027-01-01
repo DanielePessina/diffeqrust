@@ -116,7 +116,7 @@ impl Problem for Ring {
 }
 
 fn with(linear: LinearSolver) -> Options<'static> {
-    Options { rtol: 1e-9, atol: 1e-11, linear, ..Default::default() }
+    Options { rtol: 1e-9, atol: 1e-11.into(), linear, ..Default::default() }
 }
 
 /// Solves from 0 to `t1` with BDF.
@@ -329,10 +329,10 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
     // A state that is left out of the error control has no unit to measure in.
     let mut p = Ring::new(20.0);
     let mut y = p.exact(0.0);
-    let mut atols = vec![1e-11; p.n];
-    atols[3] = f64::INFINITY;
+    let mut floors = vec![1e-11; p.n];
+    floors[3] = f64::INFINITY;
     let mut w = Stiff::new(&p);
-    let r = bdf(&mut p, &mut y, 0.0, 1.0, Options { atols: &atols, ..with(LinearSolver::Gmres) }, &mut w, &mut Saves::none());
+    let r = bdf(&mut p, &mut y, 0.0, 1.0, Options { atol: (&floors).into(), ..with(LinearSolver::Gmres) }, &mut w, &mut Saves::none());
     assert!(r.status == Status::Success && r.products == 0);
     assert!(furthest(&y, &p.exact(1.0)) < 1e-6);
     // dy/dspread of the waves.

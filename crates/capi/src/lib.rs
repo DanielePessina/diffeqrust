@@ -13,7 +13,7 @@ mod prepared;
 #[cfg(test)]
 mod tests;
 
-use bde::{Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Stiff, integrate};
+use bde::{Atol, Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Stiff, integrate};
 use border::{Answer, Fill, guard, slice, slice_mut};
 use std::ffi::c_void;
 
@@ -234,8 +234,7 @@ pub unsafe extern "C" fn bde_solve(
         let mut model = Model { n, f, jac, event, on_event, ctx, pattern, mass, ways, stops, given: 0 };
         let o = Options {
             rtol,
-            atol,
-            atols,
+            atol: atol_of(atol, atols),
             h_max,
             max_steps,
             max_order,
@@ -254,6 +253,11 @@ pub unsafe extern "C" fn bde_solve(
         counters[5] = saves.states.len() / n.max(1);
         tell(&r, &mut end[0], counters)
     })
+}
+
+/// `atols` if there are any, otherwise `atol`.
+fn atol_of(atol: f64, atols: &[f64]) -> Atol<'_> {
+    if atols.is_empty() { atol.into() } else { atols.into() }
 }
 
 /// The numbers and the code that `bde_solve` describes.

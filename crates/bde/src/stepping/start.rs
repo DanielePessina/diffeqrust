@@ -171,7 +171,7 @@ pub(crate) fn ready<P: Problem>(
     enough: f64,
 ) -> Result<(Sens, Track), Status> {
     let sens = Sens::ready(p, &w.linear, &save.tape, y.len(), enough)?;
-    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
+    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), w.linear.n, t1 - t0, o));
     track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0, o.rtol);
     Ok((sens, track))

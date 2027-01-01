@@ -31,7 +31,7 @@ fn fixed_error<M: Tableau>(steps: usize) -> f64 {
     let mut y = [1.0];
     let h = 1.0 / steps as f64;
     // Every error is allowed, so all steps are as long as they may be.
-    let o = Options { atol: 1e10, h0: h, h_max: h, ..Options::default() };
+    let o = Options { atol: 1e10.into(), h0: h, h_max: h, ..Options::default() };
     let r = solve::<M>(&mut gauss, &mut y, 0.0, 1.0, o, &mut Work::new());
     assert!(r.status == Status::Success && r.accepted.abs_diff(steps) <= 1);
     (y[0] - 1.0f64.exp()).abs()
@@ -51,7 +51,7 @@ fn every_method_converges_at_its_stated_order() {
 
 fn adaptive_error<M: Tableau>(tol: f64) -> f64 {
     let mut y = [1.0, 0.0];
-    let o = Options { rtol: tol, atol: tol, ..Options::default() };
+    let o = Options { rtol: tol, atol: tol.into(), ..Options::default() };
     let r = solve::<M>(&mut oscillator, &mut y, 0.0, 10.0, o, &mut Work::new());
     assert!(r.status == Status::Success && r.t == 10.0);
     (y[0] - 10.0f64.cos()).abs().max((y[1] + 10.0f64.sin()).abs())
@@ -68,7 +68,7 @@ fn adaptive_error_follows_the_tolerance() {
 #[test]
 fn integrating_backwards_returns_to_the_start() {
     let mut y = [(-2.0f64).exp()];
-    let o = Options { rtol: 1e-9, atol: 1e-12, ..Options::default() };
+    let o = Options { rtol: 1e-9, atol: 1e-12.into(), ..Options::default() };
     let r = solve::<Tsit5>(&mut decay, &mut y, 2.0, 0.0, o, &mut Work::new());
     assert!(r.status == Status::Success && r.t == 0.0);
     assert!((y[0] - 1.0).abs() < 1e-7);
@@ -116,7 +116,7 @@ fn every_state_is_right_at_sizes_that_use_the_16_4_and_1_wide_loops() {
     for n in [1, 3, 4, 7, 16, 23, 37] {
         let exact = |i: usize| (-((i + 1) as f64) * 0.1).exp();
         let mut y = vec![1.0; n];
-        let o = Options { rtol: 1e-10, atol: 1e-12, ..Options::default() };
+        let o = Options { rtol: 1e-10, atol: 1e-12.into(), ..Options::default() };
         assert_eq!(solve::<Tsit5>(&mut decays, &mut y, 0.0, 1.0, o, &mut w).status, Status::Success);
         for i in 0..n {
             assert!((y[i] - exact(i)).abs() < 1e-8);
@@ -146,9 +146,9 @@ fn run(method: Method, p: &mut Simple, y: &mut [f64], t1: f64, o: Options<'_>) -
 #[test]
 fn a_state_that_stays_zero_needs_no_absolute_tolerance() {
     for method in crate::test_models::ALL {
-        for atols in [&[][..], &[0.0, 0.0]] {
+        for atol in [0.0.into(), (&[0.0, 0.0]).into()] {
             let mut y = [1.0, 0.0];
-            let o = Options { rtol: 1e-6, atol: 0.0, atols, ..Options::default() };
+            let o = Options { rtol: 1e-6, atol, ..Options::default() };
             let r = run(method, &mut Simple { slope: 0.0, fade: 1.0 }, &mut y, 1.0, o);
             assert!(r.status == Status::Success && (y[0] - (-1.0f64).exp()).abs() < 1e-3 && y[1] == 0.0, "{method:?}: {r:?}, {y:?}");
         }

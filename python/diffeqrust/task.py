@@ -35,14 +35,8 @@ class Task(NamedTuple):
     def of_rows(self, rows):
         """Only these solves, or some of them several times."""
         each = {name: value[rows] for name, value in self._asdict().items() if isinstance(value, np.ndarray)}
-        return self._replace(schedules={name: [plans[k] for k in rows] for name, plans in self.schedules.items()}, **each)
-
-    def repeated(self, times):
-        """Every solve so many times: all of them, then all of them again."""
-        if times == 1:
-            return self
-        each = {name: np.concatenate([value] * times) for name, value in self._asdict().items() if isinstance(value, np.ndarray)}
-        return self._replace(rest=self.rest and self.rest.repeated(times), schedules={name: plans * times for name, plans in self.schedules.items()}, **each)
+        rest = self.rest and self.rest._make(value[rows] for value in self.rest)
+        return self._replace(rest=rest, schedules={name: [plans[k] for k in rows] for name, plans in self.schedules.items()}, **each)
 
 
 class Directions(NamedTuple):
