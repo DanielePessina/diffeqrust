@@ -2,6 +2,23 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: `Auto`, which changes to a stiff method by itself
+
+Trial on an M1 Pro, one thread: 15 of the models in [Timings](timings.md) and two of diffusion, at 1e-3, 1e-6 and 1e-9, before the rule about the last steps. `Auto` takes 0.77 of the time of `BDF` in the geometric mean. On the models that are not stiff it takes 0.09 to 0.67, on the stiff ones mostly 0.9 to 1.1, and 1.26 at worst.
+
+| Decision | | Why |
+|---|---|---|
+| `Auto(rtol=1e-6, nonstiff=Tsit5, stiff=BDF)`: both methods are classes, and the tolerances belong to `Auto` | | two objects could have different tolerances |
+| `BDF` stays the default | *open* | the models of the trial helped to find the test for stiffness. Others have to confirm it |
+| After the change it stays with the stiff method | | a way back needs a second test, and a model that is stiff once mostly stays so |
+| Derivatives, `balance` and a mass matrix get the stiff method from the start | | the explicit methods cannot do the last two, and their derivatives need shorter steps |
+| A model is stiff where step times largest eigenvalue is above 2.4 for 8 steps, and that part of the solution fades | | the methods are stable up to 3.3 and 3.5. What only turns is as hard for the stiff methods |
+| The eigenvalue comes from products by the Jacobian, as differences of `f`, and at most one evaluation in 20 is for that | | it bounds the cost for every model. Comparing two stages, as other codes do, costs nothing, but saw up to nine times too little at tight tolerances |
+| No change if fewer steps are left than were made | | a start of `BDF` has to pay off. Staying at most doubles the steps |
+| No question whether `BDF` could take longer steps | | the trial lost little without it: it was slower than `Tsit5` alone by more than 1.3 only on diffusion at 1e-6 and 1e-9, where it was still faster than `BDF` |
+| `bs3` is not a first method | | it is for low accuracy, and its limit of stability is another |
+| The name for the library is `tsit5+bdf`, and the time of the change goes back with the counters | | no more arguments for two functions of C |
+
 ## 1 January 2027: a second cleanup
 
 The methods and the public names are the same. Only the derivatives of a solve that starts from a slope are rounded in another order.

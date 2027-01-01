@@ -10,6 +10,7 @@ use crate::derivatives::sens::{Sens, add_jac_times, worst};
 use crate::derivatives::tape::{Kind, Table};
 use crate::linear::gmres::length;
 use crate::linear::systems::Linear;
+use crate::methods::auto::Watch;
 use crate::methods::rosenbrock::Stiff;
 use crate::methods::tableaus::Tableau;
 use crate::options::{Options, Report, Status, valid, why_failed};
@@ -129,6 +130,20 @@ impl Fastest {
 /// Integrates `y` in place from `t0` to `t1`, in either direction, with a method that estimates its error. If `y` has columns for
 /// sensitivities behind the state, they are solved too.
 pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
+    explicit_with::<M, P>(None, p, y, t0, t1, o, w, save)
+}
+
+/// As `explicit`. With a `watch`, it ends where that finds the model stiff, which `stiff_from` of the report then says.
+pub(crate) fn explicit_with<M: Tableau, P: Problem>(
+    mut watch: Option<&mut Watch>,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input, and what these methods cannot do.
@@ -283,6 +298,16 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        // Is the model stiff here? After an event, look again later. If not even as many steps are left as were made, a change is not worth its start: staying
+        // can at most double the steps.
+        if let Some(watch) = &mut watch {
+            if restart {
+                watch.restart();
+            } else if (t1 - t).abs() > r.accepted as f64 * step && watch.step(p, t, signed, y, &w.k[(s - 1) * n..s * n], o, r.evals) {
+                (r.status, r.stiff_from) = (Status::Success, Some(t));
+                break;
+            }
+        }
         // The last stage is the new state, so its slope starts the next step.
         w.k.copy_within((s - 1) * n..s * n, 0);
         columns.next();
@@ -292,6 +317,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
     }
     r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     r.jacobians = w.linear.jacobians - before;
+    r.evals += watch.map_or(0, |watch| watch.evals);
     r
 }
 

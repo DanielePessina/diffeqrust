@@ -96,7 +96,8 @@ lib.bde_last_trap_msg.restype = ctypes.c_char_p
 
 STOPPED = 8
 COUNTERS = {"evals": 0, "accepted": 1, "rejected": 2, "jacobians": 3, "factorisations": 4, "condition_changes": 6, "products": 8}  # And their places.
-PLACES = 9
+STIFF_FROM = 9  # And here a time, as the bits of a float: since when `Auto` used its stiff method. NaN: never.
+PLACES = 10
 _STATUS = {
     2: "too many steps",
     3: "no step was short enough: the solution may go to infinity or jump here, or the tolerance is too tight",

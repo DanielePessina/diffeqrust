@@ -1,5 +1,6 @@
 //! One call for all methods with events, saved states and derivatives, chosen while the program runs.
 
+use crate::methods::auto::auto;
 use crate::methods::bdf::bdf;
 use crate::methods::dirk::dirk;
 use crate::methods::dirk_tableaus::{KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5, TrBdf2};
@@ -72,6 +73,11 @@ impl Method {
 
 /// Integrates `y` in place from `t0` to `t1`, in either direction.
 pub fn integrate<P: Problem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
+    if let Some(stiff) = o.stiff
+        && method.is_explicit()
+    {
+        return auto((method, stiff), p, y, t0, t1, o, w, save);
+    }
     match method {
         Method::Rosenbrock23 => rosenbrock::<Rosenbrock23, P>(p, y, t0, t1, o, w, save),
         Method::Rodas3P => rosenbrock::<Rodas3P, P>(p, y, t0, t1, o, w, save),

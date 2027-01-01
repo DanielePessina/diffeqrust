@@ -1,5 +1,6 @@
 //! What a solve is asked to do, and what it reports.
 
+use crate::choose::Method;
 use crate::linear::turns::LinearSolver;
 use crate::vector::all_finite;
 use lu::F64x4;
@@ -52,6 +53,8 @@ pub struct Options<'a> {
     /// factorisation gets a new one. None: 50 if it takes more than 10 evaluations, by differences, otherwise 0.
     /// See docs/jacobian-reuse.md.
     pub keep_jacobian: Option<usize>,
+    /// An explicit method goes on with this implicit one where the model is stiff; see `methods/auto.rs`.
+    pub stiff: Option<Method>,
     /// Who solves the linear systems, only for BDF.
     pub linear: LinearSolver,
     /// A state saved at the instant of an event or a stop is the one before it, not the one after.
@@ -69,6 +72,7 @@ impl Default for Options<'_> {
             max_steps: 100_000,
             max_order: 5,
             keep_jacobian: None,
+            stiff: None,
             linear: LinearSolver::Auto,
             before: false,
         }
@@ -89,11 +93,13 @@ pub struct Report {
     /// Products by the Jacobian, for GMRES.
     pub products: usize,
     pub events: usize,
+    /// Since when `Options::stiff` has solved it. None: never.
+    pub stiff_from: Option<f64>,
 }
 
 impl Report {
     pub(crate) fn new(status: Status, t: f64) -> Report {
-        Report { status, t, evals: 0, accepted: 0, rejected: 0, jacobians: 0, factorisations: 0, products: 0, events: 0 }
+        Report { status, t, evals: 0, accepted: 0, rejected: 0, jacobians: 0, factorisations: 0, products: 0, events: 0, stiff_from: None }
     }
 }
 

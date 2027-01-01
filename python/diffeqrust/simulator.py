@@ -88,7 +88,7 @@ class Simulator:
         at, t0 = _all_times(experiments)
         self._task = Task.of(at, t0, self._fixed, np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
                              schedules.read(model.events, [e.schedule or {} for e in experiments]), checked(solver))
-        solver = self._task.solver
+        solver = self._task.solver.for_all()  # For derivatives.
         self._many = MANY_EXPLICIT if isinstance(solver, EXPLICIT) else MANY_BDF if isinstance(solver, BDF) else MANY
         self._back_solver = _tighter(solver, model.shape) if isinstance(solver, TIGHTER_FOR) else solver
         self._split_columns(len(experiments))
@@ -191,7 +191,7 @@ class Simulator:
         solved = np.unique(self._column[number[self._model._matters[place]]])
         rest = np.setdiff1d(np.arange(self._columns), solved)  # Only `outputs` uses these, and they cost the solver nothing: all in the first part.
         blocks = -(-len(solved) // SIDES)
-        whole = isinstance(self._task.solver, EXPLICIT) or self._model.shape.size < STATES
+        whole = isinstance(self._task.solver.for_all(), EXPLICIT) or self._model.shape.size < STATES
         self._parts = 1 if whole else _parts(blocks, solves)
         width = max(1, len(solved) if self._parts == 1 else SIDES * -(-blocks // self._parts))
         rank = np.argsort(np.append(solved, rest))[self._column]
