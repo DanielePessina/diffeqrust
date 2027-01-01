@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [threads, threads-again, profile, start]
+        what: [threads, threads-again, profile, code]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -29,19 +29,24 @@ jobs:
           mkdir -p "$NETS"
           curl -fsSL --retry 3 -o "$NETS/egfr.net" https://raw.githubusercontent.com/SciML/SciMLBenchmarks.jl/6ecf161510119df8abda690cbabe301ded8ca887/benchmarks/Bio/Models/egfr_net.net
           echo "980d79834c6702d15b59264995087760459c3951d413fbd7327982556ffe08d8  $NETS/egfr.net" | sha256sum --check
-      - run: linux/build.sh
+      - run: linux/build.sh ${{ startsWith(matrix.what, 'threads') && 'threads' || 'one' }}
       - run: uv venv env && uv pip install -p env numpy symengine llvmlite scipy
       - if: startsWith(matrix.what, 'threads')
         run: |
-          sudo apt-get install -qy libjemalloc2 libmimalloc2.0 >/dev/null; ls /usr/lib/x86_64-linux-gnu/ | grep -E "jemalloc|mimalloc"
-          env/bin/python linux/threads.py | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -m1 "model name" /proc/cpuinfo
+          env/bin/python linux/pool.py | tee -a "$GITHUB_STEP_SUMMARY"
       - if: matrix.what == 'profile'
         run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -qy linux-tools-common "linux-tools-$(uname -r)" >/dev/null
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          for c in "robertson bdf 1e-6 200" "robertson rodas5p 1e-6 200" "egfr bdf 1e-4 9" "egfr rodas5p 1e-4 5" "bruss2048 bdf 1e-4 9" "bruss2048 kvaerno5 1e-4 3" "bruss2048 radau5 1e-4 3" "foodweb bdf 1e-4 9" "dosing bdf 1e-6 3" "dosing rodas5p 1e-6 3" "dosing lanes 1e-6 3"; do
+            set -- $c; "$ALL/pr22/quick" $1 reference 1e-9 1 r.f64 "$NETS/egfr.net"
+            for h in 0 1; do echo "$c huge pages $h: $(DIFFEQRUST_THREADS=1 GLIBC_TUNABLES=glibc.malloc.hugetlb=$h "$ALL/pr22/quick" $1 $2 $3 $4 r.f64 "$NETS/egfr.net" | grep -o '"error.*')"; done
+          done
           env/bin/python linux/profile.py | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: matrix.what == 'start'
+      - if: matrix.what == 'code'
         run: |
           grep -m1 "model name" /proc/cpuinfo; gcc --version | head -1; clang --version | head -1; rustc --version
-          env/bin/python linux/start.py | tee -a "$GITHUB_STEP_SUMMARY"
+          env/bin/python linux/levels.py | tee -a "$GITHUB_STEP_SUMMARY"
           env/bin/python linux/c_models.py | tee -a "$GITHUB_STEP_SUMMARY"
+          env/bin/python linux/c_models.py linked | tee -a "$GITHUB_STEP_SUMMARY"

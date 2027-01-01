@@ -1,9 +1,13 @@
 #!/bin/bash
-# One checkout of #22 in $ALL/pr22, with names for perf.
+# Checkouts of #22 in $ALL: as it is, and with two trials for threads. With names for perf.
 set -euo pipefail
+here=$PWD
 mkdir -p "$ALL"
 git fetch -q origin
-git worktree add -q --detach "$ALL/pr22" origin/10wh/x86-default
-cd "$ALL/pr22"
-RUSTFLAGS="-C target-cpu=x86-64-v3" CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --release -q -p bde_capi -p quick
-cp target/release/libbde.so python/diffeqrust/; cp target/release/quick quick
+for name in pr22 caller pool; do
+    [ $name = pr22 ] || [ "$1" = threads ] || continue
+    git worktree add -q --detach "$ALL/$name" origin/10wh/x86-default
+    (cd "$ALL/$name"; [ $name = pr22 ] || git apply "$here/linux/$name.patch"
+     RUSTFLAGS="-C target-cpu=x86-64-v3" CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_TARGET_DIR="$ALL/target" cargo build --release -q -p bde_capi -p quick
+     cp "$ALL/target/release/libbde.so" python/diffeqrust/; cp "$ALL/target/release/quick" quick)
+done

@@ -1,0 +1,122 @@
+diff --git a/crates/bde/src/batch.rs b/crates/bde/src/batch.rs
+index 16c1fc7..4094569 100644
+--- a/crates/bde/src/batch.rs
++++ b/crates/bde/src/batch.rs
+@@ -103,10 +103,13 @@ fn share<T: Send>(count: usize, work: impl Fn(&AtomicUsize) -> Vec<(usize, T)> +
+     let mut done = if wide <= 1 {
+         work(&next)
+     } else {
+-        std::thread::scope(|scope| {
+-            let workers: Vec<_> = (0..wide).map(|_| scope.spawn(|| work(&next))).collect();
+-            workers.into_iter().flat_map(|worker| worker.join().unwrap_or_else(|why| std::panic::resume_unwind(why))).collect()
+-        })
++        let found = std::sync::Mutex::new(vec![]);
++        let one = || {
++            let own = work(&next);
++            found.lock().unwrap().extend(own);
++        };
++        crate::pool::with(wide - 1, &one);
++        found.into_inner().unwrap()
+     };
+     done.sort_unstable_by_key(|(i, _)| *i);
+     done.into_iter().map(|(_, one)| one).collect()
+diff --git a/crates/bde/src/lib.rs b/crates/bde/src/lib.rs
+index fcf6fae..bb5b97d 100644
+--- a/crates/bde/src/lib.rs
++++ b/crates/bde/src/lib.rs
+@@ -1,5 +1,6 @@
+ //! A fast solver for ODEs and DAEs.
+ 
++mod pool;
+ mod batch;
+ mod bdf;
+ mod choose;
+diff --git a/crates/bde/src/pool.rs b/crates/bde/src/pool.rs
+new file mode 100644
+index 0000000..257b686
+--- /dev/null
++++ b/crates/bde/src/pool.rs
+@@ -0,0 +1,83 @@
++//! Trial: threads that stay, and wait for work. The caller works too, and only waits for those that have begun.
++use std::cell::Cell;
++use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
++
++type Work = *const (dyn Fn() + Sync);
++struct Job {
++    work: Work,
++    open: usize, // So many more may begin.
++    busy: usize, // So many have begun and are not done.
++    bad: bool,
++}
++// SAFETY: the pointer is only used while the caller in `with` waits.
++unsafe impl Send for Job {}
++struct Pool {
++    job: Mutex<Job>,
++    begin: Condvar,
++    end: Condvar,
++    made: Mutex<(u32, usize)>, // By which process, and how many.
++}
++thread_local!(static INSIDE: Cell<bool> = const { Cell::new(false) });
++
++fn lock(p: &Pool) -> MutexGuard<'_, Job> {
++    p.job.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++fn run(p: &'static Pool) {
++    INSIDE.set(true);
++    let mut job = lock(p);
++    loop {
++        while job.open == 0 {
++            job = p.begin.wait(job).unwrap_or_else(|e| e.into_inner());
++        }
++        job.open -= 1;
++        job.busy += 1;
++        let work = job.work;
++        drop(job);
++        // SAFETY: `busy` keeps the caller, who owns this, waiting.
++        let good = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*work)() })).is_ok();
++        job = lock(p);
++        job.bad |= !good;
++        job.busy -= 1;
++        if job.busy == 0 {
++            p.end.notify_all();
++        }
++    }
++}
++
++/// Runs `work` on this thread and on up to `more` others.
++pub fn with(more: usize, work: &(dyn Fn() + Sync)) {
++    static POOL: OnceLock<Pool> = OnceLock::new();
++    let p = POOL.get_or_init(|| Pool { job: Mutex::new(Job { work: &|| (), open: 0, busy: 0, bad: false }), begin: Condvar::new(), end: Condvar::new(), made: Mutex::new((std::process::id(), 0)) });
++    // Busy, or inside of it, or the child of a fork: as before.
++    let made = if INSIDE.get() { None } else { p.made.try_lock().ok() };
++    let Some(mut made) = made.filter(|m| m.0 == std::process::id()) else {
++        std::thread::scope(|s| {
++            (0..more).for_each(|_| { s.spawn(work); });
++            work();
++        });
++        return;
++    };
++    while made.1 < more {
++        std::thread::spawn(move || run(p));
++        made.1 += 1;
++    }
++    // SAFETY: only the lifetime changes, and this function ends after the last use.
++    let long: Work = unsafe { std::mem::transmute::<*const (dyn Fn() + Sync + '_), Work>(work) };
++    {
++        let mut job = lock(p);
++        (job.work, job.open, job.bad) = (long, more, false);
++    }
++    p.begin.notify_all();
++    let own = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
++    let mut job = lock(p);
++    job.open = 0;
++    while job.busy > 0 {
++        job = p.end.wait(job).unwrap_or_else(|e| e.into_inner());
++    }
++    let bad = job.bad;
++    drop(job);
++    drop(made);
++    if let Err(why) = own { std::panic::resume_unwind(why) }
++    assert!(!bad, "a thread of the batch failed");
++}

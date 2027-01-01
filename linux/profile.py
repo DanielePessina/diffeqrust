@@ -23,15 +23,16 @@ def profile(title, command):
     subprocess.run(["perf", "record", "-q", "-e", "cpu-clock", "-F", "2500", "-o", "p.data", *command], env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     lines = subprocess.run(["perf", "report", "-i", "p.data", "--stdio", "--sort", "dso,symbol", "--percent-limit", "1.2"], capture_output=True, text=True).stdout.splitlines()
     print(f"\n#### {title}\n\n| % | library | function | vector, one number, divide, gather, call, other, % of its samples |\n|---:|---|---|---|")
-    for line in [l for l in lines if l.strip() and not l.startswith("#")][:14]:
-        share, library, _, name = re.match(r"\s*([\d.]+)%\s+(\S+)\s+\[(.)\]\s+(.*)", line).groups()
+    for line in [l for l in lines if re.match(r"\s*[\d.]+%.*\[.\]", l)][:14]:
+        share, library, name = re.match(r"\s*([\d.]+)%\s+(\S+(?: \S+)*?)\s+\[.\]\s+(.*)", line).groups()
+        name = re.sub(r"(\s+-)*\s*$", "", name)
         kinds = Counter()
         if float(share) > 4 and library in ("quick", "libbde.so"):
-            text = subprocess.run(["perf", "annotate", "-i", "p.data", "--stdio", "--no-source", "-s", name.strip()], capture_output=True, text=True).stdout
+            text = subprocess.run(["perf", "annotate", "-i", "p.data", "--stdio", "--no-source", "-s", name], capture_output=True, text=True).stdout
             for l in text.splitlines():
                 m = re.match(r"\s*([\d.]+)\s*[:|]\s+(?:[0-9a-f]+:)?\s*(\w+)", l)
                 if m: kinds[kind(m[2])] += float(m[1])
-        print(f"| {share} | {library} | `{name.strip()[:95]}` | {', '.join(f'{kinds[k]:.0f}' for k in ('vector', 'one number', 'divide', 'gather', 'call', 'other')) if kinds else ''} |", flush=True)
+        print(f"| {share} | {library} | `{name[:110]}` | {', '.join(f'{kinds[k]:.0f}' for k in ('vector', 'one number', 'divide', 'gather', 'call', 'other')) if kinds else ''} |", flush=True)
 
 
 for problem, method, tol, repeats in SOLVES:

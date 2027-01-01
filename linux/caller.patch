@@ -1,0 +1,21 @@
+diff --git a/crates/bde/src/batch.rs b/crates/bde/src/batch.rs
+index 16c1fc7..014d040 100644
+--- a/crates/bde/src/batch.rs
++++ b/crates/bde/src/batch.rs
+@@ -103,9 +103,14 @@ fn share<T: Send>(count: usize, work: impl Fn(&AtomicUsize) -> Vec<(usize, T)> +
+     let mut done = if wide <= 1 {
+         work(&next)
+     } else {
++        // This thread works too, so it starts one less.
+         std::thread::scope(|scope| {
+-            let workers: Vec<_> = (0..wide).map(|_| scope.spawn(|| work(&next))).collect();
+-            workers.into_iter().flat_map(|worker| worker.join().unwrap_or_else(|why| std::panic::resume_unwind(why))).collect()
++            let workers: Vec<_> = (1..wide).map(|_| scope.spawn(|| work(&next))).collect();
++            let mut done = work(&next);
++            for worker in workers {
++                done.extend(worker.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
++            }
++            done
+         })
+     };
+     done.sort_unstable_by_key(|(i, _)| *i);

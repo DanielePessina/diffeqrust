@@ -24,6 +24,11 @@ def case(name):
     daily = {"dose": [(24.0 * k, 100.0) for k in range(14)]}
     return {
         "robertson 8, 2 times": lambda: many("robertson", 8, "BDF", 1e-6, np.array([0.01, 1.0])),
+        "robertson 32, 2 times": lambda: many("robertson", 32, "BDF", 1e-6, np.array([0.01, 1.0])),
+        "robertson 2, 20 times": lambda: many("robertson", 2, "BDF", 1e-6),
+        "boehm fit 4, forward": lambda: fit("boehm", 4, "BDF", "forward", None),
+        "boehm fit 32, forward": lambda: fit("boehm", 32, "BDF", "forward", None),
+        "pollution fit 8, forward": lambda: fit("pollution", 8, "BDF", "forward", None),
         "robertson 256, BDF": lambda: many("robertson", 256, "BDF", 1e-6),
         "drug 256, doses, Rodas5P in fours": lambda: many("drug", 256, "Rodas5P", 1e-6, schedule=daily),
         "drug 256, doses, BDF": lambda: many("drug", 256, "BDF", 1e-6, schedule=daily),

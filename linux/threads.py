@@ -5,6 +5,7 @@ from pathlib import Path
 HERE, LINUX = Path(__file__).resolve().parent, sys.platform == "linux"
 CASES = ["robertson 8, 2 times", "robertson 256, BDF", "drug 256, doses, Rodas5P in fours", "drug 256, doses, BDF", "drug 20,000, Tsit5", "egfr 16, BDF", "brusselator-32 8, BDF",
          "boehm fit 8, forward", "egfr fit 8, 10 unknown, forward", "egfr fit 8, all unknown, backward"]
+ALL_TREES = os.environ.get("TREES", "pr22 caller pool").split()
 LIB = "/usr/lib/x86_64-linux-gnu/"
 WAYS = {"as it is": {}, "1 arena": {"MALLOC_ARENA_MAX": "1"}, "no trim or mmap": {"MALLOC_TRIM_THRESHOLD_": "4294967296", "MALLOC_MMAP_THRESHOLD_": "1073741824", "MALLOC_TOP_PAD_": "16777216"},
         "jemalloc": {"LD_PRELOAD": LIB + "libjemalloc.so.2"}, "mimalloc": {"LD_PRELOAD": LIB + "libmimalloc.so.2"}}
