@@ -52,6 +52,13 @@ pub(crate) struct Bracket {
     pub(crate) gb: f64,
 }
 
+impl Bracket {
+    /// Where a straight line through both ends is zero.
+    fn guess(&self) -> f64 {
+        self.a + (self.b - self.a) * (self.ga / (self.ga - self.gb))
+    }
+}
+
 /// No event.
 pub(crate) const NONE: Bracket = Bracket { a: f64::INFINITY, b: f64::INFINITY, ga: 0.0, gb: 0.0 };
 
@@ -698,15 +705,16 @@ impl Track {
         // The precision that rounding allows, and what counts as the same instant.
         let small = 4.0 * f64::EPSILON * (t0.abs().max(t1.abs()) / (t1 - t0).abs()).max(1.0);
         let same = 8.0 * small;
-        let mut first = f64::INFINITY;
-        // Pin down the events, and find the first.
-        for i in 0..self.found.len() {
-            if self.found[i].a > first + same {
-                continue;
+        // Pin down the first event.
+        let mut events = (0..self.found.len()).filter(|&i| self.found[i].a <= 1.0);
+        let first = match (events.next(), events.next()) {
+            (None, _) => return f64::INFINITY,
+            (Some(i), None) => {
+                self.found[i] = self.pin(p, i, self.found[i], small, t0, t1, inside);
+                self.found[i].b
             }
-            self.found[i] = self.pin(p, i, self.found[i], small, t0, t1, inside);
-            first = first.min(self.found[i].b);
-        }
+            _ => self.first_of_many(p, small, same, t0, t1, inside),
+        };
         // Take along the others at the same instant.
         let mut end = first;
         for f in &self.found {
@@ -716,6 +724,43 @@ impl Track {
         }
         // Almost at the end of the step is at the end.
         if (1.0 - same..=1.0).contains(&end) { 1.0 } else { end }
+    }
+
+    /// The point of the first event, if the step has several. Pins down the one that looks like the first, then drops those that come later, and
+    /// so on. So of many events, few have to be pinned.
+    #[inline(never)]
+    fn first_of_many<P: Problem>(&mut self, p: &mut P, small: f64, same: f64, t0: f64, t1: f64, inside: &impl Fn(f64, &mut [f64])) -> f64 {
+        let mut first = f64::INFINITY;
+        let mut open: Vec<usize> = (0..self.found.len()).filter(|&i| self.found[i].a <= 1.0).collect();
+        while let Some(i) = self.take_first(&mut open) {
+            self.found[i] = self.pin(p, i, self.found[i], small, t0, t1, inside);
+            first = first.min(self.found[i].b);
+            self.start_later(p, &open, first + 1.5 * same, t0, t1, inside);
+            open.retain(|&i| self.found[i].a <= first + same);
+        }
+        first
+    }
+
+    /// Takes the number of the event out of `open` that looks like the first.
+    fn take_first(&self, open: &mut Vec<usize>) -> Option<usize> {
+        let guess = |&k: &usize| self.found[open[k]].guess();
+        let k = (0..open.len()).min_by(|j, k| guess(j).total_cmp(&guess(k)))?;
+        Some(open.swap_remove(k))
+    }
+
+    /// Looks at the point `x`, just behind an event. Brackets of `open` whose function has not crossed zero there begin at `x` from now on.
+    fn start_later<P: Problem>(&mut self, p: &mut P, open: &[usize], x: f64, t0: f64, t1: f64, inside: &impl Fn(f64, &mut [f64])) {
+        let around = |f: &Bracket| f.a < x && x < f.b;
+        if !open.iter().any(|&i| around(&self.found[i])) {
+            return;
+        }
+        self.at(p, x, t0, t1, inside);
+        for &i in open {
+            let (f, g) = (&mut self.found[i], self.gm[i]);
+            if around(f) && f.ga * g > 0.0 {
+                (f.a, f.ga) = (x, g);
+            }
+        }
     }
 
     /// Closes a bracket to the width `small`: regula falsi with the change of Illinois.
@@ -931,3 +976,7 @@ mod search_tests;
 #[cfg(test)]
 #[path = "instant_tests.rs"]
 mod instant_tests;
+
+#[cfg(test)]
+#[path = "first_tests.rs"]
+mod first_tests;

@@ -270,6 +270,17 @@ Trials on an M1 Pro, one thread, at equal error. Work is counted in instructions
 | No stricter way up to order 6 | *open* | a gain of 1.6 instead of 1.4, with waits that grow four times each, helps the models that oscillate (at most 11 % more steps), but one of the 16 then needs 6 % more work at 1e-6, and `lorenz96` gains nothing there |
 | No other constant in order 5 (`KAPPA[5] = -0.04`) | *open* | 0.93 of the work in the mean of nine small models at 1e-9, but `akzo` needs 11 % more at 1e-6 |
 
+## 1 January 2027: many events in one step
+
+Trials on an M1 Pro, one solve, at 1e-6. Errors are the same before and after, and so is every bit of the results.
+
+| Decision | | Why |
+|---|---|---|
+| Of several events in a step, the one is located first that a straight line puts first. One look just behind it then tells which others come later, and only what is left is located too | | every event of the step was located, about 7 calls of all event functions for each, and again after each restart: the work grew with the cube of their number. 300 cells with a switch each take 7.9 instead of 160 ms with Tsit5 (error 4.1e-10), 22.9 instead of 212 with Rodas5P (3.9e-10), and 15.4 instead of 17.4 with BDF (2.0e-6), whose steps are shorter |
+| The look is 12 times the rounding error of a place in the step behind the event | | "the same instant" ends at 8 times that. So a function that has not crossed zero there does not belong to it |
+| A step with one event goes another way, without a list | | with the list, a bouncing ball took 2 to 4 % more instructions. Two or three events at exactly the same instant still take 2 % longer, or up to 4 %: the look finds nothing there |
+| The sign at that point is trusted, also of a function that goes back and forth within a quarter of a step | | which of its zeros is found was never certain: [events.md](events.md#crossings-close-together) |
+
 ## 31 December 2026: full matrices
 
 Trials on an M1 Pro, one thread. The reasons are in [gmres.md](gmres.md).
