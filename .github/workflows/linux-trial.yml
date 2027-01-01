@@ -6,35 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [main, 10wh/forward-columns, 10wh/x86-default, 10wh/inline-math, 10wh/many-sums]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-        with: {ref: "${{ matrix.ref }}"}
-      - uses: astral-sh/setup-uv@v7
-        with: {python-version: "3.12"}
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable && grep -m1 "model name" /proc/cpuinfo
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-        if: ${{ !cancelled() }}
-      - run: ./build.sh
-        if: ${{ !cancelled() }}
-      - run: cd python && uv run --group dev pytest -q . ../workflows
-        if: ${{ !cancelled() }}
   times:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {number: 22, ref: 10wh/x86-default}
-          - {number: 25, ref: 10wh/inline-math}
-          - {number: 27, ref: 10wh/many-sums}
-          - {number: 20, ref: 10wh/forward-columns}
+        number: [1, 2, 3] # The same three times: the machines differ.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -51,7 +27,7 @@ jobs:
           mkdir -p "$NETS"
           curl -fsSL --retry 3 -o "$NETS/egfr.net" https://raw.githubusercontent.com/SciML/SciMLBenchmarks.jl/6ecf161510119df8abda690cbabe301ded8ca887/benchmarks/Bio/Models/egfr_net.net
           echo "980d79834c6702d15b59264995087760459c3951d413fbd7327982556ffe08d8  $NETS/egfr.net" | sha256sum --check
-      - run: linux/build.sh ${{ matrix.number }} ${{ matrix.ref }}
+      - run: linux/build.sh
       - run: |
           uv venv env && uv pip install -p env numpy symengine llvmlite scipy
           env/bin/python linux/compare.py ${{ matrix.number }} | tee -a "$GITHUB_STEP_SUMMARY"
