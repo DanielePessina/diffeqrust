@@ -72,7 +72,7 @@ impl<F> Step<'_, F> {
 #[derive(Clone)]
 pub(crate) struct Track {
     /// 1, or -1 if the solve goes back in time.
-    dir: f64,
+    pub(crate) dir: f64,
     pub(crate) next: usize,
     /// How many states there are. If sensitivities are solved too, their columns come behind the states.
     pub(crate) n: usize,

@@ -255,30 +255,25 @@ pub(crate) fn bdf_with<P: Problem>(
         return Report::new(Status::BadInput, t0);
     }
     let mut r = Report::new(Status::Success, t0);
-    // Derivatives: forward in columns, if `y` has them, or back over a tape.
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, newton) {
-        Ok(s) => s,
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, newton) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
     // Room for the state and its history.
     // Difference `j` is the state `j` of `k`; the last ones tell the error of the next higher order.
     w.fit(all, (MOST + 3) * all);
-    // Direction of time, and what watches events and saved times.
-    let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
-    track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0, o.rtol);
     // Nothing to solve: only save.
     if t0 == t1 {
         save.tape.start(p, &mut w.linear, t0, y, false);
         track.restart(p, save, t0, y, o);
         return r;
     }
-    // Largest step, and the counters before this solve.
-    let span = (t1 - t0).abs();
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    // Direction of time, largest step, and the counters before this solve.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
     let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations, w.gmres.products);
     // The correction, the fixed part of the formula, and the prediction.
     let mut corr = vec![0.0; all];
@@ -673,7 +668,7 @@ pub(crate) fn bdf_with<P: Problem>(
         h *= by;
         equal = 0;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     // Count the work of this solve.
     r.evals += w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

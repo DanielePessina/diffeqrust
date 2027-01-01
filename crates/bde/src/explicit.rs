@@ -126,20 +126,16 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         return Report::new(Status::NotForDaes, t0);
     }
     let mut r = Report::new(Status::Success, t0);
-    // Derivatives: forward in columns, if `y` has them, or back over a tape.
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
-    let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, 1.0) {
-        Ok(sens) => sens,
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
-    // Room for the state and the stages, direction of time, and what watches events and saved times.
+    // Room for the state and the stages.
     let s = M::stages();
     w.fit(all, s * n);
     let mut columns = Columns::new(s, all - n);
-    let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y, Speeds::new(false, t1 - t0, o));
-    track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0, o.rtol);
     let table = explicit_table::<M>();
     if tape {
         save.tape.table = table.clone();
@@ -150,9 +146,9 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         track.restart(p, save, t0, y, o);
         return r;
     }
-    // Largest step, and the Jacobians before this solve.
-    let span = (t1 - t0).abs();
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    // Direction of time, largest step, and the Jacobians before this solve.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
     let before = w.linear.jacobians;
     let mut fastest = Fastest { v: vec![0.0; n], next: vec![0.0; n], rate: 0.0 };
     // One over the error allowed in each number of the columns.
@@ -281,7 +277,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         h = (step * control.grow(err, 10.0)).min(h_max);
         trouble = Status::StepTooSmall;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     r.jacobians = w.linear.jacobians - before;
     r
 }

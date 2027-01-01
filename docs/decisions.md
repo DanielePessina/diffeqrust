@@ -13,6 +13,7 @@ The methods and the public names are the same. Only the derivatives of a solve t
 | The LU for real and that for complex numbers stay two | | a shared loop over the panels needs about as much code to connect it as it saves |
 | `model.py`, `prepared.rs` and `track.rs` became files with one subject each | | they had 890, 1,230 and 1,000 lines. Reading one subject now takes one file of a few hundred |
 | `Step` has the ends of a step and the state inside it. `Track` knows the direction of the solve | | ten functions handed on the same five arguments |
+| `ready` in `solve.rs` is what every loop has first, and the LU puts a block together in one way for one matrix and for four | | five loops began with the same lines, and the LU had them twice |
 
 ## 1 January 2027: a gradient without the check
 

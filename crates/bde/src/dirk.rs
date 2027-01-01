@@ -222,21 +222,17 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         return Report::new(Status::BadInput, t0);
     }
     let mut r = Report::new(Status::Success, t0);
-    // Derivatives: forward in columns, if `y` has them, or back over a tape.
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, newton) {
-        Ok(sens) => sens,
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, newton) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
-    // Room for the state and the stages, direction of time, and what watches events and saved times.
+    // Room for the state and the stages.
     let s = M::stages();
     w.fit(all, (s + 2) * n);
     let mut columns = Columns::new(s, all - n);
-    let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
-    track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0, o.rtol);
     let has_bare = w.linear.bare.contains(&true);
     let table = dirk_table::<M>(has_bare);
     if tape {
@@ -248,9 +244,9 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         track.restart(p, save, t0, y, o);
         return r;
     }
-    // Largest step, and the counters before this solve.
-    let span = (t1 - t0).abs();
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    // Direction of time, largest step, and the counters before this solve.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
     let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations);
     // Whether states between steps are needed that `bind_slope` has to help with.
     let bind = has_bare && (!save.times.is_empty() || p.events() > 0);
@@ -507,7 +503,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         rejected = false;
         trouble = Status::StepTooSmall;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     // Count the work of this solve.
     r.evals += w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

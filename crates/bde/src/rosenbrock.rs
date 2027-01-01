@@ -240,6 +240,7 @@ impl Progress {
     /// For input without a `refusal`.
     pub(crate) fn new<M: Rosenbrock, P: Problem>(
         p: &mut P,
+        mut track: Track,
         y: &[f64],
         t0: f64,
         t1: f64,
@@ -250,14 +251,8 @@ impl Progress {
         let (n, all) = (w.linear.n, y.len());
         // Room for the state and the stages.
         w.fit(all, M::stages().max(2) * all);
-        // Direction and length of the solve.
-        let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-        let span = (t1 - t0).abs();
-        // What watches events and saved times.
-        let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
         // Derivatives: forward in columns, if `y` has them, or back over a tape.
         let wanted = save.tape.on || all > n;
-        save.tape.clear(p, &w.linear, t0, o.rtol);
         if save.tape.on {
             save.tape.for_rosenbrock::<M, P>(p);
         }
@@ -270,8 +265,8 @@ impl Progress {
             done: t0 == t1,
             t0,
             t1,
-            dir,
-            h_max: if o.h_max > 0.0 { o.h_max.min(span) } else { span },
+            dir: track.dir,
+            h_max: o.longest(t1 - t0),
             t: t0,
             h: 0.0,
             control: Control::new(M::embedded_order()),
@@ -524,14 +519,12 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
     if let Some(status) = refusal::<M>(&w.linear, y, t0, t1, o) {
         return Report::new(status, t0);
     }
-    let sens = match Sens::ready(p, &w.linear, &save.tape, y.len(), 1.0) {
-        Ok(sens) => sens,
+    let (sens, track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
-    let along = sens.along.clone();
     let mut x = Bends::new(p, sens);
-    let mut g = Progress::new::<M, P>(p, y, t0, t1, o, w, save);
-    g.track.speeds.along = along;
+    let mut g = Progress::new::<M, P>(p, track, y, t0, t1, o, w, save);
     // Each round is one attempt at a step.
     while g.prepare::<M, P>(&mut x, p, y, o, w, save) {
         let mut err = try_step::<M, P>(&mut g, p, &y[..w.linear.n], o, w);

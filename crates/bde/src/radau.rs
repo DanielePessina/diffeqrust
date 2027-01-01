@@ -278,19 +278,14 @@ pub(crate) fn radau_with<P: Problem>(
     let mut r = Report::new(Status::Success, t0);
     // Room for the state, and for the stages of the last good step.
     w.fit(all, 3 * n);
-    // Direction of time, and what watches events and saved times.
-    let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
-    // Derivatives: forward in columns, if `y` has them, or back over a tape.
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, 1.0) {
-        Ok(s) => s,
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
     let mut x = Trio::new(&w.linear, &sens);
-    track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0, o.rtol);
     if tape {
         save.tape.for_radau();
     }
@@ -300,9 +295,9 @@ pub(crate) fn radau_with<P: Problem>(
         track.restart(p, save, t0, y, o);
         return r;
     }
-    // Largest step, the counters before this solve, and memory.
-    let span = (t1 - t0).abs();
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    // Direction of time, largest step, the counters before this solve, and memory.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
     let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations);
     let mut s = Stages::new(n);
     let mut f0 = vec![0.0; n];
@@ -521,7 +516,7 @@ pub(crate) fn radau_with<P: Problem>(
         }
         h = (h * grow).min(h_max);
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     // Count the work of this solve.
     r.evals += s.evals + w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;
