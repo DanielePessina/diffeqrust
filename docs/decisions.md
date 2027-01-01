@@ -2,6 +2,30 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: a model is read with fewer calls
+
+No public name is new. The steps, and so the code, are the same as before.
+
+| Decision | | Why |
+|---|---|---|
+| A single number on the tape is one entry of one list, and is compared with 0 and 1 only if one of its arguments is a 0 or a 1 | | models that are written with Python loops spend most of this time on single numbers. One of 160 states that each read all others is made in 330 ms instead of 545, a network of 3,200 states in 160 instead of 227, with the row below. Before the first solve of a new process, that is most of the wait |
+| Whether the results are conditions or balances is looked up for all results of a function at once | | it was up to five calls for each state |
+| A condition among them is still named. The names are only worked out then | | they were written out for each event, and hardly ever read |
+
+## 1 January 2027: gradients of fits with many experiments
+
+Trials on an M1 Pro with 8 threads and `BDF()`, before and after in turn, median of five. The model has two states and a dose. The fits are whole ones with L-BFGS.
+
+The cause: with a `ke` and a `v` for each of 1,600 experiments, the solver took less than a tenth of the time of `value_and_gradient`. The rest went into a Jacobian of 16,000 x 3,201 numbers, nearly all zero. And where one experiment had 4,000 times and 999 had ten, each of those got 3,990 empty rows, for which the outputs were worked out too.
+
+| Decision | | Why |
+|---|---|---|
+| `value_and_gradient` with columns makes no Jacobian. Each solve adds up its rows times the weights, and then each unknown number its solves | | the gradient of those 1,600 experiments takes 46 instead of 354 ms. A fit of 1,000 with 2,001 unknowns takes 1.4 instead of 5.5 s, and 4.0 instead of 8.1 s on one thread. The losses differ by 3e-11 of their size, and there are as many calls |
+| The `Simulator` works with the rows that exist, and not with a table of solves x times | | 52 instead of 555 ms for the gradient with the long experiment, and 30 instead of 180 ms for the values. Both are the same to the last digit in values and Jacobians |
+| A fit with 20 experiments and 10 shared unknowns has no way of its own | | it takes as long as before |
+| If a measurement or a solve is NaN, only the unknown numbers of that experiment have NaN in the gradient | | so it is with `gradient="backward"`. Before, zero times NaN spoilt all of them. The value of the loss is NaN as before |
+| The rows are copied if experiments have different numbers of times | | with 400 states, two of them observed, and experiments with 50 and 51 times, that costs 0.25 of 3.9 ms |
+
 ## 1 January 2027: backwards by itself
 
 Trials on an M1 Pro, after the two changes below to recorded solves. "Random gradients" are of random models with 3 to 30 states, doses, events, balances or a start from parameters, with 1 to 3 experiments and weights. Their error is measured against BDF forward at 1e-10.
@@ -385,6 +409,25 @@ Trials on an M1 Pro: two states, four saved times, best of 15,000 solves. The so
 | Small steps without general NumPy functions: no `tile`, `diff` of a list, or `where` for one row, and plain Python numbers for the statistics of one solve | | each such call takes 0.5 to 5 us, whatever its size. With Tsit5 a solve takes 44 instead of 74 us, with outputs 56 instead of 92. 100,000 saved times take half as long too |
 | An array goes to the library by trying the quick way, and not by asking first whether it can | | 0.28 instead of 0.43 us for each of about 13 arrays. Arrays with gaps are refused as before |
 | No separate way for one solve, and no results that are made late | | one solve and many share all code, and nothing has to stay in memory for a result that somebody may read later |
+
+## 1 January 2027: C models on Linux, and what does not help there
+
+Times of `Model.from_c` with Tsit5 at 1e-6, on an AMD EPYC 7763, a machine of GitHub with Linux. clang 18, one thread, the best of five:
+
+| A loop over 400 to 2,000 states with | before, ms | now, ms | error, both |
+|---|---:|---:|---:|
+| two `exp` of the temperature, the same for all states | 4.9 | 0.62 | 3e-6 |
+| a `cos` that the inner loop does not change | 104 | 14.2 | 6e-9 |
+| a `sqrt` for each state | 2.7 | 1.1 | 3e-4 |
+
+| Decision | | Why |
+|---|---|---|
+| C models are compiled with `-fno-math-errno` | | on Linux, clang otherwise keeps each call in its place, as it may set `errno`. On a Mac this is the default. The results have the same bits. Four other models and all models with gcc take as long as before |
+| `-lm` comes behind the source | | before it, the linker left the library out, and `CC="gcc -ffast-math"` ended in "undefined symbol" |
+| Not `-ffast-math` by default | | it changes the results, and who wants it has `CC` |
+| No threads that stay between two calls | *open* | 1.4 times as fast for 8 solves that take 0.2 ms together, 1.1 times for a small fit, and nothing for more. A process after `fork` would wait for threads that it does not have |
+| No other allocator, no huge pages | | jemalloc, mimalloc and other limits of glibc gain at most 1.15 times, huge pages nothing |
+| Written-out code stays at LLVM's level 0 on x86-64 too | | levels 1 and 2 take 4 to 14 times as long to compile, for the same speed |
 
 ## 31 December 2026: fast networks
 

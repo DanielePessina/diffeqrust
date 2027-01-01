@@ -106,7 +106,7 @@ class Simulator:
     def values(self, x):
         """All simulated values in one row, one experiment after another, and in each one time after another. See `index`."""
         raw, task = self._solved(x)
-        return self._row(self._table(raw, task)[0])
+        return self._observed_rows(raw, task)[0].ravel()
 
     def jacobian(self, x):
         """How the values change with each number in `x`: values x unknowns."""
@@ -118,7 +118,7 @@ class Simulator:
         solve, place, number = self._entries
         speeds[solve, place] = (self._slopes(x) * self._checked(v, "v"))[number]
         raw, task = self._solved(x, wanted := self._model._columns(Directions([speeds]), len(speeds)))
-        return self._row(self._table(raw, task, wanted)[1][..., 0])
+        return self._observed_rows(raw, task, wanted)[1].ravel()
 
     def backward(self, x, w):
         """The gradient of `w · values`: the Jacobian from the left, without the Jacobian. Goes back through the steps."""
@@ -130,13 +130,13 @@ class Simulator:
         of them."""
         if self._gradient == "backward":
             raw, task = self._solved(x, record=True)
-            value, w = loss(self._row(self._table(raw, task)[0]))
+            value, w = loss(self._observed_rows(raw, task)[0].ravel())
             return value, self._back(raw, x, w)
         if self._gradient == "auto" and self._solver_columns >= self._many and (found := self._backward_if_possible(x, loss)):
             return found
-        values, jacobian = self._values_and_jacobian(x)
-        value, w = loss(values)
-        return value, self._weights(w) @ jacobian
+        values, columns = self._values_and_columns(x)
+        value, w = loss(values.ravel())
+        return value, self._gradient_of(self._weights(w).reshape(values.shape), columns)
 
     # What `x` means.
 
@@ -197,6 +197,7 @@ class Simulator:
         alone = rank >= len(solved)
         self._part, self._slot = np.where(alone, 0, rank // width), np.where(alone, width + rank - len(solved), rank % width)
         self._width = width + len(rest)
+        self._place = self._part * self._width + self._slot  # Among the columns of all parts, side by side.
 
     def _expand(self, names, what):
         found = inside([names] if isinstance(names, str) else names, self.names)
@@ -230,25 +231,42 @@ class Simulator:
         self._last.errors = [next(filter(None, raw.errors[k::len(p)]), None) for k in range(len(p))]
         return raw, task
 
-    def _values_and_jacobian(self, x):
+    def _values_and_columns(self, x):
+        """What was observed, and how it changes along each column, those of all parts side by side. `_place` says which one an unknown number has."""
         (solve, place, number), solves, parts = self._entries, len(self._fixed), self._parts
         speeds = np.zeros((self._width, parts * solves, self._fixed.shape[1]))
         speeds[self._slot[number], self._part[number] * solves + solve, place] = self._slopes(x)[number]
         raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), parts * solves), parts=parts)
-        values, columns = self._table(raw, task, wanted)
+        values, columns = self._observed_rows(raw, task, wanted)
         # Each part has its own steps, so also values of its own. Their mean is nearly as exact as one solve with all columns, and NaN if a part failed.
-        values = values.reshape(parts, solves, *values.shape[1:]).mean(axis=0)
-        found = columns.reshape(parts, solves, *columns.shape[1:])[:, self._filled]
-        found = np.moveaxis(found[self._part, :, :, self._slot], 0, -1)
-        jacobian = np.where(self._active[self._solve_of][:, None], found, 0.0)
-        return self._row(values), jacobian.reshape(-1, len(self.names))
+        rows, names = len(self._solve_of), len(self._observed)
+        columns = np.moveaxis(columns.reshape(parts, rows, names, self._width), 0, 2).reshape(rows, names, -1)
+        return values.reshape(parts, rows, names).mean(axis=0), columns
+
+    def _values_and_jacobian(self, x):
+        values, columns = self._values_and_columns(x)
+        if self._active.all():
+            jacobian = columns[..., self._place]
+        else:
+            jacobian = np.zeros((*values.shape, len(self.names)))
+            row, number = np.nonzero(self._active[self._solve_of])
+            jacobian[row, :, number] = columns[row, :, self._place[number]]
+        return values.ravel(), jacobian.reshape(-1, len(self.names))
+
+    def _gradient_of(self, w, columns):
+        """`w` times the Jacobian, without the Jacobian, which is mostly zeros if experiments have unknown numbers of their own. Each solve adds up its
+        rows. Then each unknown number adds up its solves."""
+        first = np.searchsorted(self._solve_of, np.arange(len(self._filled)))
+        by_column = np.add.reduceat(np.einsum("rn,rnk->rk", w, columns), first)
+        solve, number = np.nonzero(self._active)
+        return np.bincount(number, by_column[solve, self._place[number]], len(self.names))
 
     def _backward_if_possible(self, x, loss):
         """`value_and_gradient` by the way back. None if there is none, but maybe a way forward."""
         raw, task = self._solved(x, record=True)
         if np.isin(raw.codes, NO_WAY_BACK).any():
             return None
-        value, w = loss(self._row(self._table(raw, task)[0]))
+        value, w = loss(self._observed_rows(raw, task)[0].ravel())
         gradient = self._back(raw, x, w)
         if any(raw.errors) or np.isfinite(gradient).all() or not np.isfinite(w).all():
             return value, gradient
@@ -283,20 +301,22 @@ class Simulator:
             raise ValueError("observe has no names")
         self._observed, self._places = list(found), np.array(list(found.values()))
 
-    def _table(self, raw, task, wanted=None):
-        """What was observed, solves x times x names, and how it changes along each column of `wanted`."""
+    def _observed_rows(self, raw, task, wanted=None):
+        """What was observed, rows x names, and how it changes along each column of `wanted`. There is a row for each time of each experiment, and none for
+        the empty places behind a shorter one: a single long experiment would make many."""
         n, wanted = self._model.shape.size, wanted or self._model._columns(None, len(task.p))
-        every = len(self._model._y)
-        y, columns = raw.saved[..., :every], raw.columns(every, wanted.count)
+        every, saved, filled, solve = len(self._model._y), raw.saved, self._filled, self._solve_of
+        if (parts := len(task.p) // len(filled)) > 1:
+            filled = np.tile(filled, (parts, 1))
+            solve = np.nonzero(filled)[0]
+        raw = raw._replace(saved=saved.reshape(1, -1, saved.shape[2]) if filled.all() else saved[filled][None])
+        y, columns = raw.saved[0, :, :every], raw.columns(every, wanted.count)[0]
         inside, outside = self._places[self._places < n], self._places[self._places >= n] - n
         order = np.argsort(np.argsort(self._places >= n, kind="stable"))
         if not outside.size:
-            return y[:, :, inside], columns[:, :, inside]
-        outputs, changes = self._model._outputs_at(task, y, columns, wanted)
-        return tuple(np.concatenate([a[:, :, inside], b[:, :, outside]], axis=2)[:, :, order] for a, b in ((y, outputs), (columns, changes)))
-
-    def _row(self, table):
-        return table[self._filled].ravel()
+            return y[:, inside], columns[:, inside]
+        outputs, changes = self._model._outputs_of(solve, task.p, task.at[filled], y, columns, wanted)
+        return tuple(np.concatenate([a[:, inside], b[:, outside]], axis=1)[:, order] for a, b in ((y, outputs), (columns, changes)))
 
     def _weights(self, w):
         w = np.asarray(w, dtype=np.float64)

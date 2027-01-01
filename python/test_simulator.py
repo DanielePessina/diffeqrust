@@ -294,6 +294,36 @@ def test_a_failed_solve_is_nan_and_says_why():
         assert np.isfinite(sim.values([0.1])).all() and sim.errors == [None, None]
 
 
+def population():
+    """Experiments with one, seven and two times. Each has its own `ke`, and all share `ka`. One does not use `scale`, and the unknowns are not in order."""
+    more = [{"ke": "ke_0", "scale": 3.0}, {"ke": "ke_1"}, {"ke": "ke_2"}]
+    each = [Experiment(t, schedule={"dose": [(0, 50.0)]}, parameters=p, t0=0) for t, p in zip(([3.0], np.linspace(0, 6, 7), [1.0, 2.0]), more)]
+    return lambda **options: DRUG.simulator(each, ["ke_2", "scale", "ke_0", "ka", "ke_1"], **options)
+
+
+@pytest.mark.parametrize("observe", [None, ["gut", "seen"], "blood"])
+def test_the_gradient_is_the_jacobian_times_the_weights(observe):
+    sim, x = population()(observe=observe, log10=["ke_0", "ka"], **TIGHT), np.array([0.3, 1.5, -0.5, 0.1, 0.2])
+    w = np.random.default_rng(1).normal(size=len(sim.values(x)))
+    np.testing.assert_allclose(sim.value_and_gradient(x, lambda v: (w @ v, w))[1], w @ sim.jacobian(x), rtol=1e-12)
+    np.testing.assert_allclose(sim.jacobian(x), by_change(sim.values, x), atol=2e-5)
+
+
+def test_short_experiments_get_no_rows_for_the_times_of_a_long_one(monkeypatch):
+    seen, own = [], DRUG.outputs.code
+    monkeypatch.setattr(DRUG.outputs, "code", lambda x: seen.append(len(x)) or own(x))
+    population()().value_and_gradient(np.ones(5), lambda v: (v.sum(), np.ones_like(v)))
+    assert seen == [1 + 7 + 2]
+
+
+@pytest.mark.parametrize("gradient", ["forward", "backward"])
+def test_a_missing_number_spoils_only_the_unknowns_of_its_experiment(gradient):
+    sim, data = population()(gradient=gradient), np.ones(10)
+    data[0] = np.nan  # The only measurement of the first experiment, which has `ke_0` and `ka`.
+    value, slope = sim.value_and_gradient(np.ones(5), lambda v: (np.sum((v - data) ** 2), 2 * (v - data)))
+    assert np.isnan(value) and np.isnan(slope).tolist() == [False, False, True, True, False]
+
+
 def test_several_threads_use_one_simulator():
     sim = two()
     xs = [X + 0.01 * k for k in range(16)]
