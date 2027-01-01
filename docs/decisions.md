@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: the column of a recorded solve
+
+Trials on an M1 Pro, one thread, `rtol=1e-6`, before and after in turn, the best of many.
+
+| Decision | | Why |
+|---|---|---|
+| An explicit method asks the model for `df/dy k + df/dp v` in one call at each stage: `Problem::moved`, `bde_model_moved` | | it had every entry of both matrices worked out, to add them up. A recorded solve of egfr with Tsit5 takes 13 instead of 44 ms, with 251 instead of 250 steps. One call takes 2.4 us, the two matrices 15 |
+| The implicit methods do not | | they need `df/dy` in any case, and most of their time goes into the linear systems of the column. Trials gave 3 to 14 % on small models and nothing on egfr and bcr, for 10 to 150 ms more before the first solve |
+| The guide for fits asks for `rtol=1e-5` or smaller, no longer `1e-4` | | with BDF backwards, 6 of 60 fits stopped too early at 1e-4, and none at 1e-5 |
+
 ## 1 January 2027: a cleanup, and four faults
 
 The methods are the same. The first step after a start or an event is worked out with other rounding, so the steps can differ a little: in the quick check, BDF takes 0.1 % more of them on `dosing` and 128 instead of 129 on `bruss2048`, and no case got worse.

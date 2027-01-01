@@ -367,8 +367,8 @@ class Model:
         ends, counters, codes = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32)
         numbers = np.full(count, max(_core.room() // max(count, 1), 1), np.uint64) if record else _NO_NUMBERS
         derived = columns.count > 0 or record
-        curved = derived and isinstance(task.solver, ROSENBROCK)
-        a, handle, method = _core.arrays, self._handle(derived, curved, derived or not isinstance(task.solver, EXPLICIT)), task.solver.code.encode()
+        curved, explicit = derived and isinstance(task.solver, ROSENBROCK), isinstance(task.solver, EXPLICIT)
+        a, handle, method = _core.arrays, self._handle(derived, curved, derived or not explicit, record and explicit), task.solver.code.encode()
         sizes = columns.for_solver(task, first[:, :len(self._y)])
         if record:
             sizes = *sizes[:3], columns.directions(sizes[3])
@@ -677,7 +677,12 @@ class Model:
         """What Rosenbrock methods need for their derivatives; see `Function.along`."""
         return self.f.along()
 
-    def _handle(self, with_derivatives, with_curves=False, with_jacobian=True):
+    @cached_property
+    def _moved(self):
+        """What a recorded solve with an explicit method needs for the column that goes along; see `Function.moved`."""
+        return self.f.moved()
+
+    def _handle(self, with_derivatives, with_curves=False, with_jacobian=True, recorded=False):
         """The solver of this thread, made at its first solve. The first method that needs the Jacobian gets a new one that has it. The first solve with
         sensitivities adds what they need."""
         with self._making:  # Two threads would compile the same code twice.
@@ -687,6 +692,8 @@ class Model:
                 self._ready.handle.add_derivatives(self)
             if with_curves and not self._ready.handle.has_curves:
                 self._ready.handle.add_curves(self)
+            if recorded and not self._ready.handle.has_moved:
+                self._ready.handle.add_moved(self)
             return self._ready.handle
 
     def _errors(self, codes, ends, y, p, wanted, with_columns, with_curves):
@@ -771,7 +778,7 @@ class _Handle:
     """A prepared solver in Rust, freed with this object."""
 
     def __init__(self, model, with_jacobian):
-        self.has_jacobian, self.has_derivatives, self.has_curves = with_jacobian, False, False
+        self.has_jacobian, self.has_derivatives, self.has_curves, self.has_moved = with_jacobian, False, False, False
         self._codes = []  # They have to live as long as the solver.
         functions = [v for f in model._functions for v in self._addresses(f if with_jacobian or f is not model.f.by_y else None)]
         caused = [(i, e) for i, e in enumerate(model.events.values()) if e.when is not None]
@@ -822,6 +829,12 @@ class _Handle:
         _core.lib.bde_model_curves(self.number, len(model._parameters), *_core.arrays(functions, starts, rows))
         _core.raise_trap()
         self.has_curves = True
+
+    def add_moved(self, model):
+        """The same for recorded solves with explicit methods."""
+        _core.lib.bde_model_moved(self.number, *_core.arrays(np.array(self._addresses(model._moved), np.uint64)))
+        _core.raise_trap()
+        self.has_moved = True
 
     def events(self, count):
         """The numbers and times of the events in the last solve or batch."""

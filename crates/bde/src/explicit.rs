@@ -44,11 +44,16 @@ impl Sens {
         let (n, size) = (self.n, x.zero.len());
         for i in 1..table.stages {
             w.stage_state(table, i, h, y);
-            if !self.differentiate(p, &mut w.linear, t + table.at[i] * h, &w.r) {
+            sum_up(&mut x.guess, &y[n..], &x.k, &table.before_stage(i, h)[..i]);
+            let (at, k) = (t + table.at[i] * h, &mut x.k[i * size..(i + 1) * size]);
+            // Every entry of both matrices at each stage took three quarters of the time of a recorded solve of a large model.
+            if self.along.moved(p, at, &w.r, &x.guess, k) {
+                continue;
+            }
+            if !self.differentiate(p, &mut w.linear, at, &w.r) {
                 return None;
             }
-            sum_up(&mut x.guess, &y[n..], &x.k, &table.before_stage(i, h)[..i]);
-            self.slopes(&w.linear, &x.guess, &mut x.k[i * size..(i + 1) * size]);
+            self.slopes(&w.linear, &x.guess, k);
         }
         copy(&mut w.y1[n..n + size], &x.guess);
         // The error, estimated as that of the state.

@@ -92,7 +92,7 @@ class CModel(Model):
         self._functions[:3] = [self.f, self.f.by_y, _Function(self, by_t)]
         self._matters[:] = True
 
-    def _handle(self, with_derivatives, with_curves=False, with_jacobian=True):
+    def _handle(self, with_derivatives, with_curves=False, with_jacobian=True, recorded=False):
         missing = [name for name, f in (("jacobian", self.f.by_y), ("by_parameters", self.f.by_p)) if not f.code.address]
         if with_derivatives and missing:
             raise ValueError(f"derivatives of a model from C need its functions {' and '.join(missing)}: see Model.from_c")

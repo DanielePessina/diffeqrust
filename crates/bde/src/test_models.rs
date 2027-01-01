@@ -371,6 +371,14 @@ impl Problem for Rates {
         out.copy_from_slice(&[-y[0], y[0], y[1] * y[2], -y[1] * y[2], -y[1] * y[1], y[1] * y[1]]);
         true
     }
+    /// The other models do not have it, so both ways of a recorded solve are tested.
+    fn moved(&mut self, _: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
+        let a = self.k[0] * k[0] + by[0] * y[0];
+        let b = self.k[1] * (k[1] * y[2] + y[1] * k[2]) + by[1] * y[1] * y[2];
+        let c = 2.0 * self.k[2] * y[1] * k[1] + by[2] * y[1] * y[1];
+        out.copy_from_slice(&[b - a, a - b - c, c]);
+        true
+    }
 }
 
 /// `u' = -900 (u - v cos t)`, `v' = u - 2 v + p0 sin t`, and a dose `p1` into `v` at time 1. Two more parameters are the start.

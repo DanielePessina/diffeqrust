@@ -210,6 +210,7 @@ class ByLoops:
         tape.flag(flags[moves], T.FLAG, which)
         count = len(found)
         self.where = np.cumsum([0, 1, len(equations), self._count["p"], count, 1, len(equations)]).tolist()  # In the order of the kinds.
+        self.where.append(self.where[T.ALONG_TIME])  # No function reads both of the last two.
         return [int(r) for r in tape.apply(T.SUB, b[found], a[found])] if count else [], (op[found] == T.LESS_EQUAL).tolist()
 
     def _flags(self, equations):
@@ -241,7 +242,10 @@ class ByLoops:
         return LoopFunction(model, self, rows, diagonal)
 
     def along(self, trace):
-        return along(self.tape, trace)
+        return along(self.tape, trace, {T.STATE: T.ALONG, T.TIME: T.ALONG_TIME}, self.where)
+
+    def moved(self, trace):
+        return along(self.tape, trace, {T.STATE: T.ALONG, T.PARAMETER: T.ALONG_PARAMETER}, self.where)
 
     def reads(self, rows, letter):
         trace, found = self.trace(rows), np.zeros(self._count[letter], bool)

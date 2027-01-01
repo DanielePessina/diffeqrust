@@ -11,7 +11,7 @@ import scipy.sparse
 from diffeqrust import BDF, Event, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, SolveError, Tsit5, _core, add, balance, sparse_dot
 from diffeqrust.shape import flat
 from diffeqrust.solvers import ALL, EXPLICIT, ONLY_ODES
-from tables import TIGHT, by_p, each, table, tight
+from tables import TIGHT, by_p, each, from_matrices, moved_inputs, table, tight
 from test_balance import AT_START, BOTH, MIXED, READS_AT_START
 from test_events import DOSES, GIVEN
 from test_model import BOEHM
@@ -36,6 +36,13 @@ MODELS = {
     "boehm": (BOEHM, [0, 2.5, 60, 240], None, {}),
 }
 every_model = pytest.mark.parametrize("name", MODELS)
+
+
+@every_model
+def test_the_function_of_a_recorded_solve_is_that_of_the_matrices(name):
+    m = MODELS[name][0]
+    x = moved_inputs(m)
+    np.testing.assert_allclose(m._moved.code(x), from_matrices(m, x), rtol=1e-12, atol=1e-12)
 
 
 def skip_what_it_cannot(name, method):

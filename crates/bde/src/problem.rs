@@ -141,6 +141,13 @@ pub trait Problem {
         false
     }
 
+    /// Puts `df/dy k + df/dp by` in `out`: how fast `f` changes if the state moves along `k` and the parameters along `by`, which has a number for
+    /// each and is the same in the whole solve. Only recorded solves with an explicit method ask for it: the others need the matrices in any case. False: the
+    /// solver works the sum out from the matrices.
+    fn moved(&mut self, t: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
+        false
+    }
+
     // Only for the Rosenbrock methods, whose steps have the Jacobian in them, so that their derivatives need second ones. For given numbers
     // `k`, one for each state, and `tau`, let `D = df/dy k + tau df/dt`: how fast `f` changes if `y` moves along `k` and `t` along `tau`.
     // A model that depends on the time needs `time_slope` too. See docs/sensitivities.md.

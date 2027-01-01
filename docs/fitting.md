@@ -175,6 +175,6 @@ diffeqrust reads a part of both formats. If a file uses something else, an error
 
 A gradient can be computed in two ways. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step. `value_and_gradient` chooses for you, and `gradient="forward"` or `"backward"` always goes one way.
 
-Use `rtol=1e-4` or smaller, such as the default. With a looser tolerance, a fit that goes backwards can stop a little too early.
+Use `rtol=1e-5` or smaller, such as the default. With a looser tolerance, a fit that goes backwards can stop too early, as small changes of the steps make the loss jump a little.
 
 How it chooses: [Sensitivities](sensitivities.md#how-a-simulator-chooses). To call both ways without a `Simulator`: [Derivatives](derivatives.md).
