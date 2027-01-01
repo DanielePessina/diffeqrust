@@ -111,6 +111,8 @@ For every method that has derivatives, `crates/bde/src/all_sens_tests.rs` checks
 
 ### What the tape keeps
 
+For BDF and ESDIRK, each step solves linear systems with the transposed matrix. The factors of a later step serve for several steps, and rounds of correction with the exact `J` do the rest. They end when the last correction is below a hundredth of the relative tolerance, between 1e-10 and 1e-6, so what they leave does not show in the gradient. New factors are made when the extra rounds have cost as much.
+
 The way back needs `J` and df/dp at many points of the solve: for BDF one per step, for the other methods one per stage. There are two ways to have them.
 
 - **Computed again.** The tape keeps the time and the state of each point, and the way back asks the model for `J` and df/dp there. The state is stored to the last bit, so both are the same as they were.

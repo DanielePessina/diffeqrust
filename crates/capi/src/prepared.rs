@@ -1085,17 +1085,13 @@ pub unsafe extern "C" fn bde_model_back(
     });
 }
 
-/// The correction that ends the solution of a linear system on the way back, as part of the solution.
-/// With 1e-14 the errors were the same, and it took 15% longer.
-const EXACT: f64 = 1e-10;
-
 impl One {
     /// Puts the derivatives by the first state in `first`, and those by each column in `gradient`, which starts as zeros.
     fn back(&mut self, parts: &Parts, weights: &[f64], first: &mut [f64], gradient: &mut [f64], work: &mut Stiff) -> bool {
         let Saves { times, states, tape } = &self.saves;
         // An event may have ended the solve before the last times: those have no state, and no weight.
         let weights = &weights[..states.len()];
-        tape.back(&mut Model { parts, live: &mut self.live }, work, times, weights, EXACT, first, gradient)
+        tape.back(&mut Model { parts, live: &mut self.live }, work, times, weights, tape.exact(), first, gradient)
     }
 }
 

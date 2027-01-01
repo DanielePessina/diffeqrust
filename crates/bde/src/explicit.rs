@@ -156,7 +156,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
     let mut track = Track::new(p, t0, y);
     track.speeds = Speeds::new(false, t1 - t0, o);
     track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0);
+    save.tape.clear(p, &w.linear, t0, o.rtol);
     let table = explicit_table::<M>();
     if tape {
         save.tape.table = table.clone();

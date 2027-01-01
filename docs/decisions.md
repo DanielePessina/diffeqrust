@@ -2,6 +2,22 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: a faster way back
+
+Trials on an M1 Pro, one thread unless it says so. The error is that of the gradient, as below, on seven problems, with BDF, Kvaerno5, Radau5 and Rodas5P at tolerances of 1e-4, 1e-6 and 1e-9.
+
+The cause: on egfr with 62 unknowns the way back took two thirds of the time. Each step solves one linear system with the factors of a later step, and needed six to seven rounds of correction there.
+
+| Decision | | Why |
+|---|---|---|
+| The solve with the transposed matrix has a shorter way for blocks of one or two columns, and adds four rows at a time in larger ones | | `solve` had the first already. Together 13 % less time for the gradient on egfr, 20 % on a network with 100 states |
+| New factors, once the rounds beyond the third have cost as much as making them | | 5 % less on that network and 22 % on the way back of `nerve`. A fixed limit of five rounds did as well on most, but says nothing about a full matrix, whose factors cost far more. On `brusselator` the rule alone costs 7 % of the way back. The costs are those that choose between LU and GMRES |
+| The corrections end at a hundredth of the tolerance, between 1e-10 and 1e-6. Before, always at 1e-10 | | 8 % less on egfr at 1e-6, and the same error everywhere. It has to follow the tolerance: with 1e-7 at a tolerance of 1e-9, the error on egfr grows from 5e-11 to 7e-9 |
+| The corrections do not end earlier by looking at how fast they shrink | | BDF carries on what they leave: on egfr at 1e-9 the error grew from 1e-10 to 2e-7 |
+| The column of a recorded solve needs `J` at each new state | | with the older `J` of Newton's method, each new `J` looked like an error: 51,000 instead of 300 steps on Boehm's model. Solving the column less exactly saved no time |
+
+Value and gradient with BDF at 1e-6 take 33 instead of 44 ms on egfr, and 6.9 instead of 9.8 ms on the network. Kvaerno5 is 1.5 times as fast on both. On a diffusion with 1,000 cells it is only 1.05: there the time goes into the many steps.
+
 ## 31 December 2026: the steps of a recorded solve
 
 Trials on an M1 Pro, 8 threads. An error is the largest one in the gradient, divided by the largest entry of the gradient. How it works: [sensitivities.md](sensitivities.md#the-steps-of-a-recorded-solve).
