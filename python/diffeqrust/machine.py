@@ -10,6 +10,8 @@ import llvmlite.ir as ir
 import numpy as np
 import symengine as se
 
+from . import neighbours
+
 F64, I64, I32, I8 = ir.DoubleType(), ir.IntType(64), ir.IntType(32), ir.IntType(8)
 FAST = ("contract",)              # `a * b + c` may be one instruction.
 SUMS = ("contract", "reassoc")    # The terms of a sum may be added in any order, so several at once.
@@ -115,6 +117,14 @@ class _Writer:
         self._written = self.module.add_metadata([self.module.add_metadata([f"written {len(self.module.metadata)}", domain])])
         all = np.array([*targets, *columns])
         steps, starts = _runs(all)
+        found = neighbours.blocks(all, steps, starts) if loop.add and len(targets) == 1 and neighbours.suits(se.sympify(loop.statements[0][1])) else None
+        if found:
+            self._neighbours(loop, all[:, starts], steps, *found[:3])
+            all = all[:, found[3]]
+            count = all.shape[1]
+            if not count:
+                return
+            steps, starts = _runs(all)
         if len(starts) == 1:  # Every place is `first + step * i`: no table.
             with _For(b, I64(count)) as i:
                 self._pass(loop, [self._line(I64(int(c[0])), step, i) for c, step in zip(all, steps)])
@@ -130,6 +140,23 @@ class _Writer:
             tables = [self._table(c) for c in all]
             with _For(b, I64(count)) as i:
                 self._pass(loop, [self._int(table, i) for table in tables])
+
+    def _neighbours(self, loop, begin, steps, blocks, lengths, moves):
+        """Blocks of sums that are added up together, see neighbours.py. `begin`: what the first pass of each sum reads."""
+        b, many = self.b, neighbours.Together(self.b)
+        lengths, firsts = self._table(lengths), [self._table(row[blocks]) for row in begin]
+        with _For(b, I64(len(blocks))) as r:
+            target, *first = [self._int(row, r) for row in firsts]
+            length, before = self._int(lengths, r), b.block
+            with _For(b, length) as i:
+                sums = b.phi(neighbours.VECTOR)
+                places = [self._line(row, step, i) for row, step in zip(first, steps[1:])]
+                new, = self._formulas(loop, places, many, moves[1:])
+                total = many.fadd(sums, new, flags=SUMS)
+                sums.add_incoming(many.all(F64(0)), before)
+                sums.add_incoming(total, b.block)
+            to = b.gep(self.arrays[loop.base], [target])
+            many.store(many.fadd(many.load(to), total, flags=SUMS), to)
 
     def _sums(self, loop, all):
         """All that goes to one target is added up before it is written."""
@@ -166,13 +193,14 @@ class _Writer:
         for value, place in zip(self._formulas(loop, places[count:]), places):
             self._write(loop, place, value)
 
-    def _formulas(self, loop, places):
-        b, known = self.b, {}
+    def _formulas(self, loop, places, many=None, moves=None):
+        """The values of the formulas. `many`: for 32 sums at once, where the places with a 1 in `moves` are one further for each sum."""
+        b, known = many or self.b, {}
         formulas = [se.sympify(f) for _, f in loop.statements]
         read = set().union(*(f.free_symbols for f in formulas))
-        for (s, (array, _)), place in zip(loop.slots.columns.items(), places):
+        for k, ((s, (array, _)), place) in enumerate(zip(loop.slots.columns.items(), places)):
             if s in read:
-                known[s] = b.load(b.gep(self.arrays[array], [place]))
+                known[s] = (many if many and moves[k] else self.b).load(self.b.gep(self.arrays[array], [place]))
                 known[s].set_metadata("noalias", self._written)
         shared, formulas = se.cse(formulas)
         for s, f in shared:

@@ -46,11 +46,31 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 **4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. Others are read from a table. If many terms go to one target, they are added up first and written once. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
 
+Sums that are neighbours, such as those of the convolution above, are added up 32 at a time: see [Neighbouring sums](#neighbouring-sums).
+
 If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
 
 **5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
 
 Second derivatives, which Rosenbrock methods need, are more steps on the same tape: `along.py` has one rule for each kind of step.
+
+## Neighbouring sums
+
+`s[k]` above is the sum of `n[i] * n[k - i]`, and `s[k + 1]` reads the same `n[i]`, and the number behind `n[k - i]`. So one pass can add a term to each of 32 sums at once, `n[i]` times 32 neighbours, and the 32 results stay in registers (`neighbours.py`, with its source). What a sum has more than the others of its block is added by the usual loop.
+
+The rule looks at the places that the passes read: neighbouring sums with at least 16 terms on average, and formulas of products, sums and small whole powers. Convolutions have this form, and with them coagulation, breakage by size, and fields with a kernel. The product with a full matrix does not, as its rows are not next to each other in memory. Jacobians do not have such sums either.
+
+The terms are added in another order than before, so the last digits of a solve can change. Loops were always allowed to do that.
+
+1 January 2027, M1 Pro, one thread, [coagulation](../bench/models/coagulation.py) with its number of sizes changed, at a tolerance of 1e-6. Steps and errors are the same before and after:
+
+| Sizes | one f | Tsit5 | BDF | error of BDF |
+|---|---:|---:|---:|---:|
+| 100 | 1.6 -> 1.3 us | 0.54 -> 0.45 ms | 1.19 -> 1.13 ms | 2.7e-6 |
+| 500 | 35 -> 19 us | 9.0 -> 4.8 ms | 15.0 -> 8.7 ms | 5.4e-6 |
+| 1,000 | 144 -> 69 us | 35.1 -> 16.4 ms | 58.3 -> 29.9 ms | 7.1e-6 |
+
+Kvaerno5 and Radau5 spend most of their time on factors, and gain 2 to 11 %. The first solve, with nothing saved on disk, takes up to 13 ms longer.
 
 ## Networks
 
@@ -113,4 +133,4 @@ If only a derivative passes a limit, only that function is made in the other way
 
 ## Checks
 
-`python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
+`python/test_neighbours.py` compares convolutions of many forms with NumPy, and checks that every term is added once. `python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.

@@ -89,3 +89,12 @@ Trials on an M1 Pro, one thread.
 | No preconditioner | | GMRES with ILU(0) lost to the better of plain GMRES and LU on every model, or gained at most 4 %; blocks of the diagonal saved at most 8 % of the products |
 | Products by the sparse Jacobian, not by differences | | exact, and as fast or faster on five of six models. On `cahn_hilliard` differences were about 15 % faster. Changed since: see full matrices |
 | DAEs, mass matrices and derivatives stay with LU | | derivatives need the factors anyway |
+
+## 1 January 2027: neighbouring sums together
+
+| Decision | | Why |
+|---|---|---|
+| The sums of a convolution are added up 32 at a time, `python/diffeqrust/neighbours.py` | *open* | coagulation with 500 sizes takes 8.7 ms with BDF instead of 15.0, with the same steps and errors. Numbers in [loops.md](loops.md) |
+| 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
+| Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
+| The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
