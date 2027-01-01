@@ -37,6 +37,16 @@ Trials on an M1 Pro, one thread. The reasons are in [gmres.md](gmres.md).
 | A full Jacobian is multiplied without indices, and kept for 30 steps as with LU | | 86 to about 36 us for a product with 500 states. So it never makes more Jacobians than LU, whatever they cost |
 | A full matrix goes straight into the library for full matrices | | the order of elimination and its copies took 0.4 ms for each factorisation of 500 states, now 0.2. Rodas5P takes 13 % less, Kvaerno5 5 % |
 
+## 1 January 2027: some names of many
+
+Trials on an M1 Pro, Tsit5 on two states, best of some thousand calls.
+
+| Decision | | Why |
+|---|---|---|
+| A dictionary with some of the names is written over a copy of the usual values. The same function answers for `parameters`, `start` and a tolerance for each part | | a solve with one of 512 parameters takes 78 instead of 1,472 us, with one of 2,048 it takes 78 instead of 5,688. Before, each name of the model got a small array of its own, given or not |
+| The short way for single numbers stays, for all names and now for some | | without it, a dictionary with all of 512 names would take 155 instead of 130 us |
+| Of several mistakes, the first in the order of the model is reported, as before | | the message does not depend on how the dictionary is written |
+
 ## 31 December 2026: step size and factors
 
 Trials on an M1 Pro, one thread. Work is counted in instructions of the processor.

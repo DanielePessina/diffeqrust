@@ -101,8 +101,7 @@ class Shape:
                 raise ValueError(f"{what} {_and(missing, unknown)} (states{f' in {path}' if path else ''})")
             out = [] if otherwise is None else list(otherwise)
             for name, part in self.parts.items():
-                at = self._at[name] if part.shape != () else slice(self._at[name], self._at[name] + 1)
-                at = at[0] if isinstance(at, tuple) else at
+                at = self._place(name)
                 if name in given:
                     out[at] = part.join(given[name], what, None if otherwise is None else otherwise[at], f"{path}.{name}" if path else name)
             return out
@@ -118,21 +117,18 @@ class Shape:
             raise ValueError(f"{what} returned an array of shape {values.shape} for {path or 'the state'}, which is {self._text()}")
         return list(values.ravel())
 
-    def rows(self, given, path="", otherwise=0.0):
+    def rows(self, given):
+        """As `over`, and what is left out is zero."""
+        return self.over(given, np.zeros((1, self.size)))
+
+    def over(self, given, usual, path=""):
         """A matrix of numbers with a row for each solve in `given`, where each array may have one more axis in front.
-        Parts that are left out get the number `otherwise`, and so does everything if `given` is None."""
+        What is left out comes from `usual`, which has one row."""
         if given is None:
-            return np.full((1, self.size), otherwise)
-        where = path or f"the {self.what}"
+            return usual.copy()
         if isinstance(given, dict) and self.parts is not None:
-            if unknown := [n for n in given if n not in self.parts]:
-                raise ValueError(f"the model has no {self.what} {', '.join(repr(f'{path}.{n}' if path else n) for n in unknown[:10])}")
-            parts = [part.rows(given[name], f"{path}.{name}" if path else name, otherwise) if name in given else np.full((1, part.size), otherwise)
-                     for name, part in self.parts.items()]
-            count = {len(p) for p in parts} - {1} or {1}
-            if len(count) > 1:
-                raise ValueError(f"the parts of {where} are for {' and '.join(map(str, sorted(count)))} solves")
-            return np.concatenate([np.empty((*count, 0)), *(np.broadcast_to(p, (*count, p.shape[1])) for p in parts)], axis=1)
+            return self._parts_over(given, usual, path)
+        where = path or f"the {self.what}"
         if isinstance(given, dict):
             raise ValueError(f"{where} is {self._text()}, not a dictionary")
         values = np.array(given[:] if isinstance(given, Named) else given, dtype=np.float64)
@@ -143,6 +139,34 @@ class Shape:
             raise ValueError(f"{values.size} values for {self.size} {self.what}s" if values.ndim == len(shape) == 1 else
                              f"{where} is {self._text()}, and got an array of shape {values.shape}")
         return values.reshape(len(values) if values.ndim > len(shape) else 1, self.size)
+
+    def _parts_over(self, given, usual, path):
+        """`over` for a dictionary. The work grows with what is given, and not with the size of the model."""
+        if self._flat and all(isinstance(v, (float, int)) for v in given.values()):  # The usual cases, with a shorter way: all names, or some.
+            if given.keys() == self.parts.keys():
+                return np.array([[given[name] for name in self.parts]], np.float64)
+            if given.keys() <= self.parts.keys():
+                out = usual.copy()
+                out[0, [self._at[name] for name in given]] = np.array(list(given.values()), np.float64)
+                return out
+        if unknown := [n for n in given if n not in self.parts]:
+            raise ValueError(f"the model has no {self.what} {', '.join(repr(f'{path}.{n}' if path else n) for n in unknown[:10])}")
+        places = {name: self._place(name) for name in given}
+        # In the order of the model, so that of several mistakes the same one is reported, however the dictionary is written.
+        found = [(at, self.parts[name].over(given[name], usual[:, at], f"{path}.{name}" if path else name))
+                 for name, at in sorted(places.items(), key=lambda item: item[1].start)]
+        count = {len(rows) for _, rows in found} - {1} or {1}
+        if len(count) > 1:
+            raise ValueError(f"the parts of {path or f'the {self.what}'} are for {' and '.join(map(str, sorted(count)))} solves")
+        out = np.repeat(usual, *count, axis=0)
+        for at, rows in found:
+            out[:, at] = rows
+        return out
+
+    def _place(self, name):
+        """Where the numbers of a part are."""
+        at = self._at[name]
+        return at[0] if isinstance(at, tuple) else slice(at, at + 1)
 
     def table(self, given, lead, path):
         """All numbers of a result in the last axis, behind the axes `lead`. Parts that are left out are zero, and so is None."""
@@ -157,21 +181,14 @@ class Shape:
             raise ValueError(f"{path} has the shape {shape}, and got an array of shape {values.shape}")
         return np.broadcast_to(values, shape).reshape(*lead, self.size)
 
-    def over(self, given, usual):
-        """The same, but what is left out comes from `usual`, which has one row."""
-        if given is None:
-            return usual.copy()
-        if isinstance(given, dict) and self.parts and self._flat and given.keys() == self.parts.keys():
-            row = [given[name] for name in self.parts]
-            if all(isinstance(v, (float, int)) for v in row):
-                return np.array([row], np.float64)
-        return np.where(self.named(given), self.rows(given), usual)
-
     def named(self, given):
         """For each number, whether `given` has it."""
         if not isinstance(given, dict):
             return np.full(self.size, given is not None)
-        return np.concatenate([np.empty(0, bool), *(part.named(given[name]) if name in given else np.zeros(part.size, bool) for name, part in self.parts.items())])
+        found = np.zeros(self.size, bool)
+        for name in given.keys() & self.parts.keys():
+            found[self._place(name)] = self.parts[name].named(given[name])
+        return found
 
     def _text(self):
         if self.parts is not None:
