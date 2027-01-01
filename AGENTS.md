@@ -23,7 +23,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 | `docs/` | Guides and details by subject. The index is [docs/README.md](docs/README.md). |
 | `site/` | Makes web pages of `docs/`: `site/build.sh`, then `python3 -m http.server -d build/site`. In Blood, which only this folder needs. `site/live` is the solver in the browser, for the plots |
 
-`Problem` in `crates/bde/src/problem.rs` is what a solver may ask of a model. For models from Python, `crates/capi/src/prepared.rs` answers with compiled functions.
+`Problem` in `crates/bde/src/problem.rs` is what a solver may ask of a model. For models from Python, `crates/capi/src/model.rs` answers with compiled functions.
 
 ## Checks before a commit
 

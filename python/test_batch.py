@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, Tsit5, add, balance, model
+from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, Tsit5, add, balance, failures, schedules
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand
@@ -111,15 +111,15 @@ def test_a_fault_in_a_batch_gives_no_results(method, record, monkeypatch):
     """Here one solve makes a jump that the model does not have."""
     m = Model(lambda t, y, p: -p.k * y, np.ones(2), {"k": 1.0}, events={"dose": Event(add(0))})
     solve = lambda: m.solve_many([0, 1], {"k": np.linspace(1, 2, 99)}, schedule={"dose": [(0.5, 1.0)]}, solver=method(), record=record)
-    before, plans = solve(), m._plans
+    before, in_order = solve(), schedules.in_order
 
-    def wrong(task, columns):
-        begin, stops, which, *more = plans(task, columns)
+    def wrong(*all):
+        begin, stops, which, *more = in_order(*all)
         which[50] = 7
         return begin, stops, which, *more
 
     with monkeypatch.context() as patched:
-        patched.setattr(m, "_plans", wrong)
+        patched.setattr(schedules, "in_order", wrong)
         with pytest.raises(SolveError, match="internal error: index out of bounds"):
             solve()
     np.testing.assert_array_equal(solve().y, before.y)
@@ -196,7 +196,7 @@ def one_by_one(m, t, p, plans, r, **extra):
 @pytest.mark.parametrize("together", [1, 2**20])
 def test_failed_solves_and_schedules_of_their_own(monkeypatch, together):
     """Solves that fail in different ways between others that work, with schedules of any length, shared or not, as lists or arrays."""
-    monkeypatch.setattr(model, "MOST_CHECKED", together)
+    monkeypatch.setattr(failures, "MOST_CHECKED", together)
     m = Model(lambda t, y, p: {"x": np.where(y.x > 2, p.a * y.x**2, p.b * y.x) + np.sqrt(p.c), "z": balance(y.z, 2 * y.x)}, {"x": 1.0, "z": 2.0}, {"a": 0.0, "b": -1.0, "c": 0.0, "late": 0.0}, events={
         "dose": Event(add("x"), delay=lambda p: p.late), "half": Event(lambda t, y, p: {"x": y.x / 2}), "low": Event(when=lambda t, y, p: y.x - 0.5)})
     p = {"a": [0.0, 1.0, np.nan, 0.0, np.nan, 1.0, 0.0, 0.0], "b": [-1.0] * 8, "c": [0.0, 0.0, 0.0, -1.0, 0.0, 0.0, np.inf, 0.0], "late": [0.0, 0.5, 0.0, 0.0, 0.25, 0.0, 0.0, 1.0]}

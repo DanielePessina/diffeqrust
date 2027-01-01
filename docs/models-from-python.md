@@ -2,13 +2,15 @@
 
 A user writes one Python function. SymEngine derives the formulas, and LLVM makes machine code of them in memory. The solver runs that code many times without going back to Python.
 
-**[The Python package](python.md) shows how to use the package.** This page has the details behind it: the exact rules, and the contract with the solver. The code is in `python/diffeqrust/` and `crates/capi/src/prepared.rs`.
+**[The Python package](python.md) shows how to use the package.** This page has the details behind it: the exact rules, and the contract with the solver. The code is in `python/diffeqrust/` and `crates/capi/src/`: `prepared.rs` and `model.rs`.
 
 ## Where things are
 
 | File in `python/diffeqrust/` | What |
 |---|---|
 | `model.py` | `Model`: from a function to machine code, and the solves |
+| `columns.py`, `schedules.py` | what a solve differentiates by; the times and amounts of events in the order of the solver |
+| `handle.py`, `failures.py` | the solver of a model in Rust; which equations were not finite when a solve failed |
 | `c_model.py` | `Model.from_c`: a `Model` whose equations and derivatives are functions of a C file |
 | `plain.py` | `Model.from_function`: functions that are only called |
 | `events.py`, `solvers.py`, `solution.py` | `Event` and `add`; `BDF` and the others; `Solution` |

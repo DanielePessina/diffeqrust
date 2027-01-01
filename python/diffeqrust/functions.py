@@ -52,8 +52,8 @@ class Function:
 
     def entries(self, x):
         """Of a matrix: the row, the column and the values of each entry, for many inputs."""
-        starts, rows = (a.astype(np.int64) for a in self.pattern)
-        return zip(rows.tolist(), np.repeat(np.arange(starts.size - 1), np.diff(starts)).tolist(), self.code(x).T)
+        rows, columns = places_of(self.pattern)
+        return zip(rows.tolist(), columns.tolist(), self.code(x).T)
 
     @once
     def by_t(self):
@@ -102,10 +102,15 @@ class Function:
         return Function(self._model, [se.Add(*some) for some in terms], more=[*k, *v], often=True)
 
 
+def places_of(pattern):
+    """The row and the column of each entry."""
+    starts, rows = (a.astype(np.int64) for a in pattern)
+    return rows, np.repeat(np.arange(starts.size - 1), np.diff(starts))
+
+
 def _add_products(terms, matrix, by):
     """Adds each entry of `matrix`, times the number in `by` for its column, to the terms of its row."""
-    starts, rows = (a.astype(np.int64) for a in matrix.pattern)
-    for row, column, slope in zip(rows, np.repeat(np.arange(len(by)), np.diff(starts)), matrix.formulas):
+    for row, column, slope in zip(*places_of(matrix.pattern), matrix.formulas):
         terms[row].append(slope * by[column])
 
 

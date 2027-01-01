@@ -6,6 +6,8 @@
 mod border;
 mod dense;
 mod handles;
+mod matrices;
+mod model;
 mod places;
 mod prepared;
 #[cfg(test)]

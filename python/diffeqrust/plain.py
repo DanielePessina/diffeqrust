@@ -7,6 +7,7 @@ from . import _core
 from .events import WAYS, add
 from .model import Model, _checked_events, _Raw
 from .reading import one_state, positions
+from .schedules import in_order
 from .shape import Shape
 from .solvers import EXPLICIT
 
@@ -53,7 +54,7 @@ class PlainModel(Model):
         if record:
             raise ValueError("a model from a function has no derivatives: write it as Model(rhs, start, parameters)")
         first = np.where(task.named, task.y0, self._start.ravel())
-        begin, stops, which, amounts, *_ = self._plans(task, wanted)
+        begin, stops, which, amounts, *_ = in_order(self.events, self._delay, task, wanted)
         at, t0, solver = task.at[0], task.t0[0], task.solver
         if isinstance(solver, EXPLICIT) and self._masses.size:
             raise ValueError(f"{type(solver).__name__} cannot solve a model with a mass matrix: use another method")

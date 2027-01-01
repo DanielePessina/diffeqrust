@@ -19,8 +19,10 @@ except ImportError as e:
     raise ImportError('this needs more packages: pip install "diffeqrust[jax]"') from e
 
 from ._core import failed
-from .model import _Columns, _times
+from .columns import Columns
+from .model import _times
 from .plain import PlainModel
+from .schedules import takes_amount
 from .shape import full, known_to_jax
 from .solvers import checked
 from .task import Directions, Task
@@ -117,7 +119,7 @@ def _plans(model, schedule):
     """The times and the amounts of each event, as separate arrays, so that JAX can say which of them move."""
     found = {}
     for name, plan in (schedule or {}).items():
-        wide = model._takes_amount(name)
+        wide = takes_amount(model.events, name)
         wrong = ValueError(f"the schedule of event {name!r} is a list of {'pairs (time, amount)' if wide else 'times'}, or such an array")
         if isinstance(plan, (list, tuple)):
             try:
@@ -326,7 +328,7 @@ class _Host:
     def _wanted(self, shapes, moving, count):
         """The columns for these arrays, as the solver wants them."""
         which, states, planned = self._numbers(shapes, moving)
-        return _Columns(range(len(which) + 1), which, np.ones((count, len(which))), False, states, planned)
+        return Columns(range(len(which) + 1), which, np.ones((count, len(which))), False, states, planned)
 
     def _usable(self, p, y0, plans):
         """The solves whose numbers can be given to the solver: none is NaN, and no event is before the start. An exception would stop the others too."""
