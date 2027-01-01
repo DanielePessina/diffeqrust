@@ -19,6 +19,7 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 - **No restarts for lack of directions.** After 30 it gives up, and the same step is made with LU. With `"gmres"` the step gets shorter instead.
 - **Directions in single precision.** On large grids they do not fit into the cache, and half the memory is read in half the time. All else is in double precision: the products, the right side and the solution. N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and Distributed Systems 33 (2022), 1027.
 - **What single precision can reach.** One round of directions makes what is left smaller by up to 1e5: single precision has seven digits, and the last ones are lost to rounding. GMRES also adds up how much the rounding can be. If that is more than Newton's method allows, or more than 1e5 is needed, it computes what is left in double precision, for one more product, and starts again from there. This is rare: at 1e-6 it happened for two systems of bcr, in a solve with 26,000 products, and never on brusselator-128, cahn_hilliard, nerve and egfr. If `c J` has entries that single precision cannot hold, from about 1e19 in units of the allowed error, GMRES gives up.
+- **Directions that stay perpendicular.** If less than a tenth of a product is new, most of the new direction is rounding. Then what lies along the others is taken away a second time. Without that, 87 of 240,000 random systems were less well solved than GMRES said. J. W. Daniel, W. B. Gragg, L. Kaufman and G. W. Stewart, Mathematics of Computation 30 (1976), 772.
 - **Products by `J`**: it is the model's own. A sparse one is made anew every 10 steps instead of 30. A full one is kept for 30, and read column after column, without indices.
 - **Products by differences**: `J x` is about `(f(y + s x) - f(y)) / s`. Then nobody makes a `J`, and each product takes one `f`. The change `s x` is as large as the allowed error, as in SUNDIALS (`cvLsDQJtimes` in CVODE). A. C. Hindmarsh and others, ACM Transactions on Mathematical Software 31 (2005), 363.
 
@@ -75,7 +76,7 @@ The same solves with directions in double and in single precision. Through Pytho
 | | | 1e-6 | 4,874, 8.8e-5 | 2,717, 1.0e-4 | 1.79 |
 | | | 1e-9 | 5,875, 1.4e-7 | 3,970, 1.5e-7 | 1.48 |
 
-The errors at 1e-6 are chance: with tolerances that differ by up to 3 %, both ways give errors from 7e-5 to 1.1e-4 on brusselator-128, with a median of 7.2e-5. On models with fewer than 5,000 states the gain is 0 to 13 %.
+The errors at 1e-6 are chance: with tolerances that differ by up to 3 %, both ways give errors from 7e-5 to 1.1e-4 on brusselator-128, with a median of 7.2e-5. On models with fewer than 5,000 states the gain is 0 to 13 %. The second pass for directions that are mostly rounding came after this table. It costs up to 3 % on all but brusselator-256, and 6 % there at 1e-6 (three solves, 1 January 2027).
 
 ## What did not pay
 

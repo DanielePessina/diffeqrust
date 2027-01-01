@@ -191,6 +191,32 @@ fn a_solution_is_as_good_as_it_says() {
     }
 }
 
+/// Full random matrices whose numbers above the diagonal are up to 100 times larger. Their directions are soon no longer perpendicular in single
+/// precision, and then what GMRES says about its solution is wrong, or it finds none.
+#[test]
+fn a_matrix_far_from_normal_does_not_mislead() {
+    let mut number = random();
+    let (mut solved, many) = (0, 2000);
+    for _ in 0..many {
+        let n = 3 + (20.0 * number()) as usize;
+        let mut g = Gmres::default();
+        g.fit(n);
+        g.full = (0..n * n).map(|e| (number() - 0.5) * if e % n < e / n { 10f64.powf(2.0 * number()) } else { 1.0 } / (n as f64).sqrt()).collect();
+        let b: Vec<f64> = (0..n).map(|_| 100.0 * (number() - 0.5)).collect();
+        let (mut x, per, enough) = (b.clone(), vec![1.0; n], 0.01);
+        if g.solve(None::<Near<'_, Ring>>, 1.0, &mut x, &per, enough) {
+            let mut left = vec![0.0; n];
+            full_times(&g.full, &x, &per, &mut left);
+            for ((left, x), b) in left.iter_mut().zip(&x).zip(&b) {
+                *left += b - x;
+            }
+            assert!(rms(&left, &per) <= 1.01 * enough, "{n}: {}", rms(&left, &per));
+            solved += 1;
+        }
+    }
+    assert!(solved > many * 99 / 100, "{solved}");
+}
+
 #[test]
 fn rows_of_any_length_are_multiplied() {
     let mut number = random();
