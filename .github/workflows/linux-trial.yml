@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        number: [1, 2, 3] # The same three times: the machines differ.
+        number: [1, 2] # The same three times: the machines differ.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

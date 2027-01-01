@@ -46,6 +46,6 @@ def pair(title, run, old, new, cases, threads=1):
 
 cpu = next(l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
 print(f"## Linux x86-64, {cpu}, {os.cpu_count()} logical cores\n\nMedians of three rounds in turns. Old: Rust's usual x86-64. v3: with FMA and AVX2, as #22 makes it.")
-for new in ("native", "wide"):
-    pair(f"v3 against {new}", quick, "pr22", new, QUICK)
-pair("v3 against native, from Python", python, "pr22", "native", ["egfr:BDF:1e-6", "egfr:BDF:1e-6:sens", "net-100-200:BDF:1e-6:sens"])
+pair("everything merged, the solver alone", quick, "main", "merged", QUICK)
+pair("everything merged, from Python", python, "main", "merged", ["egfr:BDF:1e-6", "grid:BDF:1e-6"] + MATH[:4] + ["coag-500:BDF:1e-6", "coag-500:Tsit5:1e-6"] + SENS)
+pair("everything merged, a batch of 64", python, "main", "merged", ["kuramoto-100:Tsit5:1e-6:many"], os.cpu_count())

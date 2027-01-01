@@ -8,6 +8,5 @@ make() { # name, branch, flags
      cp "$ALL/target-$1/release/libbde.so" python/diffeqrust/; cp "$ALL/target-$1/release/quick" quick)
 }
 git fetch -q origin
-make pr22 10wh/x86-default "-C target-cpu=x86-64-v3"
-make native 10wh/x86-default "-C target-cpu=native"
-make wide 10wh/x86-default "-C target-cpu=native -C target-feature=-prefer-256-bit"
+make main main ""
+make merged 10wh-all-merged "-C target-cpu=x86-64-v3"
