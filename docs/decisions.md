@@ -46,6 +46,19 @@ The cause: on egfr with 62 unknowns the way back took two thirds of the time. Ea
 
 Value and gradient with BDF at 1e-6 take 33 instead of 44 ms on egfr, and 6.9 instead of 9.8 ms on the network. Kvaerno5 is 1.5 times as fast on both. On a diffusion with 1,000 cells it is only 1.05: there the time goes into the many steps.
 
+## 1 January 2027: `f` compiles faster in another order
+
+Trials on an M1 Pro, nothing on disk, 37 models of 20 to 356 states. `f` has formulas in 22 of them and loops in 15, which stay as they were. All errors and steps stay the same. Of 200 random models, 5 gave other last digits than before, by less than 1e-13. No public name is new.
+
+| Decision | | Why |
+|---|---|---|
+| At level 1, a part that equations share is written just before the first one that needs it: `_when_needed` in `machine.py`. Before, all shared parts came first | *open* | 90 % of the time went to ordering the steps and choosing registers, which takes long if many values wait. First solves of the 22 models, median: BDF 1.28 times as fast, Kvaerno5 1.27, Rodas5P 1.28, Radau5 1.26, Tsit5 1.38. A network of 60 states with BDF takes 52 instead of 114 ms. The smallest models gain nothing, and no later solve or batch is slower |
+| An input is read where it is first needed, at every level | | the same reason. The Jacobian of a network also runs up to 1.8 times as fast |
+| Sums of more than 16 terms are written last: `LONG` | | such a sum needs most of the shared parts. Written first, it made a call of `f` 1.5 times as long in a network where one species takes part in all reactions |
+| Level 2 and loops keep all shared parts first | | there LLVM does equal steps together. In the other order, `f` of two dense models took 10 and 16 % longer |
+| `f` does not go to level 0 for implicit methods | | the first solve was twice as fast, but later solves and batches were up to 11 % slower with all four methods, and the last digits would depend on the method |
+| `f` is not cut into several functions | | the longest would compile up to 2.5 times as fast once more, but what the pieces share has to be stored: a call took up to a quarter longer |
+
 ## 1 January 2027: compiled code stays in memory
 
 Trials on an M1 Pro, nothing on disk, model made and solved again in the same process. All results stay the same to the last bit. No public name is new.
@@ -280,6 +293,17 @@ The cause: several steps before and after a solve looked through all names once 
 | `.github/workflows/tests.yml` runs the checks before a commit on Linux with x86-64, for `main` and each pull request | | they ran only on a Mac with Arm, and the package also promises Linux. The first run found one test that depended on rounding, and no fault in the package |
 | Without `bench/quick.py` | | it counts instructions only on a Mac, and the machines of GitHub differ from run to run |
 | No job for macOS or Linux on Arm | *open* | the first is where we work |
+
+## 1 January 2027: the plan of the LU, for large models
+
+Trials on an M1 Pro, one thread, median of 3. No public name is new, and every plan is the same as before.
+
+| Decision | | Why |
+|---|---|---|
+| The gaps in the scratch memory are kept in a list, in place of a search through all parts in use | | each block searched all of them, so twice the states took four times as long. For two fields on a ring of 65,536 states, the plan takes 11 ms instead of 736 |
+| Children are put in order by lists of the columns with the same count | | each was put into its place among all its siblings: for 16,000 states of cells that share ten substances, the plan takes 10 ms instead of 514, with the row above |
+| The places themselves stay as they are, also where others would need less memory | | so every result keeps its digits. A test compares them with the simple rules |
+| No sorting and no tree of gaps | | they took 1.1 to 1.3 times as long as now for chains, where there is nothing to gain |
 
 ## 31 December 2026: documentation for the public
 

@@ -16,6 +16,7 @@ from . import lanes, neighbours
 F64, I64, I32, I8 = ir.DoubleType(), ir.IntType(64), ir.IntType(32), ir.IntType(8)
 FAST = ("contract",)              # `a * b + c` may be one instruction.
 SUMS = ("contract", "reassoc")    # The terms of a sum may be added in any order, so several at once.
+LONG = 16                         # A sum of more terms than this is written after all others.
 FUNCTIONS = {name: f"llvm.{name}" for name in ("exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh")}
 
 
@@ -47,7 +48,7 @@ class Machine:
         """Code without loops or tables: a formula for each value. See `Code` in formulas.py."""
         self = cls.__new__(cls)
         self.size, self.doubles, self.ints = len(formulas), np.zeros(0), np.zeros(1, np.int32)
-        self.code = _compiled(_Writer(self.size, 0).values(inputs, formulas, share=level > 0), level)
+        self.code = _compiled(_Writer(self.size, 0).values(inputs, formulas, level), level)
         return self
 
 
@@ -124,12 +125,14 @@ class _Writer:
         for base in sorted(bases):
             self.b.call(memset, [self.arrays[base], I32(0), I64(8 * (self.size if base == "out" else self.stored))])
 
-    def values(self, inputs, formulas, share):
+    def values(self, inputs, formulas, level):
         """The text of the module for one formula after another, without a loop."""
-        lines = _Lines(self.module)
-        read = set().union(*(f.free_symbols for f in formulas))
-        known = {s: lines.load("x", i) for i, s in enumerate(inputs) if s in read}
-        for i, value in enumerate(_written_once(lines, formulas, known) if share else [_write(lines, f, known) for f in formulas]):
+        lines, known = _Lines(self.module, inputs), {}
+        if level == 0:
+            values = ((i, _write(lines, f, known)) for i, f in enumerate(formulas))
+        else:  # At level 2, LLVM does equal steps together, which it finds if all shared parts come first.
+            values = _when_needed(lines, formulas, known) if level == 1 else enumerate(_written_once(lines, formulas, known))
+        for i, value in values:
             lines.store(value, "out", i)
         return self.written(["".join(lines.text)])
 
@@ -284,8 +287,8 @@ class _Writer:
 class _Lines:
     """Straight code as text, with the methods of `ir.IRBuilder` that `_write` needs. An object for each instruction would take several times as long."""
 
-    def __init__(self, module):
-        self.module, self.text = module, []
+    def __init__(self, module, inputs):
+        self.module, self.text, self._places = module, [], {s: i for i, s in enumerate(inputs)}
 
     def _new(self, text):
         self.text.append(f"%v{len(self.text)} = {text}\n")
@@ -293,6 +296,10 @@ class _Lines:
 
     def load(self, base, place):
         return self._new(f"load double, double* {self._new(f'getelementptr double, double* %{base}, i64 {place}')}")
+
+    def read(self, symbol):
+        """An input of the function."""
+        return self.load("x", self._places[symbol])
 
     def store(self, value, base, place):
         pointer = self._new(f"getelementptr double, double* %{base}, i64 {place}")
@@ -329,13 +336,43 @@ def _written_once(b, formulas, known):
     return [_write(b, f, known) for f in formulas]
 
 
+def _when_needed(b, formulas, known):
+    """The same, but each shared part is written just before the first formula that needs it. Gives pairs: the number of a formula, and its value.
+
+    Values that wait for a long time fill the registers, and LLVM then takes up to three times as long to order the steps. Long sums come last for
+    the same reason: they need most of the others."""
+    shared, formulas = se.cse(formulas)
+    order = sorted(range(len(formulas)), key=lambda i: len(formulas[i].args) > LONG)
+    for i, parts in zip(order, _needed_first(shared, [formulas[i] for i in order])):
+        for s, f in parts:
+            known[s] = _write(b, f, known)
+        yield i, _write(b, formulas[i], known)
+
+
+def _needed_first(shared, formulas):
+    """For each formula, the shared parts that no formula before it needs. A part may need those that come before it in `shared`."""
+    first = {}
+    for i, f in enumerate(formulas):
+        for s in f.free_symbols:
+            first.setdefault(s, i)
+    for s, f in reversed(shared):
+        for part in f.free_symbols:
+            first[part] = min(first[s], first.get(part, first[s]))
+    parts = [[] for _ in formulas]
+    for s, f in shared:
+        parts[first[s]].append((s, f))
+    return parts
+
+
 def _write(b, f, known):
-    """A formula of SymEngine in LLVM's language. `known` has the values of its symbols, and gets those of all its parts, so that none is written twice."""
+    """A formula of SymEngine in LLVM's language. `known` has the values that are there already, and gets those of all its parts, so that none is written twice."""
     if f in known:
         return known[f]
     of = partial(_write, b, known=known)  # Not a function of our own: Python limits how deep they nest, and so how deep a formula may.
     kind, args = type(f).__name__, f.args
-    if not args and f.is_Symbol is not True:
+    if f.is_Symbol is True:
+        out = b.read(f)
+    elif not args:
         out = ir.IntType(1)(kind == "BooleanTrue") if kind.startswith("Boolean") else F64(float(f))
     elif f.is_Add:
         out = of(args[0])
