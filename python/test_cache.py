@@ -68,7 +68,7 @@ def test_the_oldest_go_first_and_clear_removes_all(disk, monkeypatch):
     old = list(disk.glob("*.code"))
     for file in old:
         os.utime(file, (1, 1))
-    monkeypatch.setattr(cache, "LIMIT", sum(f.stat().st_size for f in old))
+    monkeypatch.setattr(cache, "LIMIT", sum(f.stat().st_size for f in old) + 100)  # The time and the code in a file can be a few bytes longer.
     decay(rate=0.5)
     left = set(disk.glob("*.code"))
     assert left and sum(f.stat().st_size for f in left) <= cache.LIMIT and not set(old) <= left
