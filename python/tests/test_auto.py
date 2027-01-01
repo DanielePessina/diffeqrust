@@ -48,7 +48,7 @@ def test_derivatives_come_from_the_stiff_method():
                                   PREY.solve(T, solver=BDF(), record=True).backward(weights).parameters["a"])
     fits = [PREY.simulator([Experiment(T)], ["a"], solver=solver) for solver in (Auto(), BDF())]
     np.testing.assert_array_equal(*(fit.jacobian([1.4]) for fit in fits))
-    np.testing.assert_array_equal(*(fit.backward([1.4], fit.values([1.5])) for fit in fits))
+    np.testing.assert_array_equal(*(fit.backward([1.4], np.ones(2 * len(T))) for fit in fits))
 
 
 def test_a_balance_or_a_mass_matrix_needs_the_stiff_method():

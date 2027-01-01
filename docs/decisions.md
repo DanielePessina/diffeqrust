@@ -4,7 +4,7 @@ What was decided about the design and the public names, newest first. *Open*: ma
 
 ## 1 January 2027: `Auto`, which changes to a stiff method by itself
 
-Trial on an M1 Pro, one thread: 15 of the models in [Timings](timings.md) and two of diffusion, at 1e-3, 1e-6 and 1e-9, before the rule about the last steps. `Auto` takes 0.77 of the time of `BDF` in the geometric mean. On the models that are not stiff it takes 0.09 to 0.67, on the stiff ones mostly 0.9 to 1.1, and 1.26 at worst.
+Trial on an M1 Pro, one thread: 15 of the models in [Timings](timings.md) and two of diffusion, at 1e-3, 1e-6 and 1e-9. At the same tolerance, `Auto` takes 0.75 of the time of `BDF` in the geometric mean. On the four models that are not stiff it takes 0.09 to 0.70, on the others mostly 0.9 to 1.2, and 1.29 at worst. The errors are mostly alike, but that of `cahn_hilliard` at 1e-6 was nine times as large.
 
 | Decision | | Why |
 |---|---|---|
@@ -15,7 +15,8 @@ Trial on an M1 Pro, one thread: 15 of the models in [Timings](timings.md) and tw
 | A model is stiff where step times largest eigenvalue is above 2.4 for 8 steps, and that part of the solution fades | | the methods are stable up to 3.3 and 3.5. What only turns is as hard for the stiff methods |
 | The eigenvalue comes from products by the Jacobian, as differences of `f`, and at most one evaluation in 20 is for that | | it bounds the cost for every model. Comparing two stages, as other codes do, costs nothing, but saw up to nine times too little at tight tolerances |
 | No change if fewer steps are left than were made | | a start of `BDF` has to pay off. Staying at most doubles the steps |
-| No question whether `BDF` could take longer steps | | the trial lost little without it: it was slower than `Tsit5` alone by more than 1.3 only on diffusion at 1e-6 and 1e-9, where it was still faster than `BDF` |
+| No question whether `BDF` could take longer steps | | the trial lost little without it: where `Tsit5` alone could finish, `Auto` was slower than that by more than a fifth only once, on diffusion at 1e-6, and there it was still faster than `BDF` |
+| `BDF` begins at order 1 after the change, as after a dose | *open* | in `cahn_hilliard` small errors grow, and `BDF` started there from an almost exact state has the same error. `Radau5` and `Kvaerno5` do not. The last steps of `Tsit5` could give `BDF` a start at a higher order |
 | `bs3` is not a first method | | it is for low accuracy, and its limit of stability is another |
 | The name for the library is `tsit5+bdf`, and the time of the change goes back with the counters | | no more arguments for two functions of C |
 
