@@ -4,7 +4,6 @@ Each number that is worked out is a row: which step made it, and the rows that i
 4,096 rows at once. So a grid is as quick to read as a model with one cell, and equal formulas can be found with NumPy.
 """
 import sys
-from bisect import bisect_right
 from hashlib import sha1
 from pathlib import Path
 
@@ -39,7 +38,7 @@ class Tape:
 
     def __init__(self, notes_lines=False):
         self.count, self.pieces, self.starts, self._whole = 0, [], [], None
-        self._single = [], [], [], [], []  # Steps on single numbers that are not a piece yet.
+        self._single = []                  # Steps on single numbers that are not a piece yet: (op, a, b, c, value).
         self.owners, self.terms = [], []   # Term `terms[k]` belongs to the sum `owners[k]`.
         self.added = 0                     # How many terms that are.
         # `_known`: steps that were made before. The same step gives the same row.
@@ -57,17 +56,18 @@ class Tape:
 
     def one(self, op, a, b=-1, c=-1, value=0.0):
         """A step on single numbers. Returns its row."""
-        key = op, a, b, c, value if value == value else "nan"
-        if key not in self._known:
+        step = op, a, b, c, value
+        key = step if value == value else (op, a, b, c, "nan")
+        row = self._known.get(key)
+        if row is None:
+            row = self._known[key] = self.count
             if self.lines is not None:
-                self.lines.append((self.count, _line()))
-            if not self._single[0]:
-                self.starts.append(self.count)
-            for column, v in zip(self._single, (op, a, b, c, value)):
-                column.append(v)
-            self._known[key] = self.count
+                self.lines.append((row, _line()))
+            if not self._single:
+                self.starts.append(row)
+            self._single.append(step)
             self._grow(1)
-        return self._known[key]
+        return row
 
     def many(self, op, *args, value=None):
         """A step on arrays of rows with one shape. Returns the new rows in that shape."""
@@ -102,9 +102,9 @@ class Tape:
 
     def _close(self):
         """The steps on single numbers so far become a piece."""
-        if self._single[0]:
-            self.pieces.append((True, *(np.array(v, float if i == 4 else np.int64) for i, v in enumerate(self._single))))
-            self._single = [], [], [], [], []
+        if self._single:
+            self.pieces.append((True, *(np.array(v, float if i == 4 else np.int64) for i, v in enumerate(zip(*self._single)))))
+            self._single = []
 
     def constants(self, values):
         """The rows of an array of numbers. All zeros are one row, and so are all ones."""
@@ -117,10 +117,11 @@ class Tape:
 
     def apply(self, op, *args):
         """A step on rows, single ones or arrays. Where it changes nothing, as `1 * x` or `x + 0`, there is no new row."""
-        if all(type(a) is int for a in args):
-            for there, result in self._nothing_to_do(op, *args):
-                if there:
-                    return result
+        if all([type(a) is int for a in args]):
+            if min(args) <= ONE:  # Only the numbers 0 and 1 can leave nothing to do.
+                for there, result in self._nothing_to_do(op, *args):
+                    if there:
+                        return result
             return self.one(op, *args)
         args = np.broadcast_arrays(*args)
         rows = self.many(op, *args)
@@ -168,21 +169,21 @@ class Tape:
         there = (a != ZERO) & (b != ZERO)
         return self.sums(self.apply(MUL, a[there], b[there]), owners[there], count)
 
-    def step(self, row):
-        """`op` and `a` of one row, while the function still runs."""
-        i = bisect_right(self.starts, row) - 1
-        _, op, a, *_ = self.pieces[i] if i < len(self.pieces) else (True, *self._single)
-        return op[row - self.starts[i]], int(a[row - self.starts[i]])
-
     def look(self, rows):
         """The steps `op`, `a` and `b` of some rows, while the function still runs."""
         out = np.empty((3, len(rows)), np.int64)
         piece = np.searchsorted(self.starts, rows, side="right") - 1
-        for i in np.unique(piece).tolist():
-            at = piece == i
-            columns = self.pieces[i][1:4] if i < len(self.pieces) else self._single[:3]
-            for k, column in enumerate(columns):
-                out[k, at] = column[rows[at] - self.starts[i]] if i < len(self.pieces) else [column[r - self.starts[i]] for r in rows[at].tolist()]
+        # Together those of one piece: there may be as many pieces as rows.
+        order = np.argsort(piece, kind="stable")
+        found, first = np.unique(piece[order], return_index=True)
+        for i, begin, end in zip(found.tolist(), first.tolist(), [*first[1:].tolist(), len(rows)]):
+            at = order[begin:end]
+            inside = rows[at] - self.starts[i]
+            if i < len(self.pieces):
+                for k, column in enumerate(self.pieces[i][1:4]):
+                    out[k, at] = column[inside]
+            else:
+                out[:, at] = np.array([self._single[row][:3] for row in inside.tolist()]).T
         return out
 
     def flag(self, rows, op, numbers):

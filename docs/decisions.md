@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: a model is read with fewer calls
+
+No public name is new. The steps, and so the code, are the same as before.
+
+| Decision | | Why |
+|---|---|---|
+| A single number on the tape is one entry of one list, and is compared with 0 and 1 only if one of its arguments is a 0 or a 1 | | models that are written with Python loops spend most of this time on single numbers. One of 160 states that each read all others is made in 330 ms instead of 545, a network of 3,200 states in 160 instead of 227, with the row below. Before the first solve of a new process, that is most of the wait |
+| Whether the results are conditions or balances is looked up for all results of a function at once | | it was up to five calls for each state |
+| A condition among them is still named. The names are only worked out then | | they were written out for each event, and hardly ever read |
+
 ## 1 January 2027: backwards by itself
 
 Trials on an M1 Pro, after the two changes below to recorded solves. "Random gradients" are of random models with 3 to 30 states, doses, events, balances or a start from parameters, with 1 to 3 experiments and weights. Their error is measured against BDF forward at 1e-10.

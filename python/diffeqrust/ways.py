@@ -10,7 +10,7 @@ from symengine.lib.symengine_wrapper import Boolean
 
 from . import tape as T
 from .along import along
-from .arrays import Recorder
+from .arrays import Recorder, Traced, Value
 from .functions import Function, LoopFunction
 from .loops import Trace, _needed, values, written_size
 from .reading import Reading
@@ -85,7 +85,6 @@ class BySymbols:
 
     def __init__(self, levels):
         self.levels, self._own = levels, {}
-        self.formula = formula
 
     def inputs(self, letter, count):
         """What the user's functions see for the time, the states, the parameters or the amount of an event."""
@@ -100,20 +99,14 @@ class BySymbols:
         flags = self._switches.flags
         return self._switches.functions(), [at_equal for _, _, at_equal in flags]
 
-    def is_balance(self, value):
-        return isinstance(value, Balance)
+    def balances(self, values):
+        """Which of these values are a balance, and the values with what has to be zero in place of each balance."""
+        return [isinstance(v, Balance) for v in values], [v.off if isinstance(v, Balance) else v for v in values]
 
-    def off(self, value):
-        return value.off if isinstance(value, Balance) else value
-
-    def is_condition(self, f):
-        return isinstance(f, Boolean)
-
-    def condition(self, value, name):
-        f = formula(value)
-        if isinstance(f, Boolean):
-            raise TypeError(f"`when` of event {name!r} has to cross zero: write y.x - p.limit instead of y.x > p.limit")
-        return f
+    def formulas(self, values):
+        """The formulas of these values, and which of them are conditions."""
+        found = [formula(v) for v in values]
+        return found, [isinstance(f, Boolean) for f in found]
 
     def integrals(self, first):
         return Integrals(first)
@@ -183,28 +176,25 @@ class ByLoops:
     def switches(self):
         return self
 
-    def formula(self, value):
-        row = self.tape.rows(value)
-        if type(row) is not int:
+    def balances(self, values):
+        """Which of these values are a balance, and the values with what has to be zero in place of each balance."""
+        there, values = [False] * len(values), list(values)
+        traced = [i for i, v in enumerate(values) if isinstance(v, Traced)]
+        kinds, offs, _ = self.tape.look(np.array([values[i].rows for i in traced], np.int64))
+        for k in np.flatnonzero(kinds == T.BALANCE).tolist():
+            there[traced[k]], values[traced[k]] = True, self.tape.values(int(offs[k]))
+        return there, values
+
+    def formulas(self, values):
+        """The rows of these values, and which of them are conditions."""
+        rows = [v.rows if type(v) is Value else self.tape.rows(v) for v in values]
+        if any([type(row) is not int for row in rows]):
             raise TypeError("a model needs numbers")
-        if self.is_balance(value):
+        # All are looked up at once: a model can have very many equations.
+        kinds = self.tape.look(np.array(rows, np.int64))[0].tolist()
+        if T.BALANCE in kinds:
             raise TypeError("a model needs numbers and symbols, not Balance")
-        return row
-
-    def is_balance(self, value):
-        return hasattr(value, "tape") and self.tape.step(value.rows)[0] == T.BALANCE
-
-    def off(self, value):
-        return self.tape.values(self.tape.step(value.rows)[1]) if self.is_balance(value) else value
-
-    def is_condition(self, row):
-        return self.tape.step(row)[0] in T.CONDITIONS
-
-    def condition(self, value, name):
-        row = self.formula(value)
-        if self.is_condition(row):
-            raise TypeError(f"`when` of event {name!r} has to cross zero")
-        return row
+        return rows, [kind in T.CONDITIONS for kind in kinds]
 
     def integrals(self, first):
         return _LoopIntegrals(first, self.tape)
