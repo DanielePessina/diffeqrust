@@ -11,9 +11,9 @@ use crate::derivatives::tape::Table;
 use crate::methods::bdf::{SLOW, allow, rms};
 use crate::methods::dirk_tableaus::Dirk;
 use crate::methods::rosenbrock::Stiff;
-use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::options::{Atol, Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
-use crate::stepping::adaptive_atol::AdaptiveAtol;
+use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{LastStep, fit_step, initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
@@ -227,6 +227,23 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     w: &mut Stiff,
     save: &mut Saves,
 ) -> Report {
+    if o.atol == Atol::Auto {
+        dirk_steps::<M, P, AdaptiveAtol>(newton, p, y, t0, t1, o, w, save)
+    } else {
+        dirk_steps::<M, P, FixedAtol>(newton, p, y, t0, t1, o, w, save)
+    }
+}
+
+fn dirk_steps<M: Dirk, P: Problem, A: StepAtol>(
+    newton: f64,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input.
@@ -288,14 +305,14 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     // How much of the error a round of Newton's method leaves.
     let mut rate = 1.0f64;
     r.status = Status::MaxSteps;
-    let mut adaptive_atol = AdaptiveAtol::new(o, &y[..n], take(&mut save.adaptive_atol));
+    let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
     let asked = o;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
         if restart {
-            adaptive_atol.start(&y[..n], asked.rtol);
+            step_atol.start(&y[..n], asked.rtol);
         }
-        let o = adaptive_atol.options(asked);
+        let o = step_atol.options(asked);
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, t1, dir);
         // Start afresh: at the beginning, and after an event or a stop.
@@ -318,7 +335,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
                     break;
                 }
                 copy(&mut w.k[..n], &w.ft);
-                h = first_size(&w.ft, &y[..n], t, left, adaptive_atol.options_for_first_size(asked));
+                h = first_size(&w.ft, &y[..n], t, left, step_atol.options_for_first_size(asked));
                 // A better slope for states inside the first step.
                 if bind {
                     copy(&mut w.y1[..n], &y[..n]);
@@ -353,7 +370,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
                     &y[..n],
                     &mut w.k,
                     &mut w.y1[..n],
-                    adaptive_atol.options_for_first_size(asked),
+                    step_atol.options_for_first_size(asked),
                 );
                 r.evals += 1;
             }
@@ -512,7 +529,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
-        adaptive_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
         // The last stage is the new state, so its slope starts the next step.
         w.k.copy_within((s - 1) * n..s * n, 0);
         if bind {
@@ -532,7 +549,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         rejected = false;
         trouble = Status::StepTooSmall;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, adaptive_atol.options(o));
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
     // Count the work of this solve.
     r.evals += w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

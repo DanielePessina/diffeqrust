@@ -31,6 +31,7 @@ Trial with `BDF` at `rtol = 1e-6`, on four models whose states have very differe
 | The largest value of each state so far, learned during the solve. Decided by Daniele | | we saw this in `AutoAbstol` of DiffEqCallbacks.jl. A rough solve before costs more, and it stepped over a place where a model becomes infinite |
 | Times `rtol / 1000`, and not `rtol` | | with `rtol`, Robertson at 1e-3 and 1e-4 ended with states of 1e10. A thousandth is also what the default tolerances mean for a state around 1 |
 | The largest, and not the mean of the last steps | | the mean follows a state down, and takes more steps for digits that few need |
+| Each loop is compiled twice, for a fixed and for a learned tolerance (`StepAtol`) | | with one loop for both, Robertson's model with a fixed tolerance took 5% longer with `Tsit5`, and 2% with `BDF` and `Radau5`. Now `Tsit5` takes 0.7% longer and `BDF` the same, `Radau5` and `Rodas3P` 2% and `Rosenbrock23` 3% (1 January 2027, M1 Pro, one thread). The library grows from 2.3 to 2.8 MB |
 | 1e-9 stays the default | | steps and results would change for every model, and six models are too few to decide that |
 | The first step has 1e-9, but its size is chosen by the sizes at the start | | a state that starts at zero has no size yet. Without 1e-9, three of six models failed. With it alone, a model whose states are all around 1e-12 got a first step that was far too long |
 | A state counts as at least 1e-9 large | | a state that stays at zero would otherwise need `atol = 0`, and rounding would fail every step |

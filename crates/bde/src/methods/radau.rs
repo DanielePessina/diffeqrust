@@ -12,9 +12,9 @@ use crate::derivatives::radau_sens::Trio;
 use crate::linear::systems::Linear;
 use crate::methods::bdf::{allow_state, rms};
 use crate::methods::rosenbrock::Stiff;
-use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::options::{Atol, Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
-use crate::stepping::adaptive_atol::AdaptiveAtol;
+use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{LastStep, initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
@@ -287,6 +287,23 @@ pub(crate) fn radau_with<P: Problem>(
     w: &mut Stiff,
     save: &mut Saves,
 ) -> Report {
+    if o.atol == Atol::Auto {
+        radau_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, w, save)
+    } else {
+        radau_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, w, save)
+    }
+}
+
+fn radau_steps<P: Problem, A: StepAtol>(
+    newton: Option<f64>,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input.
@@ -325,9 +342,9 @@ pub(crate) fn radau_with<P: Problem>(
     let rtol = if o.rtol > 0.0 { 0.1 * o.rtol.powf(2.0 / 3.0) } else { 0.0 };
     let by = if o.rtol > 0.0 { rtol / o.rtol } else { 1.0 };
     let mut inner_atol = vec![0.0; n];
-    let mut adaptive_atol = AdaptiveAtol::new(o, &y[..n], take(&mut save.adaptive_atol));
+    let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
     let asked = o;
-    scale_atol(adaptive_atol.options(o), by, &mut inner_atol);
+    scale_atol(step_atol.options(o), by, &mut inner_atol);
     // The error at which Newton's method may stop.
     let small = match newton {
         Some(part) => part * o.rtol / rtol,
@@ -354,9 +371,9 @@ pub(crate) fn radau_with<P: Problem>(
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
         if restart {
-            adaptive_atol.start(&y[..n], asked.rtol);
+            step_atol.start(&y[..n], asked.rtol);
         }
-        let o = adaptive_atol.options(asked);
+        let o = step_atol.options(asked);
         let inner = Options { rtol, atol: (&inner_atol).into(), ..o };
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, t1, dir);
@@ -366,7 +383,7 @@ pub(crate) fn radau_with<P: Problem>(
                 r.status = Status::Inconsistent;
                 break;
             }
-            scale_atol(adaptive_atol.options_for_first_size(asked), by, &mut w.r[..n]);
+            scale_atol(step_atol.options_for_first_size(asked), by, &mut w.r[..n]);
             h = first_size(&w.ft, &y[..n], t, left, Options { rtol, atol: (&w.r[..n]).into(), ..o });
         }
         if wanted && track.spoiled(&mut save.tape, t) {
@@ -411,7 +428,7 @@ pub(crate) fn radau_with<P: Problem>(
                 h = o.h0;
             } else if w.linear.mass.is_empty() {
                 copy(&mut w.k[..n], &f0);
-                scale_atol(adaptive_atol.options_for_first_size(asked), by, &mut w.r[..n]);
+                scale_atol(step_atol.options_for_first_size(asked), by, &mut w.r[..n]);
                 let first = Options { rtol, atol: (&w.r[..n]).into(), ..o };
                 h = initial_step(&mut |tt, yy, out| p.rhs(tt, yy, out), t, dir, left, 3, &y[..n], &mut w.k, &mut w.y1[..n], first);
                 r.evals += 1;
@@ -524,8 +541,10 @@ pub(crate) fn radau_with<P: Problem>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
-        adaptive_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
-        scale_atol(adaptive_atol.options(asked), by, &mut inner_atol);
+        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        if A::LEARNS {
+            scale_atol(step_atol.options(asked), by, &mut inner_atol);
+        }
         // Choose the next step size from the error, and from how it changed since the last step.
         let mut grow = (safe * err.powf(-0.25)).min(SAFE * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
         if rejected {
@@ -540,7 +559,7 @@ pub(crate) fn radau_with<P: Problem>(
         }
         h = (h * grow).min(h_max);
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, adaptive_atol.options(o));
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
     // Count the work of this solve.
     r.evals += s.evals + w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

@@ -10,9 +10,9 @@ use crate::derivatives::sens::{Sens, worst};
 use crate::linear::gmres::Near;
 use crate::linear::turns::Turns;
 use crate::methods::rosenbrock::Stiff;
-use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::options::{Atol, Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
-use crate::stepping::adaptive_atol::AdaptiveAtol;
+use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
@@ -260,6 +260,23 @@ pub(crate) fn bdf_with<P: Problem>(
     w: &mut Stiff,
     save: &mut Saves,
 ) -> Report {
+    if o.atol == Atol::Auto {
+        bdf_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, w, save)
+    } else {
+        bdf_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, w, save)
+    }
+}
+
+fn bdf_steps<P: Problem, A: StepAtol>(
+    newton: f64,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input.
@@ -318,14 +335,14 @@ pub(crate) fn bdf_with<P: Problem>(
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     r.status = Status::MaxSteps;
-    let mut adaptive_atol = AdaptiveAtol::new(o, &y[..n], take(&mut save.adaptive_atol));
+    let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
     let asked = o;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
         if restart {
-            adaptive_atol.start(&y[..n], asked.rtol);
+            step_atol.start(&y[..n], asked.rtol);
         }
-        let o = adaptive_atol.options(asked);
+        let o = step_atol.options(asked);
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, t1, dir);
         // Start afresh: at the beginning, after an event or a stop, or after many failures.
@@ -345,7 +362,7 @@ pub(crate) fn bdf_with<P: Problem>(
                     r.status = Status::Inconsistent;
                     break;
                 }
-                h = first_size(&w.ft, &y[..n], t, left, adaptive_atol.options_for_first_size(asked));
+                h = first_size(&w.ft, &y[..n], t, left, step_atol.options_for_first_size(asked));
             }
             if wanted && track.spoiled(&mut save.tape, t) {
                 r.status = Status::NoDerivative;
@@ -377,7 +394,7 @@ pub(crate) fn bdf_with<P: Problem>(
                     &y[..n],
                     &mut w.k,
                     &mut w.y1[..n],
-                    adaptive_atol.options_for_first_size(asked),
+                    step_atol.options_for_first_size(asked),
                 );
                 r.evals += 1;
             }
@@ -671,12 +688,12 @@ pub(crate) fn bdf_with<P: Problem>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
-        adaptive_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
         if restart {
             continue;
         }
         // The error allowed at the new state.
-        allow(&sens, y, adaptive_atol.options(asked), &mut per);
+        allow(&sens, y, step_atol.options(asked), &mut per);
 
         // After `k + 1` equal steps: would another order allow a larger step?
         if equal <= k {
@@ -697,7 +714,7 @@ pub(crate) fn bdf_with<P: Problem>(
         h *= by;
         equal = 0;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, adaptive_atol.options(o));
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
     // Count the work of this solve.
     r.evals += w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

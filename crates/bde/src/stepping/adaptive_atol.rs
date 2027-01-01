@@ -13,7 +13,49 @@ pub(crate) const INITIAL_ATOL: f64 = 1e-9;
 /// This part of `rtol` times the largest value: as with the usual tolerances of 1e-6 and 1e-9, which suit states around 1.
 const RTOL_FACTOR: f64 = 1e-3;
 
-/// What a solve has learned. Empty, unless the options ask for it.
+/// The absolute tolerance of each step. The loops of the methods are compiled once for `FixedAtol` and once for `AdaptiveAtol`: one loop for both
+/// made small models up to 5% slower with a fixed tolerance.
+pub(crate) trait StepAtol {
+    /// Whether the tolerance changes during a solve.
+    const LEARNS: bool;
+    /// For a solve from `y`, which goes on from one that learned `before`.
+    fn new(y: &[f64], before: AdaptiveAtol) -> Self;
+    /// Where a solve starts, also after an event.
+    fn start(&mut self, y: &[f64], rtol: f64);
+    /// The options to judge the next step by.
+    fn options<'a>(&'a self, o: Options<'a>) -> Options<'a>;
+    /// The options to choose the size of a first step by.
+    fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a>;
+    /// After a good step to `y`, which was judged by what was known before it. `copy` gets the tolerances too, if it has room.
+    fn update(&mut self, y: &[f64], rtol: f64, copy: &mut [f64]);
+    /// What a solve that goes on from here has to know.
+    fn learned(self) -> AdaptiveAtol;
+}
+
+/// A tolerance as the options give it.
+pub(crate) struct FixedAtol;
+
+impl StepAtol for FixedAtol {
+    const LEARNS: bool = false;
+    fn new(_: &[f64], _: AdaptiveAtol) -> Self {
+        FixedAtol
+    }
+    fn start(&mut self, _: &[f64], _: f64) {}
+    #[inline(always)]
+    fn options<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+        o
+    }
+    #[inline(always)]
+    fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+        o
+    }
+    fn update(&mut self, _: &[f64], _: f64, _: &mut [f64]) {}
+    fn learned(self) -> AdaptiveAtol {
+        AdaptiveAtol::default()
+    }
+}
+
+/// What a solve has learned. Empty before the first solve.
 #[derive(Clone, Default)]
 pub(crate) struct AdaptiveAtol {
     /// The largest absolute value of each state so far.
@@ -23,20 +65,17 @@ pub(crate) struct AdaptiveAtol {
     active: bool,
 }
 
-impl AdaptiveAtol {
-    /// For a solve from `y`, which goes on from one that learned `before`.
-    pub(crate) fn new(o: Options<'_>, y: &[f64], before: AdaptiveAtol) -> AdaptiveAtol {
-        if o.atol != Atol::Auto {
-            return AdaptiveAtol::default();
-        }
+impl StepAtol for AdaptiveAtol {
+    const LEARNS: bool = true;
+    fn new(y: &[f64], before: AdaptiveAtol) -> Self {
         if before.active {
             return before;
         }
         AdaptiveAtol { largest: vec![0.0; y.len()], atol: vec![INITIAL_ATOL; y.len()], active: false }
     }
 
-    /// Where a solve starts, also after an event. Until the first step, `y` is all that is known; a dose at the start may have changed it.
-    pub(crate) fn start(&mut self, y: &[f64], rtol: f64) {
+    /// Until the first step, `y` is all that is known; a dose at the start may have changed it.
+    fn start(&mut self, y: &[f64], rtol: f64) {
         if self.active {
             return;
         }
@@ -46,24 +85,16 @@ impl AdaptiveAtol {
         }
     }
 
-    /// The options to judge the next step by.
-    #[inline]
-    pub(crate) fn options<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+    fn options<'a>(&'a self, o: Options<'a>) -> Options<'a> {
         if self.active { self.options_for_first_size(o) } else { o }
     }
 
-    /// The options to choose the size of a first step by. For states that are all tiny, `INITIAL_ATOL` would allow any size.
-    #[inline]
-    pub(crate) fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a> {
-        if self.atol.is_empty() { o } else { Options { atol: Atol::Each(&self.atol), ..o } }
+    /// For states that are all tiny, `INITIAL_ATOL` would allow any size.
+    fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+        Options { atol: Atol::Each(&self.atol), ..o }
     }
 
-    /// After a good step to `y`, which was judged by what was known before it. `copy` gets the tolerances too, if it has room.
-    #[inline]
-    pub(crate) fn update(&mut self, y: &[f64], rtol: f64, copy: &mut [f64]) {
-        if self.atol.is_empty() {
-            return;
-        }
+    fn update(&mut self, y: &[f64], rtol: f64, copy: &mut [f64]) {
         self.active = true;
         for ((atol, largest), y) in self.atol.iter_mut().zip(&mut self.largest).zip(y) {
             *largest = largest.max(y.abs());
@@ -72,6 +103,10 @@ impl AdaptiveAtol {
         if !copy.is_empty() {
             copy.copy_from_slice(&self.atol);
         }
+    }
+
+    fn learned(self) -> AdaptiveAtol {
+        self
     }
 }
 

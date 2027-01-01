@@ -63,7 +63,7 @@ fn the_unit_does_not_matter_to_any_method() {
 #[test]
 fn it_only_rises_and_counts_from_the_next_step_on() {
     let o = Options { rtol: 1e-4, atol: Atol::Auto, ..Options::default() };
-    let mut a = AdaptiveAtol::new(o, &[2.0, 0.0], AdaptiveAtol::default());
+    let mut a = AdaptiveAtol::new(&[2.0, 0.0], AdaptiveAtol::default());
     a.start(&[2.0, 0.0], o.rtol);
     let close = |found: f64, want: f64| (found / want - 1.0).abs() < 1e-14;
     // The first step is judged by the same number for all, and its size chosen by the sizes at the start.
@@ -75,7 +75,7 @@ fn it_only_rises_and_counts_from_the_next_step_on() {
     a.update(&[1.0, 1.0], o.rtol, &mut []);
     assert!(a.options(o).atol == Atol::Each(&copy));
     // A solve that goes on from there knows it from the start.
-    assert!(AdaptiveAtol::new(o, &[0.0, 0.0], a).options(o).atol == Atol::Each(&copy));
+    assert!(AdaptiveAtol::new(&[0.0, 0.0], a).options(o).atol == Atol::Each(&copy));
 }
 
 #[test]
