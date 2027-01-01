@@ -25,6 +25,7 @@ from .plain import PlainModel
 from .schedules import takes_amount
 from .shape import full, known_to_jax
 from .solvers import checked
+from .steady import Steady, before
 from .task import Directions, Task
 
 # With more moving numbers than this, `jvp` solves for one direction, and `grad` goes back through the steps. JAX has to solve once more for
@@ -54,7 +55,7 @@ class JaxModel:
         """As `Model.solve`, inside `jit`, `vmap`, `jacfwd` and `grad`. Returns a `Solution` with arrays of JAX.
 
         parameters, start  Those that differ from the usual ones, by name. Or all of them in one row. Derivatives by these are exact.
-                  By `start`, each number in it costs as much as a parameter.
+                  By `start`, each number in it costs as much as a parameter. It can be `steady(...)` too.
         schedule  For each event without `when`, a list of `(time, amount)`, or of times, or such an array. Their number is fixed when
                   JAX compiles; the time `inf` means that one is not used. Derivatives by these are exact, and each number costs
                   as much as a parameter. In a list, only the times or only the amounts may depend on what JAX computes: then
@@ -75,8 +76,11 @@ class JaxModel:
             raise ValueError(f"at_events is 'after' or 'before', not {at_events!r}")
         model, solver = self._model, checked(solver)
         model._check_solver(solver)
-        host = _Host(model, *_times(t, t0), model.shape.named(start), solver, at_events == "before")
-        y, outputs, ok = _call(host, _leaves(model._p_shape, parameters, model._usual[0]), _leaves(model.shape, start, np.zeros(model.shape.size)), _plans(model, schedule))
+        t_max, shape = None, model.shape
+        if isinstance(start, Steady):  # The parameters for the run to rest are then in the place of the first state.
+            t_max, shape, start = start.t_max, model._p_shape, start.parameters
+        host = _Host(model, *_times(t, t0), shape.named(start), t_max, solver, at_events == "before")
+        y, outputs, ok = _call(host, _leaves(model._p_shape, parameters, model._usual[0]), _leaves(shape, start, np.zeros(shape.size)), _plans(model, schedule))
         return Solution(model.shape.arrange(y), None if model.outputs is None else model._o_shape.arrange(outputs), ok)
 
     def solve_many(self, *args, **more):
@@ -206,9 +210,9 @@ mlir.register_lowering(_CHANGE, mlir.lower_fun(_change, multiple_results=True))
 class _Host:
     """The solves themselves, outside JAX, with ordinary arrays."""
 
-    def __init__(self, model, t, t0, named, solver, before):
-        """`named`: which numbers of the state `start` gives."""
-        self.model, self.t, self.t0, self.named, self.solver, self.before = model, t, t0, named, solver, before
+    def __init__(self, model, t, t0, named, t_max, solver, before):
+        """`named`: which numbers `start` gives, of the state, or with a `t_max` of the parameters for a run to rest."""
+        self.model, self.t, self.t0, self.named, self.t_max, self.solver, self.before = model, t, t0, named, t_max, solver, before
 
     def call(self, moving, p, y0, plans):
         """`solve` as an operation of JAX. `moving` says to which arrays in `p`, `y0` and `plans` it adds the sensitivities."""
@@ -290,7 +294,8 @@ class _Host:
 
     def _task(self, p, y0, schedules):
         count = len(p)
-        return Task.of(np.tile(self.t, (count, 1)), np.full(count, self.t0), p, y0, np.tile(self.named, (count, 1)), schedules, self.solver, self.before)
+        task = Task.of(np.tile(self.t, (count, 1)), np.full(count, self.t0), p, y0, np.tile(self.named, (count, 1)), schedules, self.solver, self.before)
+        return task if self.t_max is None else before(task, self.t_max, self.model.shape.size)
 
     def _solved(self, p, y0, plans, wanted):
         """The states, the outputs, and whether each solve worked. And the sensitivities of the first two. NaN for the solves that cannot be tried.

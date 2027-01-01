@@ -31,12 +31,36 @@ class Columns:
         if not self.count:
             return self, slice(None)
         starts, which, weights = self.arrays[0].astype(int), self.arrays[1].astype(int), self.arrays[2]
-        kept = [j for j in range(self._first_state) if self._moves is not None or matters[which[starts[j]:starts[j + 1]]].any()]
+        moved = np.zeros(self.count, bool) if self._moves is None else self._moves.any(axis=(0, 2))
+        kept = [j for j in range(self._first_state) if moved[j] or matters[which[starts[j]:starts[j + 1]]].any()]
         if len(kept) == self._first_state:
             return self, slice(None)
         entries = [e for j in kept for e in range(starts[j], starts[j + 1])]
-        fewer = Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events, self._moves, self.first)
-        return fewer, [*kept, *range(self._first_state, self.count)]
+        all = [*kept, *range(self._first_state, self.count)]
+        moves = None if self._moves is None else self._moves[:, all]
+        fewer = Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events, moves, self.first)
+        return fewer, all
+
+    def speeds_at_rest(self, m, named):
+        """How fast each of the `m` parameters moves in a run to rest, along every column but those of a schedule: solves x columns x parameters. Those that are `named`
+        for the run only move with a column of their own; see `steady.Rest`."""
+        starts, which, weights = self.arrays
+        speeds = np.zeros((len(named), self._first_state + len(self.states), m))
+        for parameter, entries in self._used.items():
+            for j, e in entries:
+                speeds[:, j, parameter] += weights[:, e]
+        speeds *= ~named[:, None]
+        for i, parameter in enumerate(self.states):
+            speeds[:, self._first_state + i, parameter] = named[:, parameter]
+        if self._moves is not None:
+            speeds += self._moves * named[:, None]
+        return speeds
+
+    def from_rest(self, moves, record):
+        """The same columns for the solve after a run to rest, whose first state changes along them by `moves`: solves x columns x states."""
+        starts, which, weights = self.arrays
+        count = self._first_state + len(self.states)
+        return Columns(starts[:count + 1].tolist(), which, weights, self.along, events=self._events, moves=moves, first=self.first or record)
 
     def for_solver(self, task, y0):
         """The arrays that the solver gets, for these first states, solves x numbers. The last one says how far

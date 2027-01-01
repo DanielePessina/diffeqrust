@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import _core, failures, schedules
+from . import _core, failures, schedules, steady
 from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
 from .events import Event
@@ -114,6 +114,7 @@ class Model:
         # What the solver may call. The loops or formulas of df/dy are found now, its machine code when a method needs it. Without `t` in the equations
         # there is no df/dt, and without events and switches there are no conditions.
         timed = way.reads(read.equations, "t")[0]
+        self._timed = bool(timed or way.reads(read.switches + read.whens, "t")[0])
         self._functions = [self.f, self.f.by_y, self.f.by_t if timed else None, self.conditions if self.conditions.code.size else None, *self.changes.values()]
         self._ready = threading.local()
 
@@ -170,7 +171,7 @@ class Model:
         """Solves once, and returns a `Solution` with the state at each time in `t`. Raises `SolveError` if that fails.
 
         parameters     Values that differ from the usual ones, by name. Or all of them in one row.
-        start          The same for the first state.
+        start          The same for the first state. Or `steady(...)`: it is then the state at rest.
         t0             When it starts, if that is not `t[0]`. The times may also go backwards.
         schedule       For each event without `when`, a list of `(time, amount)`, or of times if it takes no amount. One at
                        the start is part of it. One at the last time or later is not given, so that the next solve can give
@@ -215,10 +216,13 @@ class Model:
     def _solve(self, many, t, parameters, start, t0, schedule, solver, sensitivities, record, at_events):
         if at_events not in ("after", "before"):
             raise ValueError(f"at_events is 'after' or 'before', not {at_events!r}")
-        p, y0, named, planned = self._inputs_of_all(many, parameters, start, schedule)
+        resting = isinstance(start, steady.Steady)
+        p, y0, named, planned = self._inputs_of_all(many, parameters, *((self._p_shape, start.parameters) if resting else (self.shape, start)), schedule)
         at, t0 = _times(t, t0)
         rows = lambda row: row[None].repeat(len(p), axis=0)
         task = Task(rows(at), np.full(len(p), t0), p, y0, rows(named), planned, checked(solver), at_events == "before", np.full(len(p), at.size), at[-1:].repeat(len(p)))
+        if resting:
+            task = steady.before(task, start.t_max, self.shape.size)
         wanted = self._columns(sensitivities, len(p))
         if record and wanted.count:
             raise ValueError("ask for `sensitivities` or for `record`, not both: `backward` and `forward` of the result give derivatives too")
@@ -227,11 +231,11 @@ class Model:
             raise _core.SolveError(raw.errors[0])
         return self._solution(raw, task, wanted, many)
 
-    def _inputs_of_all(self, many, parameters, start, schedule):
-        """What differs between the solves, with a row for each: the parameters, the given start and which states it names,
-        and the schedules."""
+    def _inputs_of_all(self, many, parameters, shape, start, schedule):
+        """What differs between the solves, with a row for each: the parameters, the given start and which of its numbers it names,
+        and the schedules. `shape` is that of the start."""
         p = self._p_shape.over(parameters, self._usual)
-        y0, named = self.shape.rows(start), self.shape.named(start)
+        y0, named = shape.rows(start), shape.named(start)
         plans = [{} if schedule is None else schedule] if schedule is None or isinstance(schedule, dict) else list(schedule)
         if len(p) == len(y0) == len(plans) == 1:
             return p, y0, named, schedules.read(self.events, plans)
@@ -247,6 +251,10 @@ class Model:
         return p, y0, named, schedules.read(self.events, plans)
 
     def _run(self, task, wanted, record=False):
+        """The solves, and before them the runs to rest, if there are any. See `_run_once`."""
+        return self._run_once(task, wanted, record) if task.rest is None else steady.run(self, task, wanted, record)
+
+    def _run_once(self, task, wanted, record=False):
         """The solves themselves. Returns a `_Raw`. With `record`, `wanted` is what the way back is for."""
         columns, kept = wanted.of_the_solve(self._matters)
         derived = columns.count > 0 or record

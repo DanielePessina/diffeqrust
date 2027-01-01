@@ -45,7 +45,8 @@ class Past:
         if not self._many and not all(fine[0] for *_, fine in found):
             raise _core.SolveError("the way back found no number: a condition may only touch zero, an event that moves with a parameter may turn a switch just after it, a weight is not finite, "
                                    "or a second derivative of the model is not finite, which only Rosenbrock methods need")
-        parameters, start = self._model._p_shape.arrange, self._model.shape.arrange
+        parameters = self._model._p_shape.arrange
+        start = parameters if self._task.rest else self._model.shape.arrange
         return [Gradient(parameters(self._pick(by_p)), start(self._pick(by_start)), Parts({name: self._pick(rows) for name, rows in by_schedule.items()}))
                 for by_p, by_start, by_schedule, _ in found]
 
@@ -56,7 +57,14 @@ class Recorded:
 
     def __init__(self, model, task, wanted, columns, kept, numbers, states):
         self._model, self._task, self._wanted, self._columns, self._kept, self._numbers, self._states = model, task, wanted, columns, kept, numbers, states
+        self._owner = None
         self._lock = threading.Lock()  # Rust lends the steps to one at a time.
+
+    def of(self, rows):
+        """The same solves in other rows, and maybe several times. This object still frees the steps, when the other one is gone."""
+        other = Recorded(self._model, self._task.of_rows(rows), self._wanted, self._columns, self._kept, self._numbers[rows], self._states[rows])
+        other._owner = self
+        return other
 
     def back(self, y, outputs):
         """The derivatives of some numbers, all at once on all cores. For each number a tuple, with those for each solve: by the parameters, the first
@@ -117,7 +125,7 @@ class Recorded:
         return np.column_stack([moved[times], moved[amounts]]) if self._model.events[name].takes_amount else moved[times]
 
     def __del__(self):
-        for number in getattr(self, "_numbers", ()):
+        for number in self._numbers if getattr(self, "_owner", self) is None else ():
             if number:
                 _core.lib.bde_recorded_free(int(number))
 

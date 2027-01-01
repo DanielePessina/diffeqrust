@@ -91,6 +91,7 @@ class CModel(Model):
             by_t.data = 1  # For the solver: f may depend on t, so it has to try.
         self._functions[:3] = [self.f, self.f.by_y, _Function(self, by_t)]
         self._matters[:] = True
+        self._timed = True  # Maybe.
 
     def _handle(self, with_derivatives, with_curves=False, with_jacobian=True, recorded=False):
         missing = [name for name, f in (("jacobian", self.f.by_y), ("by_parameters", self.f.by_p)) if not f.code.address]

@@ -136,8 +136,6 @@ Equations cannot contain `np.interp` or other tables of measured values. [`Model
 ## Future plans
 
 - Releases on PyPI
-- A solver that changes between methods by itself
-- Starts in a steady state
 - Automatic absolute tolerances
 - More of PEtab, the format for fitting problems
 - Tables of measured values in the equations

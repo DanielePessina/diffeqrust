@@ -43,7 +43,7 @@ def check(program, want, names):
     np.testing.assert_allclose(*([float(x) for x in re.findall(number, text)] for text in (out, want)), rtol=1e-3, atol=1e-6)
 
 
-@pytest.mark.parametrize("name", ["getting-started", "methods", "accuracy", "discontinuities", "constraints", "large-models", "many-solves", "derivatives", "fitting", "jax-and-pytorch", "failed-solves"])
+@pytest.mark.parametrize("name", ["getting-started", "methods", "accuracy", "discontinuities", "constraints", "steady-starts", "large-models", "many-solves", "derivatives", "fitting", "jax-and-pytorch", "failed-solves"])
 def test_pages_whose_programs_go_on_from_each_other(name):
     """In order, as a reader would copy them. Those that read a file of the reader are in test_api_page.py."""
     page, names = (DOCS / f"{name}.md").read_text(), {"__name__": "example"}

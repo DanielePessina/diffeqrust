@@ -12,6 +12,7 @@ class Task(NamedTuple):
     named      Which numbers of the state `y0` gives. The others come from the model.
     schedules  For each event in them, its schedule in each solve.
     before     Whether a state saved at an event is the one before it.
+    rest       The runs to rest before the solves: see `steady.Rest`. None: there are none.
     counts     How many times there are to save in each solve, and the last of them is at `t1`. From `Task.of`.
     """
     at: np.ndarray
@@ -24,18 +25,24 @@ class Task(NamedTuple):
     before: bool
     counts: np.ndarray
     t1: np.ndarray
+    rest: object = None
 
     @staticmethod
-    def of(at, t0, p, y0, named, schedules, solver, before=False):
+    def of(at, t0, p, y0, named, schedules, solver, before=False, rest=None):
         counts = at.shape[1] - np.isnan(at).sum(axis=1)
-        return Task(at, t0, p, y0, named, schedules, solver, before, counts, at[np.arange(len(at)), counts - 1])
+        return Task(at, t0, p, y0, named, schedules, solver, before, counts, at[np.arange(len(at)), counts - 1], rest)
+
+    def of_rows(self, rows):
+        """Only these solves, or some of them several times."""
+        each = {name: value[rows] for name, value in self._asdict().items() if isinstance(value, np.ndarray)}
+        return self._replace(schedules={name: [plans[k] for k in rows] for name, plans in self.schedules.items()}, **each)
 
     def repeated(self, times):
         """Every solve so many times: all of them, then all of them again."""
         if times == 1:
             return self
         each = {name: np.concatenate([value] * times) for name, value in self._asdict().items() if isinstance(value, np.ndarray)}
-        return self._replace(schedules={name: plans * times for name, plans in self.schedules.items()}, **each)
+        return self._replace(rest=self.rest and self.rest.repeated(times), schedules={name: plans * times for name, plans in self.schedules.items()}, **each)
 
 
 class Directions(NamedTuple):

@@ -8,6 +8,7 @@ import numpy as np
 from . import schedules
 from .shape import full, inside
 from .solvers import BDF, EXPLICIT, Radau5, checked
+from .steady import Rest, Steady
 from .task import Directions, Task
 
 # For a Jacobian with few solves, each is made several times, with a part of the columns, so that more cores have work. There are at most `JOBS` solves
@@ -32,7 +33,7 @@ class Experiment:
     schedule    As in `Model.solve`, such as its doses.
     parameters  What differs from the usual values: numbers, or the name of an unknown number, which only some experiments may share:
                 `{"weight": 70.0, "ke": "ke_human"}`.
-    start       As in `Model.solve`.
+    start       As in `Model.solve`. `steady(...)` can also name unknown numbers: `steady({"dose": "dose_before"})`.
     t0          When it starts, if that is not `t[0]`.
     name        For `Simulator.index`. Without one, it is the position in the list.
     """
@@ -82,12 +83,13 @@ class Simulator:
         logs = self.names if log10 is True else self._expand(log10, "log10")
         self._log = np.isin(self.names, logs)
         self._find_observed(observe)
-        starts = [(model.shape.rows(e.start), model.shape.named(e.start)) for e in experiments]
+        given = [None if isinstance(e.start, Steady) else e.start for e in experiments]
+        starts = [(model.shape.rows(start), model.shape.named(start)) for start in given]
         if many := [k for k, (y0, _) in enumerate(starts) if len(y0) != 1]:
             raise ValueError(f"experiment {many[0]} has several starts: make an Experiment for each")
         at, t0 = _all_times(experiments)
-        self._task = Task.of(at, t0, self._fixed, np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
-                             schedules.read(model.events, [e.schedule or {} for e in experiments]), checked(solver))
+        self._task = Task.of(at, t0, self._fixed[:, :len(model._parameters)], np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
+                             schedules.read(model.events, [e.schedule or {} for e in experiments]), checked(solver), rest=self._rest)
         solver = self._task.solver.for_all()  # For derivatives.
         self._many = MANY_EXPLICIT if isinstance(solver, EXPLICIT) else MANY_BDF if isinstance(solver, BDF) else MANY
         self._back_solver = _tighter(solver, model.shape) if isinstance(solver, TIGHTER_FOR) else solver
@@ -118,7 +120,7 @@ class Simulator:
         speeds = np.zeros_like(self._fixed)
         solve, place, number = self._entries
         speeds[solve, place] = (self._slopes(x) * self._checked(v, "v"))[number]
-        raw, task = self._solved(x, wanted := self._model._columns(Directions([speeds]), len(speeds)))
+        raw, task = self._solved(x, wanted := self._directions(speeds[None]))
         return self._observed_rows(raw, task, wanted)[1].ravel()
 
     def backward(self, x, w):
@@ -143,8 +145,9 @@ class Simulator:
 
     def _find_unknown(self, experiments, unknown):
         """Fills `names`, the parameters `_fixed` of each experiment, and `_entries`: the solve, the parameter and the number in `x` that belong
-        together."""
+        together. If there are runs to rest, as `_rest` says, those given for them are more parameters, behind those of the solve."""
         model, known = self._model, list(self._model._parameters)
+        self._find_rest(experiments)
         rows, own, allowed = [], [], set(unknown)
         for k, e in enumerate(experiments):
             named = {}
@@ -152,8 +155,10 @@ class Simulator:
             if len(row) != 1:
                 raise ValueError(f"experiment {k} has several values for a parameter: make an Experiment for each")
             rows.append(row[0])
+            if self._rest:
+                self._read_rest(k, e, named, rows)
             given = model._p_shape.named(e.parameters)
-            own.append({place: named.get(place) if given[place] else known[place] for place in range(len(known))})
+            own.append({place: named.get(place) if given[place] else known[place] for place in range(len(known))} | {place: name for place, name in named.items() if place >= len(known)})
             if extra := [n for n in named.values() if n not in allowed]:
                 raise ValueError(f"experiment {k} names {', '.join(map(repr, extra))}, which is not unknown")
         self._fixed = np.array(rows).reshape(len(experiments), -1)
@@ -168,7 +173,29 @@ class Simulator:
         number = {name: j for j, name in enumerate(self.names)}
         entries = [(k, place, number[name]) for k, places in enumerate(own) for place, name in places.items() if name in number]
         self._entries = tuple(np.array(entries, int).reshape(-1, 3).T)
+        self._matters = np.tile(model._matters, 2 if self._rest else 1)
         self._share_columns(len(experiments))
+
+    def _find_rest(self, experiments):
+        """The runs to rest without their parameters, or None."""
+        which, m = [isinstance(e.start, Steady) for e in experiments], len(self._model._parameters)
+        t_max = np.array([e.start.t_max if at_rest else np.nan for e, at_rest in zip(experiments, which)])
+        named = np.zeros((len(experiments), m), bool)
+        self._rest = Rest(np.zeros(named.shape), named, t_max) if any(which) else None
+
+    def _read_rest(self, k, e, named, rows):
+        """Puts the parameters for the run to rest of experiment `k` behind those in `rows`, and the places of unknown ones in `named`."""
+        shape, given = self._model._p_shape, e.start.parameters if isinstance(e.start, Steady) else None
+        more = shape.rows(_numbers(shape, given, shape.size, "", named))
+        if len(more) != 1:
+            raise ValueError(f"experiment {k} has several values for a parameter of its steady start: make an Experiment for each")
+        self._rest.named[k] = shape.named(given)
+        rows[k] = np.append(rows[k], more[0])
+
+    def _directions(self, speeds):
+        """One direction for each of `speeds`, which are solves x parameters with those of the runs to rest."""
+        m = len(self._model._parameters)
+        return self._model._columns(Directions(list(speeds[..., :m]), np.swapaxes(speeds[..., m:], 0, 1) if self._rest else None), speeds.shape[1])
 
     def _share_columns(self, solves):
         """Unknown numbers that never occur in the same experiment share a column of sensitivities."""
@@ -183,12 +210,12 @@ class Simulator:
             used[c] |= own
             self._columns = max(self._columns, c + 1)
         # Those that the solver has to find. The unknown numbers that only `outputs` uses cost it nothing.
-        self._solver_columns = len(np.unique(self._column[number[self._model._matters[place]]]))
+        self._solver_columns = len(np.unique(self._column[number[self._matters[place]]]))
 
     def _split_columns(self, solves):
         """Each solve is made `_parts` times for a Jacobian, with `_width` columns each. `_part` and `_slot` say where that of each unknown number is."""
         _, place, number = self._entries
-        solved = np.unique(self._column[number[self._model._matters[place]]])
+        solved = np.unique(self._column[number[self._matters[place]]])
         rest = np.setdiff1d(np.arange(self._columns), solved)  # Only `outputs` uses these, and they cost the solver nothing: all in the first part.
         blocks = -(-len(solved) // SIDES)
         whole = isinstance(self._task.solver.for_all(), EXPLICIT) or self._model.shape.size < STATES
@@ -226,7 +253,9 @@ class Simulator:
     def _solved(self, x, wanted=None, record=False, parts=1):
         p, (solve, place, number) = self._fixed.copy(), self._entries
         p[solve, place] = self._numbers(x)[number]
-        task = self._task._replace(p=p, solver=self._back_solver if record else self._task.solver).repeated(parts)
+        m = len(self._model._parameters)
+        rest = self._rest and self._rest._replace(values=p[:, m:])
+        task = self._task._replace(p=np.ascontiguousarray(p[:, :m]), rest=rest, solver=self._back_solver if record else self._task.solver).repeated(parts)
         wanted = self._model._everything(task, (), False) if record else wanted or self._model._columns(None, len(p))
         raw = self._model._run(task, wanted, record)
         self._last.errors = [next(filter(None, raw.errors[k::len(p)]), None) for k in range(len(p))]
@@ -237,7 +266,7 @@ class Simulator:
         (solve, place, number), solves, parts = self._entries, len(self._fixed), self._parts
         speeds = np.zeros((self._width, parts * solves, self._fixed.shape[1]))
         speeds[self._slot[number], self._part[number] * solves + solve, place] = self._slopes(x)[number]
-        raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), parts * solves), parts=parts)
+        raw, task = self._solved(x, wanted := self._directions(speeds), parts=parts)
         values, columns = self._observed_rows(raw, task, wanted)
         # Each part has its own steps, so also values of its own. Their mean is nearly as exact as one solve with all columns, and NaN if a part failed.
         rows, names = len(self._solve_of), len(self._observed)
@@ -279,7 +308,9 @@ class Simulator:
         table = np.zeros((*self._filled.shape, n + m))
         for column, place in zip(w.T, self._places):
             table[self._filled, place] += column
-        ((by_p, *_),) = raw.recorded.back(table[None, ..., :n], table[None, ..., n:] if self._places.max() >= n else None)
+        ((by_p, by_start, *_),) = raw.recorded.back(table[None, ..., :n], table[None, ..., n:] if self._places.max() >= n else None)
+        if self._rest:
+            by_p = np.concatenate([by_p, by_start], axis=1)
         solve, place, number = self._entries
         return np.bincount(number, by_p[solve, place], len(self.names)) * self._slopes(x)
 

@@ -27,6 +27,7 @@ class PlainModel(Model):
         self.shape, self._p_shape = Shape(self._start), Shape({}, "parameter")
         self._states, self._parameters, self._usual = positions(self.shape), {}, np.empty((1, 0))
         self._y = list(self._states)  # No integrals.
+        self._matters, self._timed = np.empty(0, bool), True  # Maybe.
         self.outputs, self.balanced, self.delays = None, {}, {}
         self.events = _checked_events(events)
         for name, event in self.events.items():
@@ -54,7 +55,7 @@ class PlainModel(Model):
     def _delay(self, name, p):
         return np.full(len(p), self.events[name].delay or 0.0)
 
-    def _run(self, task, wanted, record=False):
+    def _run_once(self, task, wanted, record=False):
         if record:
             raise ValueError("a model from a function has no derivatives: write it as Model(rhs, start, parameters)")
         first = np.where(task.named, task.y0, self._start.ravel())

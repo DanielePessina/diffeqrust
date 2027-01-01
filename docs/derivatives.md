@@ -83,7 +83,7 @@ by k2: 130293.80675023931
 by the two pours: [-164.85766583 -138.14740231]
 ```
 
-- `g.parameters`, `g.start` and `g.schedule` have the derivatives by each parameter, each start value, and the times and amounts in the schedule. `g.schedule.pour` has the same rows as the schedule: a time and an amount.
+- `g.parameters`, `g.start` and `g.schedule` have the derivatives by each parameter, each start value, and the times and amounts in the schedule. `g.schedule.pour` has the same rows as the schedule: a time and an amount. With a [start at rest](steady-starts.md), `g.start` is by the parameters given to `steady`.
 - If your number uses outputs, write `r.backward(outputs={"signal": off})`.
 - `record` needs memory for every step, and the solve takes longer, as its steps have to [suit the derivatives too](sensitivities.md#the-steps-of-a-recorded-solve). `check_gradient=False` leaves that out: [when you can](fitting.md#without-the-gradient-check). It works in `solve_many` as well.
 

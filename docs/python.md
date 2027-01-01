@@ -40,7 +40,7 @@ The package calls these functions once, with symbols, derives exact derivatives,
 | Argument | |
 |---|---|
 | `t` | the times to save. The solve starts at the first one, unless `t0` says otherwise |
-| `parameters`, `start` | values that differ from the usual ones, by name |
+| `parameters`, `start` | values that differ from the usual ones, by name. Or `start=steady({...}, t_max=1e6)`: [Start at rest](steady-starts.md) |
 | `t0` | when it starts, if that is before the first saved time |
 | `schedule` | for each event without `when`, its times and amounts: [Events and discontinuities](discontinuities.md) |
 | `solver` | the method with its tolerances: [The solver](#the-solver) |
