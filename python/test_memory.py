@@ -33,7 +33,7 @@ MODELS = {"formulas": small, "loops": ring, "written out": lambda: Model(*networ
 def made(monkeypatch):
     """One entry for each function that was compiled."""
     made, compiled = [], functions.Machine.__init__
-    monkeypatch.setattr(functions.Machine, "__init__", lambda self, *given: made.append(1) or compiled(self, *given))
+    monkeypatch.setattr(functions.Machine, "__init__", lambda self, *given, **more: made.append(1) or compiled(self, *given, **more))
     compiled_formulas = functions.Machine.of_formulas
     monkeypatch.setattr(formulas.Machine, "of_formulas", lambda *given: made.append(1) or compiled_formulas(*given))
     return made
