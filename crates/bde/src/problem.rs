@@ -24,6 +24,10 @@ impl Pattern {
     pub fn empty(columns: usize) -> Pattern {
         Pattern { starts: vec![0; columns + 1], rows: vec![] }
     }
+    /// The columns from this one on have no entries, such as those of the times and amounts of doses in df/dp.
+    pub(crate) fn filled(&self) -> usize {
+        self.starts.partition_point(|&start| start < self.rows.len())
+    }
     /// Which entries belong to column `j`.
     #[inline(always)]
     pub(crate) fn column(&self, j: usize) -> std::ops::Range<usize> {
@@ -180,6 +184,11 @@ pub trait Problem {
     fn stop_slope(&mut self, t: f64, out: &mut [f64]) {}
     /// As `after_event`, before `on_stop(t, y)`.
     fn after_stop(&mut self, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {}
+    /// The same for the one column of a recorded solve, along which the parameters move at the speeds `by`. False: the solver asks `after_stop`, which takes
+    /// far longer if there are many parameters.
+    fn after_stop_along(&mut self, t: f64, y: &[f64], by: &[f64], shift: f64, column: &mut [f64]) -> bool {
+        false
+    }
 
     // For the way back, see tape.rs.
 

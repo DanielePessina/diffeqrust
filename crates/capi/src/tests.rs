@@ -117,24 +117,24 @@ fn an_array_at_a_wrong_address_is_a_trap() {
 
 // A prepared model with one state and one parameter: x is t, y, p, and the amount of a jump.
 
-unsafe extern "C" fn rate(out: *mut f64, x: *const f64, _: *mut c_void) {
+pub(crate) unsafe extern "C" fn rate(out: *mut f64, x: *const f64, _: *mut c_void) {
     // SAFETY: `x` has four numbers, and `out` one.
     unsafe { *out = -*x.add(2) * *x.add(1) };
 }
-unsafe extern "C" fn minus_p(out: *mut f64, x: *const f64, _: *mut c_void) {
+pub(crate) unsafe extern "C" fn minus_p(out: *mut f64, x: *const f64, _: *mut c_void) {
     // SAFETY: the same.
     unsafe { *out = -*x.add(2) };
 }
-unsafe extern "C" fn minus_y(out: *mut f64, x: *const f64, _: *mut c_void) {
+pub(crate) unsafe extern "C" fn minus_y(out: *mut f64, x: *const f64, _: *mut c_void) {
     // SAFETY: the same.
     unsafe { *out = -*x.add(1) };
 }
 /// The state after a jump.
-unsafe extern "C" fn more(out: *mut f64, x: *const f64, _: *mut c_void) {
+pub(crate) unsafe extern "C" fn more(out: *mut f64, x: *const f64, _: *mut c_void) {
     // SAFETY: the same.
     unsafe { *out = *x.add(1) + *x.add(3) };
 }
-unsafe extern "C" fn one(out: *mut f64, _: *const f64, _: *mut c_void) {
+pub(crate) unsafe extern "C" fn one(out: *mut f64, _: *const f64, _: *mut c_void) {
     // SAFETY: the same.
     unsafe { *out = 1.0 };
 }
@@ -144,12 +144,12 @@ unsafe extern "C" fn zero(out: *mut f64, _: *const f64, _: *mut c_void) {
 }
 
 /// The address of each function, and 0 for its data. As Python gives them.
-fn addresses(functions: &[Option<Packed>]) -> Vec<usize> {
+pub(crate) fn addresses(functions: &[Option<Packed>]) -> Vec<usize> {
     functions.iter().flat_map(|f| [f.map_or(0, |f| f as usize), 0]).collect()
 }
 
 /// `y' = -p y` with one jump, which adds its amount.
-fn decaying() -> u64 {
+pub(crate) fn decaying() -> u64 {
     let functions = addresses(&[Some(rate), Some(minus_p), None, None, Some(more)]);
     let (starts, rows) = ([0, 1], [0]);
     // SAFETY: every length is that of its array.

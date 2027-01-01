@@ -14,6 +14,7 @@ The state array gets one column for each parameter behind it: first the `n` stat
 | `event_slope` | dg/dt, dg/dy, dg/dp of an event function | if there are events |
 | `after_event`, `after_stop` | how the columns change when the state jumps | if it does |
 | `stop_slope` | the derivatives of the time of a dose | if that depends on a parameter |
+| `after_stop_along` | the same as `after_stop`, for the one column of a recorded solve | never; it saves time if there are many doses |
 | `curve`, `curve_pattern`, `curve_by_parameters`, `curve_parameter_pattern` | second derivatives | for the Rosenbrock methods |
 | `time_slope` | df/dt, exact | for the Rosenbrock methods, if `f` depends on the time |
 

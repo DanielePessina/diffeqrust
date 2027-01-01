@@ -95,9 +95,13 @@ pub struct Tape {
     /// For Rosenbrock methods: second derivatives at each stage, or what is needed to compute them.
     pub(crate) curves: Curves,
     /// For each event or stop: the state before it, its rate before it, and that after it. And the derivatives of the event function by
-    /// the time, the states and the parameters, or those of the time of the stop by the parameters.
+    /// the time and the states, which are zeros for a stop.
     pub(crate) around: Vec<f64>,
     pub(crate) moves: Vec<f64>,
+    /// The derivatives of the event function, or of the time of the stop, by the parameters: only those that are not zero, as each dose has a
+    /// parameter for its time. Those of instant `i` end at `late_ends[i]`.
+    pub(crate) late: Vec<(usize, f64)>,
+    pub(crate) late_ends: Vec<usize>,
     pub(crate) instants: usize,
     pub(crate) stops: usize,
     /// For each saved state, the note that it belongs to. One more than there are: after all of them.
@@ -133,6 +137,8 @@ impl Tape {
             curves: Curves::default(),
             around: vec![],
             moves: vec![],
+            late: vec![],
+            late_ends: vec![],
             instants: 0,
             stops: 0,
             place: vec![],
@@ -155,6 +161,8 @@ impl Tape {
             + self.curves.k.len()
             + self.around.len()
             + self.moves.len()
+            + 2 * self.late.len()
+            + self.late_ends.len()
     }
 
     /// Forgets the solve before. The new one starts at `t`.
@@ -284,7 +292,18 @@ impl Tape {
         }
         self.around.extend_from_slice(y);
         self.around.extend_from_slice(&f);
-        self.moves.extend_from_slice(&g);
+        self.moves.extend_from_slice(&g[..1 + self.n]);
+        self.keep_late(&g[1 + self.n..]);
+    }
+
+    fn keep_late(&mut self, slope: &[f64]) {
+        self.late.extend(slope.iter().copied().enumerate().filter(|&(_, v)| v != 0.0));
+        self.late_ends.push(self.late.len());
+    }
+
+    /// The place in `late` of what belongs to instant `at`.
+    fn late_at(&self, at: usize) -> std::ops::Range<usize> {
+        at.checked_sub(1).map_or(0, |before| self.late_ends[before])..self.late_ends[at]
     }
 
     /// Before the next answer to a stop. Returns whether its time moves with a parameter.
@@ -295,14 +314,14 @@ impl Tape {
         self.note(What::Stop(self.stops), t, self.instants);
         self.stops += 1;
         let f = r.at(p, t, y);
+        let mut slope = vec![0.0; self.m];
+        p.stop_slope(t, &mut slope);
+        self.keep_late(&slope);
         // As long as for an event, so that every instant has its place.
-        let row = self.moves.len();
-        self.moves.resize(row + 1 + self.n + self.m, 0.0);
-        let slope = &mut self.moves[row + 1 + self.n..];
-        p.stop_slope(t, slope);
+        self.moves.resize(self.moves.len() + 1 + self.n, 0.0);
         self.around.extend_from_slice(y);
         self.around.extend_from_slice(&f);
-        slope.iter().any(|&v| v != 0.0)
+        !self.late_at(self.instants).is_empty()
     }
 
     /// After the answer: the rate with the equations that hold now.
@@ -325,11 +344,9 @@ impl Tape {
                 What::Step => return true,
                 What::Event(_) => return false,
                 What::Stop(_) => {
-                    let row = (1 + self.n + self.m) * s.at;
-                    for v in &mut self.moves[row + 1 + self.n..row + 1 + self.n + self.m] {
-                        if *v != 0.0 {
-                            *v = f64::NAN;
-                        }
+                    let own = self.late_at(s.at);
+                    for (_, v) in &mut self.late[own] {
+                        *v = f64::NAN;
                     }
                 }
                 What::Start | What::Settle => {}
@@ -702,7 +719,7 @@ impl Tape {
 
 /// `gradient += by (df/dp)' x`.
 pub(crate) fn times_by_p(pattern: &Pattern, by_p: &[f64], by: f64, x: &[f64], gradient: &mut [f64]) {
-    times_jac(pattern, by_p, by, x, gradient);
+    times_jac(pattern, by_p, by, x, &mut gradient[..pattern.filled()]);
 }
 
 /// `out += by J' x`.
@@ -832,36 +849,37 @@ impl Tape {
             return;
         }
         let at = &self.around[3 * n * s.at..3 * n * (s.at + 1)];
-        let moves = &self.moves[(1 + n + self.m) * s.at..(1 + n + self.m) * (s.at + 1)];
+        let moves = &self.moves[(1 + n) * s.at..(1 + n) * (s.at + 1)];
+        let late = &self.late[self.late_at(s.at)];
         // What the number gains if the instant is later: it goes on with the rate before instead of that after.
         let mut later = 0.0;
         for i in 0..n {
             later -= state[i] * at[2 * n + i];
         }
         // Through the change of the state.
-        let mut more = vec![0.0; self.m];
         later += match s.what {
-            What::Event(i) => p.back_event(i, s.t, &at[..n], state, &mut more),
-            What::Stop(i) => p.back_stop(i, s.t, &at[..n], state, &mut more),
+            What::Event(i) => p.back_event(i, s.t, &at[..n], state, gradient),
+            What::Stop(i) => p.back_stop(i, s.t, &at[..n], state, gradient),
             _ => 0.0,
         };
         for i in 0..n {
             later += state[i] * at[n + i];
         }
-        for (v, more) in gradient.iter_mut().zip(&more) {
-            *v += more;
-        }
         // The instant moves with the parameters, and that of an event with the state too.
         if matches!(s.what, What::Stop(_)) {
-            for j in 0..self.m {
-                gradient[j] += later * moves[1 + n + j];
+            for &(j, v) in late {
+                gradient[j] += later * v;
             }
         } else if later != 0.0 {
             for i in 0..n {
                 state[i] -= later / moves[0] * moves[1 + i];
             }
-            for j in 0..self.m {
-                gradient[j] -= later / moves[0] * moves[1 + n + j];
+            for &(j, v) in late {
+                gradient[j] -= later / moves[0] * v;
+            }
+            // The time of the event has no derivative.
+            if moves[0].is_nan() {
+                gradient.fill(f64::NAN);
             }
         }
     }

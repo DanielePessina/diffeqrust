@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: gradients of solves with many doses
+
+Trials on an M1 Pro, one thread, `rtol=1e-6`, the best of 15. The model has two states and 800 doses in one solve, so 1,602 derivatives: each dose has one for its time and one for its amount.
+
+| Decision | | Why |
+|---|---|---|
+| The column of a recorded solve goes through a dose in one call of the model: `Problem::after_stop_along` | | the model got a column for every derivative at every dose, all but one of them zeros. The time grew with the square of the doses. Solve and gradient take 20 instead of 122 ms with BDF, and 13 instead of 128 ms with Tsit5. The steps are the same |
+| The tape keeps only those derivatives of the time of an event or a dose that are not zero | | for 800 doses these were 1.3 million numbers, nearly all zeros |
+| Loops over the columns of df/dp end at the last one with entries: `Pattern::filled` | | the times and amounts of doses have none, and they come last |
+
 ## 1 January 2027: the column of a recorded solve
 
 Trials on an M1 Pro, one thread, `rtol=1e-6`, before and after in turn, the best of many.

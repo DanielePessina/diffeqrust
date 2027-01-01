@@ -612,7 +612,7 @@ impl Instant {
         }
         // Move the columns along, then through the change of the state.
         k.move_by(1.0, columns);
-        r.along.through(&k.shift, &mut columns[..n * m], |shift, columns| p.after_stop(t, state, shift, columns));
+        r.along.through_stop(p, t, state, &k.shift, &mut columns[..n * m]);
         k
     }
 
