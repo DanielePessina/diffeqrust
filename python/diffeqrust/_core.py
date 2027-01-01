@@ -12,18 +12,20 @@ import numpy as np
 def _array(dtype):
     """An array argument: its address and its length. `np.ctypeslib.ndpointer` checks the same, but takes much longer, and a small solve is over
     in 50 microseconds."""
-    dtype = np.dtype(dtype)
+    dtype, byref, one = np.dtype(dtype), ctypes.byref, ctypes.c_char
 
     class Array:
         @staticmethod
         def from_param(a):
-            if not isinstance(a, np.ndarray) or a.dtype != dtype or not a.flags.c_contiguous:
-                raise TypeError(f"the library needs an array of {dtype} without gaps")
-            if not a.size:
-                return None
-            if a.flags.writeable:  # The quick way: a fifth of the time.
-                return ctypes.byref(ctypes.c_char.from_buffer(a))
-            return ctypes.c_void_p(a.__array_interface__["data"][0])
+            if isinstance(a, np.ndarray) and a.dtype == dtype:
+                if not a.size:
+                    return None
+                try:  # The quick way: a third of the time. It refuses arrays with gaps, and those that nobody may write to.
+                    return byref(one.from_buffer(a))
+                except (TypeError, ValueError):
+                    if a.flags.c_contiguous:
+                        return ctypes.c_void_p(a.__array_interface__["data"][0])
+            raise TypeError(f"the library needs an array of {dtype} without gaps")
 
     return [Array, ctypes.c_size_t]
 
@@ -32,11 +34,24 @@ def _library():
     own = Path(__file__).parent / ("libbde.dylib" if sys.platform == "darwin" else "libbde.so")
     path = Path(os.environ.get("DIFFEQRUST_LIBRARY") or own)
     try:
-        return ctypes.CDLL(str(path))
+        library = ctypes.CDLL(str(path))
     except OSError as e:
         why = f"{path.name} does not run here" if path.exists() else f"this copy has no {path.name}"
         raise ImportError(f"diffeqrust has no solver for this system ({sys.platform}, {platform.machine()}): {why}. "
                           "It supports macOS 15 or later on Apple silicon, and Linux if built there") from e
+    if library.bde_needs_v3() and (missing := _missing(Path("/proc/cpuinfo"))):
+        raise ImportError(f"diffeqrust was built for a newer processor: this one has no {', '.join(missing)}. Install it again on this computer, without the "
+                          "cache (uv sync --reinstall-package diffeqrust --no-cache), or with RUSTFLAGS=\"-C target-cpu=x86-64\" for one library that runs on all")
+    return library
+
+
+def _missing(info):
+    """Which instructions of x86-64-v3 the processor does not have, by the file where Linux lists them. Without them, the first solve would end Python."""
+    try:
+        flags = next((line for line in info.read_text().splitlines() if line.startswith("flags")), None)
+    except OSError:
+        return []
+    return [] if flags is None else [name for name in ("avx2", "fma", "bmi1", "bmi2", "f16c", "abm", "movbe") if name not in flags.split()]
 
 
 lib = _library()
@@ -58,6 +73,7 @@ lib.bde_model_new.restype = ctypes.c_uint64
 lib.bde_model_free.argtypes = [ctypes.c_uint64]
 lib.bde_model_slopes.argtypes = [ctypes.c_uint64, ctypes.c_uint64, *_array(np.uint64), *_array(np.uint64), *_array(np.uint64)]  # handle, parameters, functions, starts, rows
 lib.bde_model_slopes.restype = None
+lib.bde_model_event_reads.argtypes, lib.bde_model_event_reads.restype = [ctypes.c_uint64, *_array(np.uint64), *_array(np.uint64)], None  # handle, starts, rows
 lib.bde_model_curves.argtypes, lib.bde_model_curves.restype = lib.bde_model_slopes.argtypes, None
 _floats, _numbers = _array(np.float64), _array(np.uint64)
 lib.bde_model_solve.argtypes = [

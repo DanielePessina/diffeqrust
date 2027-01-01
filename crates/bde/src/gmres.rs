@@ -7,15 +7,27 @@
 //!
 //! The space is the same for `J` as for `I - c J`, so it is built from `J` alone. And `J` is only ever multiplied, so a difference of two `f` can
 //! stand for a product, and then nobody has to make `J`: see `Near`.
+//!
+//! The directions are in single precision: they take most of the memory, and reading them takes much of the time. The solution stays as good as
+//! asked, as everything it is judged by is in double precision: N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and
+//! Distributed Systems 33 (2022), 1027.
 
 use super::*;
 
 /// The most directions. A system that needs more is a failure: the caller has something better to do than to restart.
 pub(crate) const DIRECTIONS: usize = 30;
 
+/// A round goes on until this part of its right side is left, and not further. Single precision has seven digits, and the closer the solution, the
+/// less perpendicular the directions.
+const DEEPEST: f64 = 1e-5;
+
+/// If less than this part of a product is new, most of the new direction is rounding, and not perpendicular to the others. Then what lies along them is
+/// taken away once more: J. W. Daniel, W. B. Gragg, L. Kaufman and G. W. Stewart, Mathematics of Computation 30 (1976), 772.
+const AGAIN: f64 = 0.1;
+
 /// `J` by rows, which makes a product faster than by columns.
 #[derive(Clone, Default)]
-struct ByRows {
+pub(crate) struct ByRows {
     starts: Vec<usize>,
     columns: Vec<u32>,
     values: Vec<f64>,
@@ -48,6 +60,33 @@ impl ByRows {
         let mut runs: Vec<usize> = (0..n).filter(|&i| i == 0 || starts[i + 1] - starts[i] != starts[i] - starts[i - 1]).collect();
         runs.push(n);
         ByRows { starts, columns, values: vec![0.0; from.len()], from, runs }
+    }
+
+    /// Takes over the Jacobian in `l`.
+    pub(crate) fn renew(&mut self, l: &Linear) {
+        if self.starts.len() != l.n + 1 || self.from.len() != l.jac.len() {
+            *self = ByRows::new(l.n, &l.model);
+        }
+        for (v, &e) in self.values.iter_mut().zip(&self.from) {
+            *v = l.jac[e as usize];
+        }
+    }
+
+    /// `out = J x` for `4 Q` columns side by side. Each row is summed up in registers.
+    pub(crate) fn times_many<const Q: usize>(&self, x: &[lu::Row<Q>], out: &mut [[[f64; 4]; Q]]) {
+        for (ends, out) in self.starts.windows(2).zip(out) {
+            let row = ends[0]..ends[1];
+            let mut sums = [F64x4::splat(0.0); Q];
+            for (&j, &v) in self.columns[row.clone()].iter().zip(&self.values[row]) {
+                let (v, x) = (F64x4::splat(v), &x[j as usize]);
+                for q in 0..Q {
+                    sums[q] = F64x4::fma(v, x[q], sums[q]);
+                }
+            }
+            for (sum, out) in sums.iter().zip(out) {
+                sum.write(out);
+            }
+        }
     }
 
     /// `out = J x`, each row multiplied by its number in `by`.
@@ -159,12 +198,12 @@ pub(crate) struct Near<'a, P> {
 
 impl<P: Problem> Near<'_, P> {
     /// `out = J x`, each number multiplied by its own in `by`. `x` is a direction of GMRES, with length 1 in units of the allowed error.
-    fn times(&mut self, x: &[f64], by: &[f64], room: &mut [f64], out: &mut [f64]) {
+    fn times(&mut self, x: impl Iterator<Item = f64>, by: &[f64], room: &mut [f64], out: &mut [f64]) {
         // So far that the root mean square of the change is the allowed error: `f` is nearly straight there, and rounding does not show yet.
-        let s = (x.len() as f64).sqrt();
+        let s = (by.len() as f64).sqrt();
         let write = |moved: &mut [f64]| {
             for ((moved, y), x) in moved.iter_mut().zip(self.y).zip(x) {
-                *moved = s.mul_add(*x, *y);
+                *moved = s.mul_add(x, *y);
             }
         };
         self.p.rhs_of(self.t, room, write, out);
@@ -181,8 +220,10 @@ pub(crate) struct Gmres {
     /// The Jacobian, in one of these.
     jac: ByRows,
     full: Vec<f64>,
-    /// The directions, one state after another. They have length 1 and are perpendicular.
-    v: Vec<f64>,
+    /// The directions, one state after another. They are perpendicular, and have the lengths that they were made with.
+    v: Vec<f32>,
+    /// What is still to be solved, in units of the allowed error.
+    right: Vec<f64>,
     x: Vec<f64>,
     product: Vec<f64>,
     room: Vec<f64>,
@@ -198,7 +239,7 @@ impl Gmres {
     pub(crate) fn fit(&mut self, n: usize) {
         if self.x.len() != n {
             self.v = vec![0.0; (DIRECTIONS + 1) * n];
-            for part in [&mut self.x, &mut self.product, &mut self.room, &mut self.allowed] {
+            for part in [&mut self.right, &mut self.x, &mut self.product, &mut self.room, &mut self.allowed] {
                 *part = vec![0.0; n];
             }
         }
@@ -211,67 +252,139 @@ impl Gmres {
             self.full.extend_from_slice(&l.jac);
             return;
         }
-        if self.jac.starts.len() != l.n + 1 || self.jac.from.len() != l.jac.len() {
-            self.jac = ByRows::new(l.n, &l.model);
-        }
-        for (v, &e) in self.jac.values.iter_mut().zip(&self.jac.from) {
-            *v = l.jac[e as usize];
-        }
+        self.jac.renew(l);
     }
 
     /// Solves `(I / c - J) x = b` in place, until what is left of the right side of `(I - c J) x = c b` is below `enough`. That is measured as the error
     /// of a step is: the root mean square, with each number multiplied by the one in `per`. False if it takes too many directions.
     /// The products are by the Jacobian of `renew`, or with `near` by differences.
+    ///
+    /// Nearly always one round of directions does it. Where single precision may not be as good as asked, what is left is computed in double
+    /// precision, and is the right side of another round.
     pub(crate) fn solve<P: Problem>(&mut self, mut near: Option<Near<'_, P>>, c: f64, b: &mut [f64], per: &[f64], enough: f64) -> bool {
-        let n = b.len();
-        let enough = enough * (n as f64).sqrt();
-        // The first direction is the right side, in units of the allowed error.
-        for i in 0..n {
-            self.v[i] = c * per[i] * b[i];
+        let enough = enough * (b.len() as f64).sqrt();
+        for (i, b) in b.iter_mut().enumerate() {
+            self.right[i] = c * per[i] * *b;
             self.allowed[i] = 1.0 / per[i];
+            *b = 0.0;
         }
-        let size = length(&self.v[..n]);
-        if size == 0.0 || !size.is_finite() {
-            b.fill(0.0);
-            return size == 0.0;
+        let mut size = length(&self.right);
+        while size > 0.0 && size.is_finite() {
+            let Some(left) = self.round(&mut near, c, per, size, enough) else { return false };
+            for ((b, x), allowed) in b.iter_mut().zip(&self.x).zip(&self.allowed) {
+                *b += x * allowed;
+            }
+            if left <= enough {
+                return true;
+            }
+            let before = size;
+            size = self.what_is_left(&mut near, c, per);
+            if size <= enough {
+                return true;
+            }
+            if size > 0.5 * before {
+                return false;
+            }
         }
-        stretch(&mut self.v[..n], 1.0 / size);
+        size == 0.0
+    }
+
+    /// Puts the best sum of new directions for the right side `right`, which has the length `size`, in `x`. Returns how much may be left of the right
+    /// side, with the rounding of single precision. None if it takes too many directions.
+    fn round<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, c: f64, per: &[f64], size: f64, enough: f64) -> Option<f64> {
+        for (v, right) in self.v.iter_mut().zip(&self.right) {
+            *v = (right / size) as f32;
+        }
+        let aim = enough.max(DEEPEST * size);
         let mut small = Small::new(size);
-        let mut good = false;
-        while !good && small.count < DIRECTIONS {
+        // One over the length of each direction, and the length of its product.
+        let mut by = [1.0; DIRECTIONS + 1];
+        let mut long = [0.0; DIRECTIONS];
+        while small.left() > aim || small.count == 0 {
             let k = small.count;
-            // The next direction: the product by J of the last one, without what lies along the others.
-            for i in 0..n {
-                self.x[i] = self.v[k * n + i] * self.allowed[i];
+            if k == DIRECTIONS {
+                return None;
             }
-            match &mut near {
-                Some(near) => near.times(&self.x, per, &mut self.room, &mut self.product),
-                None if self.full.is_empty() => self.jac.times(&self.x, per, &mut self.product),
-                None => full_times(&self.full, &self.x, per, &mut self.product),
+            let along = self.next_direction(near, c, per, &by[..=k]);
+            long[k] = along.iter().map(|a| a * a).sum::<f64>().sqrt();
+            if !long[k].is_finite() {
+                return None;
             }
-            self.products += 1;
-            self.pairs += k + 1;
-            let mut along = [0.0; DIRECTIONS + 1];
-            dots(&self.v, &self.product, &mut along[..=k]);
-            let back = along.map(|a| -a);
-            let (old, new) = self.v.split_at_mut((k + 1) * n);
-            sum_up(&mut new[..n], &self.product, old, &back[..=k]);
-            let left = length(&new[..n]);
-            along[k + 1] = left;
-            good = small.add(c, &along) <= enough;
-            // If nothing new is left, the solution is exact, and `good`. If it is no number, more directions do not help.
-            if left == 0.0 || !left.is_finite() {
+            small.add(&along);
+            // If nothing new is left, the solution is exact.
+            if along[k + 1] == 0.0 {
                 break;
             }
-            stretch(&mut new[..n], 1.0 / left);
+            by[k + 1] = 1.0 / along[k + 1];
         }
-        // The best sum of the directions, back in the units of the state.
+        let much = small.solve();
         self.x.fill(0.0);
-        sum_up(b, &self.x, &self.v, &small.solve()[..small.count]);
-        for i in 0..n {
-            b[i] *= self.allowed[i];
+        let scaled: [f64; DIRECTIONS + 1] = std::array::from_fn(|j| much[j] * by[j]);
+        add_directions(&mut self.x, &self.v, &scaled[..small.count]);
+        let rounding: f64 = (0..small.count).map(|j| much[j].abs() * (1.0 + long[j])).sum();
+        Some(small.left() + f64::from(f32::EPSILON) * rounding)
+    }
+
+    /// Makes one more direction: the product by `c J` of the last one, without what lies along the others. Returns how much lies along each, and
+    /// the length of the new one. `by` is one over the length of each.
+    fn next_direction<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, c: f64, per: &[f64], by: &[f64]) -> [f64; DIRECTIONS + 1] {
+        let (n, k) = (per.len(), by.len() - 1);
+        let last = self.v[k * n..][..n].iter().zip(&self.allowed).map(|(v, allowed)| f64::from(*v) * by[k] * allowed);
+        if let Some(near) = near {
+            self.products += 1;
+            near.times(last, per, &mut self.room, &mut self.product);
+        } else {
+            for (x, last) in self.x.iter_mut().zip(last) {
+                *x = last;
+            }
+            self.multiply(near, per);
         }
-        good
+        let mut along = [0.0; DIRECTIONS + 1];
+        let (old, new) = self.v.split_at_mut((k + 1) * n);
+        let new = &mut new[..n];
+        for c in [c, 1.0] {
+            self.pairs += k + 1;
+            let (mut more, mut back) = ([0.0; DIRECTIONS + 1], [0.0; DIRECTIONS + 1]);
+            dots(old, &self.product, c, &mut more[..=k]);
+            for j in 0..=k {
+                more[j] *= by[j];
+                along[j] += more[j];
+                back[j] = (-more[j] * by[j]) as f32;
+            }
+            along[k + 1] = without(new, &self.product, c, old, &back[..=k]);
+            if along[k + 1] >= AGAIN * length(&along[..=k]) {
+                break;
+            }
+            for (product, new) in self.product.iter_mut().zip(&*new) {
+                *product = f64::from(*new);
+            }
+        }
+        along
+    }
+
+    /// `product = J x`, each number multiplied by its own in `per`.
+    fn multiply<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, per: &[f64]) {
+        self.products += 1;
+        match near {
+            Some(near) => near.times(self.x.iter().copied(), per, &mut self.room, &mut self.product),
+            None if self.full.is_empty() => self.jac.times(&self.x, per, &mut self.product),
+            None => full_times(&self.full, &self.x, per, &mut self.product),
+        }
+    }
+
+    /// Takes `(I - c J) x` from the right side, in double precision. Returns the length of what is left.
+    fn what_is_left<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, c: f64, per: &[f64]) -> f64 {
+        // As long as a direction, which is what a product by differences expects.
+        let long = length(&self.x);
+        for ((right, x), allowed) in self.right.iter_mut().zip(&mut self.x).zip(&self.allowed) {
+            *right -= *x;
+            *x *= allowed / long;
+        }
+        self.multiply(near, per);
+        for (right, product) in self.right.iter_mut().zip(&self.product) {
+            *right += c * long * product;
+        }
+        length(&self.right)
     }
 }
 
@@ -292,11 +405,11 @@ impl Small {
         Small { count: 0, r: [[0.0; DIRECTIONS + 1]; DIRECTIONS], turns: [(1.0, 0.0); DIRECTIONS], side }
     }
 
-    /// Adds a direction whose product by `J` lies `along` the directions. Returns what is left of the right side.
-    fn add(&mut self, c: f64, along: &[f64; DIRECTIONS + 1]) -> f64 {
+    /// Adds a direction whose product by `c J` lies `along` the directions.
+    fn add(&mut self, along: &[f64; DIRECTIONS + 1]) {
         let k = self.count;
         // The column of I - c J.
-        let mut r = along.map(|a| -c * a);
+        let mut r = along.map(|a| -a);
         r[k] += 1.0;
         for (i, &(cos, sin)) in self.turns[..k].iter().enumerate() {
             (r[i], r[i + 1]) = (cos * r[i] + sin * r[i + 1], cos * r[i + 1] - sin * r[i]);
@@ -309,9 +422,9 @@ impl Small {
         self.r[k] = r;
         (self.side[k], self.side[k + 1]) = (cos * self.side[k], -sin * self.side[k]);
         self.count += 1;
-        self.left()
     }
 
+    /// What is left of the right side.
     fn left(&self) -> f64 {
         self.side[self.count].abs()
     }
@@ -330,37 +443,83 @@ impl Small {
 }
 
 fn length(x: &[f64]) -> f64 {
-    let mut square = [0.0];
-    dots(x, x, &mut square);
-    square[0].sqrt()
-}
-
-fn stretch(x: &mut [f64], by: f64) {
-    for v in x {
-        *v *= by;
+    let mut sums = [0.0; WIDE];
+    let (parts, rest) = x.as_chunks::<WIDE>();
+    for x in parts {
+        for l in 0..WIDE {
+            sums[l] = x[l].mul_add(x[l], sums[l]);
+        }
     }
+    (sums.iter().sum::<f64>() + rest.iter().map(|v| v * v).sum::<f64>()).sqrt()
 }
 
-/// Puts the product of `x` and each state in `k` in `out`, in one pass.
-fn dots(k: &[f64], x: &[f64], out: &mut [f64]) {
+/// So many numbers at once in the loops below, which keeps the processor busy.
+const WIDE: usize = 32;
+
+/// `WIDE` numbers of the product, times `c`, in single precision.
+#[inline(always)]
+fn thin(product: &[f64], c: f64) -> [f32; WIDE] {
+    let product: &[f64; WIDE] = product.try_into().unwrap();
+    product.map(|v| (c * v) as f32)
+}
+
+/// Puts the products of `c x` and each direction in `v` in `out`, in one pass.
+fn dots(v: &[f32], x: &[f64], c: f64, out: &mut [f64]) {
     let n = x.len();
-    let mut sums = [[F64x4::splat(0.0); 4]; DIRECTIONS + 1];
-    let whole = n - n % 16;
-    for i in (0..whole).step_by(16) {
-        let part = &x[i..i + 16];
-        let x4: [F64x4; 4] = std::array::from_fn(|l| F64x4::load(part, 4 * l));
+    let mut sums = [[0.0f32; WIDE]; DIRECTIONS + 1];
+    let whole = n - n % WIDE;
+    for i in (0..whole).step_by(WIDE) {
+        let x = thin(&x[i..i + WIDE], c);
         for (j, sums) in sums[..out.len()].iter_mut().enumerate() {
-            let kj = &k[j * n + i..j * n + i + 16];
-            for (l, sum) in sums.iter_mut().enumerate() {
-                *sum = F64x4::fma(F64x4::load(kj, 4 * l), x4[l], *sum);
+            let v: &[f32; WIDE] = v[j * n + i..j * n + i + WIDE].try_into().unwrap();
+            for l in 0..WIDE {
+                sums[l] = v[l].mul_add(x[l], sums[l]);
             }
         }
     }
     for (j, out) in out.iter_mut().enumerate() {
-        let [a, b, c, d] = sums[j];
-        *out = ((a + b) + (c + d)).sum();
+        *out = sums[j].iter().map(|&s| f64::from(s)).sum();
         for i in whole..n {
-            *out += k[j * n + i] * x[i];
+            *out += f64::from(v[j * n + i]) * c * x[i];
+        }
+    }
+}
+
+/// `out = c x + sum_j by_j v_j`. Returns its length.
+fn without(out: &mut [f32], x: &[f64], c: f64, v: &[f32], by: &[f32]) -> f64 {
+    let n = x.len();
+    let mut squares = [0.0f32; WIDE];
+    let whole = n - n % WIDE;
+    for i in (0..whole).step_by(WIDE) {
+        let mut a = thin(&x[i..i + WIDE], c);
+        for (j, by) in by.iter().enumerate() {
+            let v: &[f32; WIDE] = v[j * n + i..j * n + i + WIDE].try_into().unwrap();
+            for l in 0..WIDE {
+                a[l] = by.mul_add(v[l], a[l]);
+            }
+        }
+        for l in 0..WIDE {
+            squares[l] = a[l].mul_add(a[l], squares[l]);
+        }
+        out[i..i + WIDE].copy_from_slice(&a);
+    }
+    let mut sum: f64 = squares.iter().map(|&s| f64::from(s)).sum();
+    for i in whole..n {
+        let a = by.iter().enumerate().fold((c * x[i]) as f32, |a, (j, by)| by.mul_add(v[j * n + i], a));
+        out[i] = a;
+        sum += f64::from(a) * f64::from(a);
+    }
+    sum.sqrt()
+}
+
+/// `x += sum_j by_j v_j`
+fn add_directions(x: &mut [f64], v: &[f32], by: &[f64]) {
+    let n = x.len();
+    for (part, x) in x.chunks_mut(512).enumerate() {
+        for (j, by) in by.iter().enumerate() {
+            for (x, v) in x.iter_mut().zip(&v[j * n + part * 512..]) {
+                *x = by.mul_add(f64::from(*v), *x);
+            }
         }
     }
 }

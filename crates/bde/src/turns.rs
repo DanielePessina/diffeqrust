@@ -79,6 +79,12 @@ impl Costs {
     }
 }
 
+/// How many rounds of correction with old factors take as long as making new ones.
+pub(crate) fn rounds_for_factors(l: &Linear) -> f64 {
+    let costs = Costs::new(l, by_jacobian(l), false);
+    costs.factor / (costs.solve + costs.product)
+}
+
 pub(crate) struct Turns {
     /// Whether it is the turn of GMRES.
     pub(crate) gmres: bool,

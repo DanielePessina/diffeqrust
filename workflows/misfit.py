@@ -40,7 +40,7 @@ class Misfit:
     If a solve fails, the results are NaN.
     """
 
-    def __init__(self, model, experiments, measurements, unknown, log10=(), solver=None, gradient="forward"):
+    def __init__(self, model, experiments, measurements, unknown, log10=(), solver=None, gradient="auto"):
         self.measurements = list(measurements)
         if not self.measurements:
             raise ValueError("there are no measurements")
@@ -48,9 +48,11 @@ class Misfit:
         self._noise = np.array([np.nan if m.noise is None else m.noise for m in self.measurements], float)
         self._own = np.isfinite(self._noise)  # Which ones have a noise of their own.
         rows, row = _rows(self.measurements)
-        solves = []
-        for i, (e, parameters) in enumerate(rows):
-            times, given = {m.time for m, r in zip(self.measurements, row) if r == i}, experiments[e]
+        solves, times_of = [], [set() for _ in rows]
+        for m, r in zip(self.measurements, row):
+            times_of[r].add(m.time)
+        for i, ((e, parameters), times) in enumerate(zip(rows, times_of)):
+            given = experiments[e]
             solves.append(replace(given, t=sorted(times), t0=given.t[0] if given.t0 is None else given.t0, parameters={**(given.parameters or {}), **parameters}, name=i))
         observe = dict.fromkeys(name for m, own in zip(self.measurements, self._own) for name in [f"{m.observable}.value", *[f"{m.observable}.noise"] * (not own)])
         self.simulator = model.simulator(solves, unknown, list(observe), log10, solver=solver, gradient=gradient)
@@ -85,12 +87,14 @@ class Misfit:
 def _rows(measurements):
     """The solves: for each its experiment and the parameters that hold in it. And the solve of each measurement: the first one
     of its experiment whose parameters do not contradict its own."""
-    rows, row = [], []
+    rows, row, rows_of = [], [], {}
     for m in measurements:
-        fits = (i for i, (e, parameters) in enumerate(rows) if e == m.experiment and all(parameters.get(k, v) == v for k, v in m.parameters.items()))
+        own = rows_of.setdefault(m.experiment, [])
+        fits = (i for i in own if all(rows[i][1].get(k, v) == v for k, v in m.parameters.items()))
         i = next(fits, len(rows))
         if i == len(rows):
             rows.append((m.experiment, {}))
+            own.append(i)
         rows[i][1].update(m.parameters)
         row.append(i)
     return rows, row

@@ -65,15 +65,17 @@ fn residual(n: usize, m: &Made, order: &[usize]) -> f64 {
         }
         worst = worst.max(off.abs());
     }
-    // Eight at once: the same right side, times 1 to 8.
-    let mut many: Vec<f64> = right.iter().flat_map(|b| (1..=SIDES).map(move |c| c as f64 * b)).collect();
-    f.solve_many(&p, &mut many);
-    for i in 0..n {
-        for c in 0..SIDES {
-            worst = worst.max((many[SIDES * i + c] / (c + 1) as f64 - x[i]).abs());
-        }
-    }
     worst
+        .max(error_of_many::<1>(&p, &mut f, &right, &x))
+        .max(error_of_many::<2>(&p, &mut f, &right, &x))
+        .max(error_of_many::<4>(&p, &mut f, &right, &x))
+}
+
+/// `4 Q` at once: the same right side, times 1, 2, 3 and so on.
+fn error_of_many<const Q: usize>(p: &Plan, f: &mut Factors, right: &[f64], x: &[f64]) -> f64 {
+    let mut many: Vec<f64> = right.iter().flat_map(|b| (1..=4 * Q).map(move |c| c as f64 * b)).collect();
+    f.solve_many::<Q>(p, &mut many);
+    many.iter().enumerate().fold(0.0, |worst, (at, v)| worst.max((v / (at % (4 * Q) + 1) as f64 - x[at / (4 * Q)]).abs()))
 }
 
 #[test]
@@ -440,4 +442,34 @@ fn a_full_matrix_goes_the_short_way() {
         bad[(n - 1) * n..].fill(0.0);
         assert!(!f.factor(&p, &bad) && !f.factor_with(&p, &bad, Some(&library)));
     }
+}
+
+#[test]
+fn a_swap_in_a_block_of_two_columns() {
+    // 20 pairs of unknowns with a tiny number first on the diagonal, and 12 more unknowns, of which each pair reads and changes one.
+    let (pairs, n) = (20, 52);
+    let mut m = Made { starts: vec![0], rows: vec![], vals: vec![] };
+    for j in 0..n {
+        for i in 0..n {
+            let (low, high) = (i.min(j), i.max(j));
+            let value = match (low < 2 * pairs, high < 2 * pairs) {
+                (true, true) if low / 2 == high / 2 => [1e-3, 3.0, 2.0, 1.0][2 * (i % 2) + j % 2],
+                (true, false) if high - 2 * pairs == low / 2 % 12 => 0.1 * (1 + i % 3) as f64,
+                (false, false) => {
+                    if i == j {
+                        8.0
+                    } else {
+                        0.5
+                    }
+                }
+                _ => continue,
+            };
+            m.rows.push(i);
+            m.vals.push(value);
+        }
+        m.starts.push(m.rows.len());
+    }
+    // The last pair joins the 12.
+    assert_eq!(plan(n, &m.starts, &m.rows, &natural(n)).blocks(), pairs);
+    assert!(residual(n, &m, &natural(n)) < 1e-13);
 }

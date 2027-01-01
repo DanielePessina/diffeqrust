@@ -1,5 +1,6 @@
 //! A fast solver for ODEs and DAEs.
 
+mod along;
 mod batch;
 mod bdf;
 mod choose;
@@ -31,7 +32,7 @@ mod turns;
 mod vector;
 
 // What a program needs: a model, a method, and somewhere to put the answers.
-pub use batch::{Solved, on_all_cores, solve_batch, solve_batch_with, threads};
+pub use batch::{Solved, Start, on_all_cores, solve_batch, solve_batch_with, solve_in_lanes, threads, use_lanes};
 pub use choose::{Method, integrate};
 pub use problem::{Crossing, Pattern, Problem};
 pub use rosenbrock::Stiff;
@@ -52,6 +53,7 @@ pub use solve::{Work, solve, solve_fixed};
 pub use tableaus::{Bs3, Dopri5, Euler, Heun, Rk4, Tableau, Tsit5};
 
 // The files of the solver see all of each other.
+pub(crate) use along::*;
 pub(crate) use bdf::*;
 pub(crate) use dirk::*;
 pub(crate) use dirk_sens::*;

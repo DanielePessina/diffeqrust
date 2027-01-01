@@ -6,6 +6,7 @@
 mod border;
 mod dense;
 mod handles;
+mod places;
 mod prepared;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,12 @@ mod tests;
 use border::{Answer, Fill, guard, slice, slice_mut};
 use solver::{Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Status, Stiff, integrate};
 use std::ffi::c_void;
+
+/// 1 if this library was built for x86-64 processors with fused multiply-add and four numbers at once, and runs on no others. See `build.sh`.
+#[unsafe(no_mangle)]
+pub extern "C" fn bde_needs_v3() -> i32 {
+    i32::from(cfg!(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")))
+}
 
 /// A model made of C functions, for one solve.
 struct Model<'a> {

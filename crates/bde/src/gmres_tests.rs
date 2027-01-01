@@ -155,6 +155,69 @@ fn it_solves_a_system_and_says_when_it_cannot() {
 }
 
 #[test]
+fn a_solution_is_as_good_as_it_says() {
+    let mut number = random();
+    // Heat that hardly spreads, and up to more than single precision can hold. States in units that are up to 60 powers of ten apart, or errors
+    // allowed that are up to 10 apart, in a model that does not know of them.
+    for (units, errors) in [(0.0, 0.0), (30.0, 0.0), (0.0, 1.0), (0.0, 5.0)] {
+        let mut ten = |power: f64| -> Vec<f64> { (0..200).map(|_| 10f64.powf(power * (2.0 * number() - 1.1))).collect() };
+        let (unit, error) = (ten(units), ten(errors));
+        for (spread, enough) in [1e-30, 1e-6, 1.0, 1e2, 1e10, 1e25].iter().flat_map(|&s| [1e-1, 1e-3, 1e-5, 1e-7, 1e-12].map(|e| (s, e))) {
+            let mut p = Ring::new(spread);
+            let mut l = Linear::new(&p);
+            l.differentiate(&mut p, 0.0, &unit, &unit, Options::default());
+            for j in 0..p.n {
+                for e in l.model.column(j) {
+                    l.jac[e] *= unit[l.model.rows[e]] / unit[j];
+                }
+            }
+            let mut g = Gmres::default();
+            g.fit(p.n);
+            g.renew(&l);
+            let c = 0.4;
+            let per: Vec<f64> = unit.iter().zip(&error).map(|(u, e)| 1.0 / (u * e)).collect();
+            let b: Vec<f64> = per.iter().enumerate().map(|(i, per)| (i as f64).sin() / (c * per)).collect();
+            let mut x = b.clone();
+            let good = g.solve(None::<Near<'_, Ring>>, c, &mut x, &per, enough);
+            // What is really left, and the rounding of finding that out.
+            l.factor(1.0 / c);
+            let mut left = vec![0.0; p.n];
+            l.residual(&x, &b, &mut left);
+            let most = x.iter().zip(&per).fold(0.0, |most: f64, (x, per)| most.max((x * per).abs())) * (1.0 + c * spread);
+            assert!(!good || c * rms(&left, &per) <= 1.01 * enough + 1e-14 * most, "{units} {errors} {spread} {enough}");
+            // The units of the states change nothing, and a tight tolerance is reached too.
+            assert!(good || spread > 1.0 || errors > 1.0, "{units} {errors} {spread} {enough}");
+        }
+    }
+}
+
+/// Full random matrices whose numbers above the diagonal are up to 100 times larger. Their directions are soon no longer perpendicular in single
+/// precision, and then what GMRES says about its solution is wrong, or it finds none.
+#[test]
+fn a_matrix_far_from_normal_does_not_mislead() {
+    let mut number = random();
+    let (mut solved, many) = (0, 2000);
+    for _ in 0..many {
+        let n = 3 + (20.0 * number()) as usize;
+        let mut g = Gmres::default();
+        g.fit(n);
+        g.full = (0..n * n).map(|e| (number() - 0.5) * if e % n < e / n { 10f64.powf(2.0 * number()) } else { 1.0 } / (n as f64).sqrt()).collect();
+        let b: Vec<f64> = (0..n).map(|_| 100.0 * (number() - 0.5)).collect();
+        let (mut x, per, enough) = (b.clone(), vec![1.0; n], 0.01);
+        if g.solve(None::<Near<'_, Ring>>, 1.0, &mut x, &per, enough) {
+            let mut left = vec![0.0; n];
+            full_times(&g.full, &x, &per, &mut left);
+            for ((left, x), b) in left.iter_mut().zip(&x).zip(&b) {
+                *left += b - x;
+            }
+            assert!(rms(&left, &per) <= 1.01 * enough, "{n}: {}", rms(&left, &per));
+            solved += 1;
+        }
+    }
+    assert!(solved > many * 99 / 100, "{solved}");
+}
+
+#[test]
 fn rows_of_any_length_are_multiplied() {
     let mut number = random();
     let n = 40;

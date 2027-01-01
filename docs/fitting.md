@@ -30,8 +30,8 @@ An `Experiment` describes one solve: its times, doses, start, and what differs i
 | `sim.value_and_gradient(x, loss)` | a number and its gradient; `loss(values)` returns a number and its derivative | Ipopt, quasi-Newton methods, Hamiltonian Monte Carlo |
 | `sim.index` | experiment, time and name of each value | matching with a table of data |
 
-- All experiments are solved together, on all cores.
-- `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient="forward"`, the default, or `"backward"`, for many unknowns: try it from about 20 on.
+- All experiments are solved together, on all cores. Where there are fewer than five, with many unknowns, `jacobian` also spreads the unknowns over the cores, with implicit methods and from 16 states on. The digits do not depend on how many cores there are.
+- `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient=`: `"auto"`, the default, goes backwards for many unknowns; `"forward"` and `"backward"` always go one way. See [Forwards or backwards](#forwards-or-backwards).
 - `observe` names outputs or states. Without it, all outputs are observed, or all states of a model without outputs.
 - A solve that fails gives NaN, and `sim.errors` has the reason for each experiment.
 - One `Simulator` can be used from several threads.
@@ -59,7 +59,15 @@ Each of these gives a list of `Experiment`, for `model.simulator`. The table has
 
 ## Forwards or backwards
 
-There are two ways to a gradient, and both give the same numbers up to the tolerance. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step. Start with forwards, and try `gradient="backward"` from about 20 unknowns on. To call them without a `Simulator`: [Sensitivities](python.md#sensitivities).
+There are two ways to a gradient. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step: with `BDF`, about 8 bytes for each state. So 1000 steps of 100 states need about 1 MB.
+
+`gradient="auto"` is the default. It goes backwards if one solve needs more than 16 sensitivities, more than 24 with `BDF`, or more than 48 with an explicit method. An unknown that only `outputs` uses needs none, and unknowns that never occur in the same experiment share one. Where there is no way back, such as without room for the steps, it goes forwards. The choice depends on the problem and not on the number of cores. Only the room for the steps depends on the memory of the computer.
+
+**Backwards, use `rtol=1e-4` or smaller.** The default, `1e-6`, is fine. With a looser tolerance, a fit that goes backwards can stop a little too early: with `BDF` and `rtol=1e-3`, 6 of 60 fits of a diffusion did, and none with `1e-4`.
+
+Backwards, `BDF` and `Radau5` solve at a tenth of the tolerance that you give. Otherwise their gradient would be less exact than forwards, as only one sensitivity decides on the steps and not each of them. So the values that `loss` gets are also more exact than those of `sim.values`. In our trials the gradient was then more exact than forwards in most cases. With the other methods its error was two to four times as large as forwards, but seldom above the tolerance.
+
+`jacobian` always goes forwards. To call both ways without a `Simulator`: [Sensitivities](python.md#sensitivities).
 
 ## Before you trust the fit
 

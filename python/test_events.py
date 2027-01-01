@@ -1,10 +1,12 @@
 """Events and switches of a `Model`, against solutions by hand."""
+import warnings
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, add, safe_where
+from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, Tsit5, add, balance, functions, integral, safe_where, ways
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table, tight
 
@@ -154,6 +156,57 @@ def test_derivatives_that_sensitivities_need():
     assert m.f.by_y.pattern[1].tolist() == [0] and m.f.by_y(*at).tolist() == [1] and m.f.by_y(1.0, *at[1:]).tolist() == [0]
 
 
+def timed(conditions, change=lambda name, t, y: y, **start):
+    """`x` is the time since 0, also back in time, where `way` is -1. It never limits a step, so many of the `conditions` on it are met in the same one."""
+    events = {name: Event(lambda t, y, p, name=name: change(name, t, y), when=lambda t, y, p, when=when: when(y.x)) for name, when in conditions.items()}
+    return Model(lambda t, y, p: {"x": p.way, **{name: 0.0 for name in start}}, {"x": 0.0, **start}, {"way": 1.0}, events=events)
+
+
+@each(ALL)
+def test_many_events_in_a_step_are_answered_in_their_order(method):
+    # Three at the same instant, or within rounding of it: in the order of their numbers. Each answer depends on those before it.
+    after = [0.0, 3e-3, 1e-3, 0.0, 2e-3, 1e-16, 0.5]
+    m = timed({f"e{i}": lambda x, c=c: x - 0.4 - c for i, c in enumerate(after)}, lambda name, t, y: {"z": 2 * y.z + int(name[1:])}, z=1.0)
+    z = 1
+    for i in (0, 3, 5, 2, 4, 1, 6):
+        z = 2 * z + i
+    for way in (1.0, -1.0):
+        r = m.solve([0, way], {"way": way}, solver=method(), record=True)
+        assert r.y_end.z == z
+        np.testing.assert_allclose([r.event_times[f"e{i}"] for i in range(7)], way * (0.4 + np.reshape(after, (7, 1))), atol=1e-12)
+        # In a batch, and the derivatives, backwards and forwards.
+        np.testing.assert_array_equal(m.solve_many([0, way], {"way": way}, start={"z": [1.0, 2.0]}, solver=method()).y_end.z, [z, z + 2**7])
+        np.testing.assert_allclose(r.backward({"z": [0.0, 1.0]}).start["z"], 2**7)
+        slopes = m.solve([0, way], {"way": way}, solver=method(), sensitivities=True).sensitivities.y
+        np.testing.assert_allclose([slopes.x.way[-1], slopes.z.way[-1]], [way, 0], atol=1e-12)
+
+
+@each(ALL)
+def test_an_event_can_cause_the_next_in_a_step_or_prevent_it(method):
+    # The first lifts `x` over the threshold of the second, which is no event, and lets `w` grow to that of the third.
+    of = lambda state, c: lambda t, y, p: y[state] - c
+    m = Model(lambda t, y, p: {"x": 1.0, "v": 0.0, "w": y.v}, {"x": 0.0, "v": 0.0, "w": 0.0}, events={
+        "fourth": Event(when=of("x", 0.42)), "third": Event(when=of("w", 0.5)), "second": Event(when=of("x", 0.405)),
+        "first": Event(lambda t, y, p: {"x": y.x + 0.01, "v": 100.0}, when=of("x", 0.4))})
+    r = m.solve([0, 1], solver=method())
+    for name, times in {"first": [0.4], "second": [], "third": [0.405], "fourth": [0.41]}.items():
+        np.testing.assert_allclose(r.event_times[name], times, atol=1e-12)
+
+
+@each(ALL)
+def test_events_in_a_step_whose_functions_are_curved(method):
+    conditions = {
+        # A straight line through the ends of the step puts the first of these too early, and the second, which comes before it, too late.
+        "looks early": (lambda x: np.expm1(20 * (x - 0.2)), [0.2]), "looks late": (lambda x: -np.expm1(-20 * (x - 0.1)), [0.1]),
+        # There and back again, with others in between. And one that comes very close to zero.
+        "twice": (lambda x: (x - 0.4) * (x - 0.45), [0.4, 0.45]), "between": (lambda x: x - 0.42, [0.42]), "close": (lambda x: (x - 0.43) ** 2 + 1e-12, []),
+        "flat": (lambda x: (x - 0.44) ** 3, [0.44]), "after": (lambda x: 0.46 - x, [0.46])}
+    for way in (1.0, -1.0):
+        r = timed({name: when for name, (when, _) in conditions.items()}).solve([0, way], {"way": way}, solver=method())
+        for name, (_, times) in conditions.items():
+            np.testing.assert_allclose(r.event_times[name], way * np.array(times), atol=1e-4 if name == "flat" else 1e-12, err_msg=name)
+
+
 def test_many_threads_with_events():
     one = lambda k: table(DRUG.solve([0, 7, 20], {"stop": 1 + k % 5}, schedule={"dose": DOSES[:k % 4]}, solver=(BDF(), Rodas5P())[k % 2]))
     alone = [one(k) for k in range(20)]
@@ -212,3 +265,94 @@ def test_mistakes_in_an_event_are_explained():
     ]:
         with pytest.raises((ValueError, TypeError), match=message):
             call()
+
+
+@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByLoops])
+def test_many_conditions_searched_at_once(monkeypatch, way):
+    """The solver is told what each condition reads. Without that it searches one after another, and must find the same."""
+    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByLoops else 10**6)
+    n, w = 60, np.linspace(1, 2, 60)
+
+    def when(i):
+        # Peaks that just reach the threshold or just do not, of one state, of two, and with the time.
+        return lambda t, y, p: y[i] + (y[i + 1] if i % 4 == 1 else 0) + (0.1 * np.cos(t) if i % 4 == 2 else 0) - (1 - 1e-4 * (i % 3 - 1)) * p.top
+
+    def model():
+        rates = lambda t, y, p: np.concatenate([y[n:], -w**2 * np.sin(y[:n])]) * np.where(y[0] > 0.5, 1.1, 1.0)
+        return Model(rates, np.concatenate([np.zeros(n), w]), {"top": 1.0}, events={f"e{i}": Event(when=when(i)) for i in range(n - 1)})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # It would say so if there were no loops.
+        told, untold = model(), model()
+    assert isinstance(told.conditions, functions.LoopFunction) == (way is ways.ByLoops)
+    starts, rows = (a.tolist() for a in told._condition_reads)
+    reads = [rows[a:b] for a, b in zip(starts, starts[1:])]
+    assert reads[:5] == [[0], [0], [1, 2], [2, 2 * n], [3]]  # First the switch in the equations.
+    untold._condition_reads = None
+    for solver in (BDF(rtol=1e-4), Tsit5(rtol=1e-4), Rodas5P(rtol=1e-4), KenCarp4(rtol=1e-4), Radau5(rtol=1e-4)):
+        a, b = (m.solve([0, 3, 9], solver=solver) for m in (told, untold))
+        np.testing.assert_array_equal(a.y, b.y)
+        assert a.stats == b.stats and sum(map(len, a.event_times.values())) > 20
+        for name, times in a.event_times.items():
+            np.testing.assert_array_equal(times, b.event_times[name])
+
+
+def test_a_condition_that_reads_many_states_is_not_told():
+    m = Model(lambda t, y, p: -y, np.ones(60), events={"all": Event(when=lambda t, y, p: np.sum(y) - 6), "one": Event(when=lambda t, y, p: y[0] - 0.5)})
+    assert m._condition_reads is None
+    np.testing.assert_allclose([m.solve([0, 5], solver=BDF(rtol=1e-8, atol=1e-10)).event_times[name][0] for name in ("all", "one")], np.log([10, 2]), rtol=1e-6)
+
+
+def random_model(r):
+    """Waves, switches that read each other, an integral or a balance, and conditions of every kind: many just reach zero, or just do not."""
+    n, w, top = 6, r.uniform(1, 4, 6), r.uniform(0.5, 2, 6)
+    kinds = [
+        lambda i, j, c, t, y, p: y[i % n] - (1 + 1e-3 * c) * top[i % n] * p.one,
+        lambda i, j, c, t, y, p: y[i] + y[j] - c,
+        lambda i, j, c, t, y, p: np.where(y[i] > y[j], y[i - 1], np.sin(t)) - c,
+        lambda i, j, c, t, y, p: y[i] * np.cos(3 * t) + np.maximum(y[j], 0) - c,
+        lambda i, j, c, t, y, p: np.sin(5 * t + c) - 0.99,
+    ]
+    conditions = [partial(kinds[r.integers(5)], *r.integers(0, 2 * n + 1, 2).tolist(), r.uniform(-1, 1)) for _ in range(20)]
+    balanced, last = r.random() < 0.5, lambda y: y[2 * n]
+
+    def rhs(t, y, p):
+        first = np.where(conditions[0](t, y, p) > 0, 0.2, 0.0)
+        second = np.where(conditions[1](t, y, p) + first > 0, 0.1, 0.0)  # A switch that another one turns.
+        rates = np.concatenate([w * y[n:2 * n], -w * y[:n]]) + second
+        return np.append(rates, balance(last(y) + last(y) ** 3, y[0] + y[1]) if balanced else -last(y) + first)
+
+    def outputs(t, y, p):  # Here a switch reads an integral, which is a state that the user does not see.
+        return [integral(np.where(integral(y[i]) > c, 1.0, y[i])) for i, c in enumerate(0.3 * top[:3] / w[:3])]
+
+    events = {f"e{i}": Event(lambda t, y, p: 0.99 * y if i % 9 == 0 and not balanced else y, when=f, way=("up", "down", "both")[i % 3]) for i, f in enumerate(conditions[2:])}
+    return Model(rhs, np.concatenate([np.zeros(n), top, [0.0]]), {"one": 1.0}, events=events, outputs=outputs)
+
+
+@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByLoops])
+@pytest.mark.parametrize("seed", range(4))
+def test_random_conditions_read_what_the_solver_is_told(monkeypatch, way, seed):
+    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByLoops else 10**6)
+    monkeypatch.setattr(ways, "ALIKE", 0)
+    r = np.random.default_rng(seed)
+    m = random_model(r)
+    starts, rows = told = m._condition_reads
+    # With NaN in every other place, the compiled function gives the same.
+    n, x = len(m._y), r.uniform(0, 1, (1, len(m._inputs)))
+    for i, (a, b) in enumerate(zip(starts, starts[1:])):
+        other = np.setdiff1d(np.arange(n + 1), rows[int(a):int(b)])
+        hidden = x.copy()
+        hidden[0, (other + 1) % (n + 1)] = np.nan
+        assert m.conditions.code(hidden)[0, i] == m.conditions.code(x)[0, i]
+    # And a solver that is not told finds the same events.
+    for solver in (BDF(rtol=1e-3), KenCarp4(rtol=1e-4), Radau5(rtol=1e-4), Rodas5P(rtol=1e-3)):
+        for end in (6, -6):
+            found = []
+            for m._condition_reads in (told, None):
+                m._ready.__dict__.clear()  # A new solver.
+                found.append(m.solve([0, end / 2, end], solver=solver))
+            a, b = found
+            np.testing.assert_array_equal(table(a), table(b))
+            assert a.stats == b.stats and sum(map(len, a.event_times.values())) > 20
+            for name, times in a.event_times.items():
+                np.testing.assert_array_equal(times, b.event_times[name])

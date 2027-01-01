@@ -272,3 +272,70 @@ fn the_way_back_puts_a_switch_as_it_was_or_has_the_matrices_if_the_model_does_no
         }
     }
 }
+
+/// `sum_j along_j dy/dp_j` at the end by the column that goes along, and the same by the way back over the same steps.
+fn along_and_back<P: Problem>(method: Method, mut p: P, y0: &[f64], t1: f64, along: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let n = y0.len();
+    let mut w = Stiff::new(&p);
+    let mut saves = Saves::recorded(&[t1 / 2.0, t1]);
+    saves.tape.along = along.to_vec();
+    let mut y = [y0, &vec![0.0; n]].concat();
+    let o = Options { rtol: 1e-7, atol: 1e-10, ..Options::default() };
+    assert_eq!(integrate(method, &mut p, &mut y, 0.0, t1, o, &mut w, &mut saves).status, Status::Success);
+    // The saved states have no column.
+    assert_eq!(saves.states.len(), 2 * n);
+    let back = (0..n).map(|i| {
+        let mut gradient = vec![0.0; along.len()];
+        assert!(saves.tape.back(&mut p, &mut w, &[t1 / 2.0, t1], &unit(2 * n, n + i), 1e-14, &mut vec![0.0; n], &mut gradient));
+        gradient.iter().zip(along).map(|(g, by)| g * by).sum()
+    });
+    (y[n..].to_vec(), back.collect())
+}
+
+#[test]
+fn the_column_that_goes_along_is_the_sum_of_what_the_way_back_finds() {
+    let close = |(column, back): (Vec<f64>, Vec<f64>)| {
+        for (a, b) in column.iter().zip(&back) {
+            assert!((a - b).abs() < 1e-6 * (1e-3 + b.abs()), "{a} {b}");
+        }
+    };
+    for method in ALL {
+        close(along_and_back(method, Rates { k: [0.04, 1e4, 3e7] }, &[1.0, 0.0, 0.0], 40.0, &[0.04, -1e4, 3e7]));
+        // Three events before the end, whose times move too.
+        close(along_and_back(method, Refill { p: [0.9, 0.5, 1.5, 0.8] }, &[2.0], 5.0, &[0.9, -0.5, 1.5, -0.8]));
+    }
+}
+
+#[test]
+fn a_direction_needs_a_number_for_each_parameter() {
+    let mut p = Rates { k: [0.04, 1e4, 3e7] };
+    let mut w = Stiff::new(&p);
+    let mut saves = Saves::recorded(&[1.0]);
+    for (along, right) in [(2, Status::BadInput), (3, Status::Success)] {
+        saves.tape.along = vec![1.0; along];
+        let r = integrate(Method::Bdf, &mut p, &mut [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 1.0, Options::default(), &mut w, &mut saves);
+        assert_eq!(r.status, right);
+    }
+}
+
+#[test]
+fn what_the_corrections_leave_is_far_below_the_tolerance() {
+    for method in [Method::Bdf, Method::Kvaerno5, Method::Radau5] {
+        for rtol in [1e-3, 1e-6, 1e-9] {
+            let k = [0.04, 1e4, 3e7];
+            let mut p = Rates { k };
+            let (mut w, mut saves) = (Stiff::new(&p), Saves::recorded(&[40.0]));
+            let o = Options { rtol, atol: 1e-3 * rtol, ..Options::default() };
+            integrate(method, &mut p, &mut [1.0, 0.0, 0.0], 0.0, 40.0, o, &mut w, &mut saves);
+            let mut gradient = |exact: f64| {
+                let mut out = vec![0.0; 3];
+                assert!(saves.tape.back(&mut p, &mut w, &[40.0], &[1.0, 0.0, 0.0], exact, &mut [0.0; 3], &mut out));
+                out
+            };
+            let (found, best) = (gradient(saves.tape.exact()), gradient(1e-15));
+            for j in 0..3 {
+                assert!(k[j] * (found[j] - best[j]).abs() < 0.1 * rtol, "{method:?} {rtol} {}", k[j] * (found[j] - best[j]).abs() / rtol);
+            }
+        }
+    }
+}

@@ -16,7 +16,10 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 
 - **The method** (`crates/bde/src/gmres.rs`): Y. Saad and M. H. Schultz, SIAM Journal on Scientific and Statistical Computing 7 (1986), 856.
 - **When to stop**: at 0.05 of what Newton's method may leave, in the norm of the error test, as in CVODE. P. N. Brown and A. C. Hindmarsh, Applied Mathematics and Computation 31 (1989), 40.
-- **No restarts.** After 30 products for one system it gives up, and the same step is made with LU. With `"gmres"` the step gets shorter instead.
+- **No restarts for lack of directions.** After 30 it gives up, and the same step is made with LU. With `"gmres"` the step gets shorter instead.
+- **Directions in single precision.** On large grids they do not fit into the cache, and half the memory is read in half the time. All else is in double precision: the products, the right side and the solution. N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and Distributed Systems 33 (2022), 1027.
+- **What single precision can reach.** One round of directions makes what is left smaller by up to 1e5: single precision has seven digits, and the last ones are lost to rounding. GMRES also adds up how much the rounding can be. If that is more than Newton's method allows, or more than 1e5 is needed, it computes what is left in double precision, for one more product, and starts again from there. This is rare: at 1e-6 it happened for two systems of bcr, in a solve with 26,000 products, and never on brusselator-128, cahn_hilliard, nerve and egfr. If `c J` has entries that single precision cannot hold, from about 1e19 in units of the allowed error, GMRES gives up.
+- **Directions that stay perpendicular.** If less than a tenth of a product is new, most of the new direction is rounding. Then what lies along the others is taken away a second time. Without that, 87 of 240,000 random systems were less well solved than GMRES said. J. W. Daniel, W. B. Gragg, L. Kaufman and G. W. Stewart, Mathematics of Computation 30 (1976), 772.
 - **Products by `J`**: it is the model's own. A sparse one is made anew every 10 steps instead of 30. A full one is kept for 30, and read column after column, without indices.
 - **Products by differences**: `J x` is about `(f(y + s x) - f(y)) / s`. Then nobody makes a `J`, and each product takes one `f`. The change `s x` is as large as the allowed error, as in SUNDIALS (`cvLsDQJtimes` in CVODE). A. C. Hindmarsh and others, ACM Transactions on Mathematical Software 31 (2005), 363.
 
@@ -55,7 +58,25 @@ BDF through Python, one thread, M1 Pro, 31 December 2026. Each cell has the medi
 | coagulation, full, D | 500 | 92, 2.0e-8 | 34, 1.7e-8 | 46, 4.6e-6 | 13.9, 4.7e-6 |
 | foodweb, a DAE: LU | 5,000 | 240, 7.8e-9 | 221, 7.8e-9 | 125, 1.4e-6 | 111, 1.4e-6 |
 
-"D" means products by differences. The last row does the same work in both columns, so its difference of 8 to 11 % is the noise between the two runs. The first solve takes longer, as it plans the LU.
+This was before the directions were in single precision, which made the brusselators faster: see below. "D" means products by differences. The last row does the same work in both columns, so its difference of 8 to 11 % is the noise between the two runs. The first solve takes longer, as it plans the LU.
+
+## Single precision
+
+The same solves with directions in double and in single precision. Through Python, one thread, M1 Pro, 31 December 2026: median of 9 solves in ms, for brusselator-256 of 3, and the error against a solve at 1e-11, or 1e-10 for brusselator-256.
+
+| Model | States | rtol | double | single | |
+|---|---:|---:|---:|---:|---:|
+| brusselator | 8,192 | 1e-4 | 32.0, 3.8e-3 | 26.6, 3.4e-3 | 1.20 |
+| | | 1e-6 | 49.8, 7.2e-5 | 43.8, 7.4e-5 | 1.14 |
+| | | 1e-9 | 111, 1.6e-7 | 99, 1.6e-7 | 1.12 |
+| brusselator-128 | 32,768 | 1e-4 | 268, 3.6e-3 | 195, 3.5e-3 | 1.38 |
+| | | 1e-6 | 363, 7.2e-5 | 270, 1.1e-4 | 1.35 |
+| | | 1e-9 | 653, 1.6e-7 | 543, 1.6e-7 | 1.20 |
+| brusselator-256 | 131,072 | 1e-4 | 2,736, 4.7e-3 | 2,352, 4.7e-3 | 1.16 |
+| | | 1e-6 | 4,874, 8.8e-5 | 2,717, 1.0e-4 | 1.79 |
+| | | 1e-9 | 5,875, 1.4e-7 | 3,970, 1.5e-7 | 1.48 |
+
+The errors at 1e-6 are chance: with tolerances that differ by up to 3 %, both ways give errors from 7e-5 to 1.1e-4 on brusselator-128, with a median of 7.2e-5. On models with fewer than 5,000 states the gain is 0 to 13 %. The second pass for directions that are mostly rounding came after this table. It costs up to 3 % on all but brusselator-256, and 6 % there at 1e-6 (three solves, 1 January 2027).
 
 ## What did not pay
 
@@ -63,10 +84,13 @@ BDF through Python, one thread, M1 Pro, 31 December 2026. Each cell has the medi
 - **The inverse blocks of the diagonal as preconditioner**, one block for each point of the grid. The number of products changed by +1 to -8 % on brusselator, cahn_hilliard and nerve, less than the extra work costs. The stiffness is between the points, not in them.
 - **Products by differences where `f` is dearer than a product by `J`**: up to 7 % slower on nerve. So the rule looks at the work of `f`.
 - **Longer or shorter changes for the differences**, 0.1 to 100 times the allowed error, at tolerances from 1e-3 to 1e-11: the same number of products on coagulation, and no clear winner on cahn_hilliard.
+- **Fewer passes over the directions, in double precision**: 3 to 5 % on brusselator-128.
+- **Several threads inside one solve**, for the sums of GMRES and the history, on top of single precision: 1.2 times as fast on brusselator-128 with two threads, and not more with six; 1.5 on brusselator-256. `f` stays on one thread.
 - **A `J` for every step**: 3 to 76 % slower than one for 10 steps.
 
 ## Open
 
+- The rule still counts the work of the directions as in double precision, so it goes to LU a little early on large grids.
 - The ESDIRK methods solve systems of the same kind and could use the same rule. Not built.
 - At 1e-6, products by differences leave a larger error on the brusselator, 4.1e-4 instead of 3.2e-4 with 8,192 states. Without an old `J`, Newton's method is content after fewer rounds. At 1e-9 the errors are the same.
 - A model without a Jacobian of its own, and with a full pattern, still gets a `J` by differences, one `f` for each state. Products by differences would be far cheaper there.

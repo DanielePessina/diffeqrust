@@ -12,6 +12,15 @@ pub struct Solved {
     pub saves: Saves,
 }
 
+/// One system of a batch before its solve: the model, its first state, from when to when, and what to save.
+pub struct Start<P> {
+    pub p: P,
+    pub y: Vec<f64>,
+    pub t0: f64,
+    pub t1: f64,
+    pub saves: Saves,
+}
+
 /// Solves `count` systems from `t0` to `t1`, and saves their states at `times`. `system(i)` makes the model of
 /// system `i`, with its parameters, and its starting state; it is called once for each system, from any thread.
 /// `w` comes from one of these models. Its plan serves them all, so they must have the same pattern. It is made at the first use, and stays in `w`.
@@ -29,13 +38,18 @@ pub fn solve_batch<P: Problem + Send>(
     w: &mut Stiff,
     times: &[f64],
 ) -> Vec<Solved> {
+    w.ready(method);
     solve_batch_with(use_lanes(method, count, w), method, count, system, t0, t1, o, w, times)
 }
 
+/// The widest full block of the LU that lanes may have, in columns. A single solve goes through larger ones in
+/// parts that fit the cache, or gives them to a library: with a full matrix of 200 states, lanes took 1.5 times as long.
+const WIDEST: usize = 100;
+
 /// Rodas5P gains from SIMD lanes for ODEs. Small batches go without, so that no core is idle while another one
-/// has four systems. The number of threads must not matter here, or it would change the results.
-pub(crate) fn use_lanes(method: Method, count: usize, w: &Stiff) -> bool {
-    method == Method::Rodas5P && count >= 64 && w.linear.mass.is_empty()
+/// has four systems. The number of threads must not matter here, or it would change the results. `w` is ready.
+pub fn use_lanes(method: Method, count: usize, w: &Stiff) -> bool {
+    method == Method::Rodas5P && count >= 64 && w.linear.mass.is_empty() && w.linear.plan.widest() <= WIDEST
 }
 
 /// As `solve_batch`, with or without lanes. `method` only counts without them.
@@ -54,7 +68,11 @@ pub fn solve_batch_with<P: Problem + Send>(
     w.ready(method);
     let w = &*w;
     if lanes {
-        return share(count, |next| work_in_lanes::<Rodas5P, P>(count, system, t0, t1, o, w, times, next));
+        let start = |i| {
+            let (p, y) = system(i);
+            Start { p, y, t0, t1, saves: Saves::at(times) }
+        };
+        return solve_in_lanes(count, &start, &|_, _, solved| solved, o, w);
     }
     on_all_cores(
         count,
@@ -68,6 +86,18 @@ pub fn solve_batch_with<P: Problem + Send>(
             Solved { y, report, saves }
         },
     )
+}
+
+/// A batch with Rodas5P, four systems at once on each core. Each has its own times. `w` is ready, and no system records its steps: see `use_lanes`.
+/// `finish(i, p, solved)` gets each system as soon as it is done, on the thread that solved it, and returns what is kept of it.
+pub fn solve_in_lanes<P: Problem + Send, T: Send>(
+    count: usize,
+    start: &(impl Fn(usize) -> Start<P> + Sync),
+    finish: &(impl Fn(usize, P, Solved) -> T + Sync),
+    o: Options<'_>,
+    w: &Stiff,
+) -> Vec<T> {
+    share(count, |next| work_in_lanes::<Rodas5P, P, T>(count, start, finish, o, w, next))
 }
 
 /// How many threads a batch may use: `DIFFEQRUST_THREADS` from the environment, or one for each core. Read once.

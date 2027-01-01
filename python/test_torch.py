@@ -124,9 +124,62 @@ def test_failed_solves_and_mistakes():
     ]:
         with pytest.raises(error, match=message):
             call()
-    with pytest.raises(RuntimeError, match="once_differentiable"):
-        by, = torch.autograd.grad(MODEL.to_torch().solve(AWAY, {"ke": ke}).y.blood.square().sum(), ke, create_graph=True)
-        by.backward()
+
+
+def same_as_row_by_row(f, *args):
+    """`jacrev` goes back for all rows at once, and `jacobian` for one after another."""
+    args = tuple(a.detach() for a in args)
+    at_once = torch.func.jacrev(f, argnums=tuple(range(len(args))))(*args)
+    for a, b in zip(at_once, torch.autograd.functional.jacobian(f, args), strict=True):
+        np.testing.assert_array_equal(a, b)
+    return at_once
+
+
+@pytest.mark.parametrize("rows", [1, 5])
+@pytest.mark.parametrize("solver", [TIGHT["solver"], Kvaerno5(), Rodas5P()], ids=["BDF", "Kvaerno5", "Rodas5P"])
+def test_all_rows_of_a_jacobian_at_once(solver, rows):
+    # By parameters, a start, and doses. The last dose comes after the end, and does nothing. Both the states and the outputs count.
+    def f(rates, blood, plan):
+        r = MODEL.to_torch().solve(AWAY, {"ka": rates[0], "ke": rates[1]}, start={"blood": blood}, schedule={"dose": plan}, solver=solver)
+        return (r.y.blood + r.outputs.both.sum(1))[-rows:]
+
+    by_rates, by_blood, by_plan = same_as_row_by_row(f, *map(number, ([1.0, 0.3], 1.0, [[2.0, 10.0], [6.0, 20.0], [99.0, 5.0]])))
+    assert by_rates.shape == (rows, 2) and by_blood.shape == (rows,) and by_plan.shape == (rows, 3, 2)
+    assert (by_rates[-1] != 0).all() and (by_plan[-1, :2] != 0).all() and (by_plan[:, 2] == 0).all()
+
+
+def test_all_rows_at_once_for_many_solves():
+    # One rate for each solve and one start for all. The second solve fails.
+    blow = Model(lambda t, y, p: {"x": p.k * y.x**2}, {"x": 1.0}, {"k": 1.0}).to_torch()
+    by_k, by_x = same_as_row_by_row(lambda k, x: blow.solve_many([0, 0.4, 2], {"k": k}, start={"x": x}).y.x[:, 1:].T, number([0.1, 1.0, 0.2]), number(1.0))
+    assert by_k.shape == (2, 3, 3) and by_x.shape == (2, 3)
+    assert torch.isfinite(by_k[..., [0, 2]]).all() and torch.isnan(by_k[..., 1]).all()
+
+
+def test_all_rows_at_once_inside_no_grad():
+    # PyTorch keeps no record of the way back then, as in an ordinary `backward`, but there are more axes.
+    f, ke = lambda ke: MODEL.to_torch().solve(AWAY, {"ke": ke}).y.blood, torch.tensor(0.3, dtype=torch.float64)
+    rows = torch.func.jacrev(f)(ke)
+    with torch.no_grad():
+        np.testing.assert_array_equal(torch.func.jacrev(f)(ke), rows)
+
+
+def test_a_second_derivative_is_an_error_and_not_zero():
+    f = lambda ke: MODEL.to_torch().solve(AWAY, {"ke": ke}).y.blood.sum()
+    twice = [lambda ke: torch.autograd.functional.hessian(f, ke), torch.func.grad(torch.func.grad(f)), torch.func.jacrev(torch.func.jacrev(f)),
+             lambda ke: torch.autograd.grad(f(ke), ke, create_graph=True)[0].backward()]
+    for call in twice:
+        with pytest.raises(RuntimeError, match="only first derivatives"):
+            call(number(0.3))
+
+
+def test_a_tensor_that_changes_after_the_solve():
+    ke = number(0.3)
+    value = MODEL.to_torch().solve(AWAY, {"ke": ke}).y.blood.sum()
+    before, = torch.autograd.grad(value, ke, retain_graph=True)
+    with torch.no_grad():
+        ke.mul_(2)
+    assert torch.autograd.grad(value, ke)[0] == before
 
 
 def test_a_model_from_a_function():

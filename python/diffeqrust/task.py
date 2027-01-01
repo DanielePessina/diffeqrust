@@ -30,8 +30,17 @@ class Task(NamedTuple):
         counts = at.shape[1] - np.isnan(at).sum(axis=1)
         return Task(at, t0, p, y0, named, schedules, solver, before, counts, at[np.arange(len(at)), counts - 1])
 
+    def repeated(self, times):
+        """Every solve so many times: all of them, then all of them again."""
+        if times == 1:
+            return self
+        each = {name: np.concatenate([value] * times) for name, value in self._asdict().items() if isinstance(value, np.ndarray)}
+        return self._replace(schedules={name: plans * times for name, plans in self.schedules.items()}, **each)
+
 
 class Directions(NamedTuple):
     """Asks for one sensitivity along each direction, instead of one for each parameter. A direction says how fast each
-    parameter moves: solves x parameters, with one row for all or one for each."""
+    parameter moves: solves x parameters, with one row for all or one for each. `starts` says the same of the numbers of the first
+    state: solves x directions x states. None: only parameters move."""
     speeds: list
+    starts: np.ndarray | None = None

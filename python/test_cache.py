@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import diffeqrust
-from diffeqrust import Model, cache
+from diffeqrust import Model, cache, ways
 
 
 @pytest.fixture
@@ -20,6 +20,7 @@ def disk(tmp_path, monkeypatch):
 
 
 def decay(rate=0.3, **more):
+    cache.recent.clear()  # These tests are about the files. Those of the code in memory are in test_memory.py.
     return Model(lambda t, y, p: {"a": -rate * p.k * y["a"] + np.exp(-y["a"])}, {"a": 1.0}, {"k": 2.0}, **more)
 
 
@@ -44,8 +45,16 @@ def test_another_session_finds_it(disk):
 
 @pytest.mark.parametrize("other", [dict(rate=0.30000000000000004), dict(rate=0.31), dict(compile="quick")])
 def test_another_model_or_option_is_compiled(disk, other):
-    keys = {cache._key(m._inputs, m.f.formulas, m._optimise) for m in (decay(), decay(**other))}
+    keys = {cache._key(m._inputs, m.f.formulas, m._levels[0]) for m in (decay(), decay(**other))}
     assert len(keys) == 2
+
+
+def test_a_model_of_medium_size_without_loops_is_saved(disk, monkeypatch):
+    """The size decides how it is compiled, and that is part of the key."""
+    monkeypatch.setattr(ways, "SMALL", 0)
+    right = decay().solve(TIMES).y.a
+    assert list(disk.glob("*.code")) and not cache.loaded
+    assert np.array_equal(decay().solve(TIMES).y.a, right) and cache.loaded
 
 
 def test_a_damaged_file_is_compiled_again(disk):
@@ -68,7 +77,7 @@ def test_the_oldest_go_first_and_clear_removes_all(disk, monkeypatch):
     old = list(disk.glob("*.code"))
     for file in old:
         os.utime(file, (1, 1))
-    monkeypatch.setattr(cache, "LIMIT", sum(f.stat().st_size for f in old))
+    monkeypatch.setattr(cache, "LIMIT", sum(f.stat().st_size for f in old) + 100)  # The time and the code in a file can be a few bytes longer.
     decay(rate=0.5)
     left = set(disk.glob("*.code"))
     assert left and sum(f.stat().st_size for f in left) <= cache.LIMIT and not set(old) <= left

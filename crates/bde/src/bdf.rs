@@ -192,6 +192,14 @@ fn add_up(c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
     }
 }
 
+/// The same for the numbers `which`.
+fn add_up_some(which: &[usize], c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
+    sum_up_some(which, out, zero, d, c);
+    for &i in which {
+        out[i] += c[c.len() - 1] * corr[i];
+    }
+}
+
 /// Puts `f - M (psi + corr) / c` in `b`.
 fn newton_side<const N: usize>(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) {
     let n = if N > 0 { N } else { w.b.len() };
@@ -265,7 +273,8 @@ pub(crate) fn bdf_with<P: Problem>(
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
     let mut track = Track::new(p, t0, y);
     track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
-    save.tape.clear(p, &w.linear, t0);
+    track.speeds.along = sens.along.clone();
+    save.tape.clear(p, &w.linear, t0, o.rtol);
     // Nothing to solve: only save.
     if t0 == t1 {
         save.tape.start(p, &mut w.linear, t0, y, false);
@@ -473,7 +482,7 @@ pub(crate) fn bdf_with<P: Problem>(
             // Newton's method, with the factors of a nearby `c`.
             let relax = if iterative { 1.0 } else { relaxation(c, c_of) };
             let mut solved = true;
-            corr.fill(0.0);
+            corr[..n].fill(0.0);
             copy(&mut w.y1[..n], &guess[..n]);
             let mut previous = 0.0;
             for round in 0..4 {
@@ -554,7 +563,8 @@ pub(crate) fn bdf_with<P: Problem>(
         let mut between = 0.0;
         if err <= 1.0 {
             let inside = |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
-            if track.inside(p, save, dir, t, t_new, &w.y1, &inside) {
+            let some = |x: f64, which: &[usize], out: &mut [f64]| add_up_some(which, &weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
+            if track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
                 let slopes = weights_in_step(LOOK, k).1.map(|v| v / (dir * h));
                 add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
                 track.defect(p, &w.linear, t, dir * h, &inside, &w.r);
@@ -597,8 +607,8 @@ pub(crate) fn bdf_with<P: Problem>(
             }
             // The error of the columns counts too.
             if good {
-                for i in n..all {
-                    w.y1[i] = guess[i] + corr[i];
+                for ((y, guess), corr) in w.y1[n..all].iter_mut().zip(&guess[n..]).zip(&corr[n..]) {
+                    *y = guess + corr;
                 }
                 err = larger(err, error_part(k) * worst(&corr, &per, n));
             } else {
@@ -725,6 +735,9 @@ pub(crate) fn allow_state<const N: usize>(y: &[f64], o: Options<'_>, per: &mut [
     }
 }
 
+/// So many numbers of all differences fit into the first cache.
+const NEAR: usize = 256;
+
 /// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`.
 fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
     let n = if N > 0 { N } else { corr.len() };
@@ -735,8 +748,14 @@ fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
         d[(k + 2) * n + i] = v - d[(k + 1) * n + i];
         d[(k + 1) * n + i] = v;
     }
-    for j in (0..=k).rev() {
-        add(d, j * n, (j + 1) * n, n);
+    // Some numbers through all differences, then the next: all columns at once would not stay in the cache.
+    let mut from = 0;
+    while from < n {
+        let some = if N > 0 { N } else { NEAR.min(n - from) };
+        for j in (0..=k).rev() {
+            add(d, j * n + from, (j + 1) * n + from, some);
+        }
+        from += some;
     }
 }
 
