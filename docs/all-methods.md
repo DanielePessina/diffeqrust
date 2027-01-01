@@ -44,6 +44,7 @@ An option that a method does not have is an error in the line that has it.
 | `atol` | all | `1e-9` | the tolerance close to zero. A number, or a dictionary with some states, such as `{"lower": 1e-6}` |
 | `max_step` | all | no limit | the longest step |
 | `max_steps` | all | 100,000 | after so many steps the solve fails |
+| `check_gradient` | all | `True` | with `False`, a gradient that goes backwards is faster, but can be wrong: [Without the gradient check](fitting.md#without-the-gradient-check) |
 | `max_order` | `BDF` | 5 | the highest order, from 1 to 6 |
 | `linear_solver` | `BDF` | the solver decides | `"lu"` or `"gmres"`: [LU or GMRES](gmres.md) |
 | `keep_jacobian` | `BDF` and ESDIRK | the solver decides | for how many steps a Jacobian is kept: [Keeping a Jacobian](jacobian-reuse.md) |

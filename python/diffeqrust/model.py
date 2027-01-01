@@ -368,10 +368,12 @@ class Model:
         numbers = np.full(count, max(_core.room() // max(count, 1), 1), np.uint64) if record else _NO_NUMBERS
         derived = columns.count > 0 or record
         curved, explicit = derived and isinstance(task.solver, ROSENBROCK), isinstance(task.solver, EXPLICIT)
-        a, handle, method = _core.arrays, self._handle(derived, curved, derived or not explicit, record and explicit), task.solver.code.encode()
+        check = record and task.solver.check_gradient
+        a, handle, method = _core.arrays, self._handle(derived, curved, derived or not explicit, check and explicit), task.solver.code.encode()
         sizes = columns.for_solver(task, first[:, :len(self._y)])
         if record:
             sizes = *sizes[:3], columns.directions(sizes[3])
+        if check:
             first = self._with_a_column(task, first, columns, sizes[3])
         y = first.copy()
         options = _core.options(task.solver, self._tolerances(task.solver.atol), task.before)
