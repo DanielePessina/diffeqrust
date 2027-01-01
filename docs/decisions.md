@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: a second cleanup
+
+The methods and the public names are the same. Only the derivatives of a solve that starts from a slope are rounded in another order.
+
+| Decision | | Why |
+|---|---|---|
+| The way back of each method asks `Slopes` for J and for the product with df/dp at a point, and `Back` knows how exact it has to be | | each method worked out the same offsets, and handed on the same four arguments |
+| `plan` of the LU finds the blocks and sorts the entries in functions of their own | | it was one function of 190 lines |
+| The LU for real and that for complex numbers stay two | | a shared loop over the panels needs about as much code to connect it as it saves |
+
 ## 1 January 2027: a gradient without the check
 
 Trials on an M1 Pro in use, so the times are rough, one thread. 14 models, with `BDF` at 1e-4, 1e-6 and 1e-8. A recorded solve without the check takes 0.54 of the time and has 5 times the error. At a tenth of the tolerance it takes 0.73 of the time, and has 0.6 times the error.
