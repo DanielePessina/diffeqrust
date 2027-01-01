@@ -31,7 +31,7 @@ An `Experiment` describes one solve: its times, doses, start, and what differs i
 | `sim.index` | experiment, time and name of each value | matching with a table of data |
 
 - All experiments are solved together, on all cores.
-- `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient="forward"`, the default, or `"backward"`, for many unknowns: try it from about 20 on.
+- `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient=`: `"forward"`, the default, `"backward"`, or `"auto"`, which goes backwards for many unknowns. See [Forwards or backwards](#forwards-or-backwards).
 - `observe` names outputs or states. Without it, all outputs are observed, or all states of a model without outputs.
 - A solve that fails gives NaN, and `sim.errors` has the reason for each experiment.
 - One `Simulator` can be used from several threads.
@@ -59,7 +59,16 @@ Each of these gives a list of `Experiment`, for `model.simulator`. The table has
 
 ## Forwards or backwards
 
-There are two ways to a gradient, and both give the same numbers up to the tolerance. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step. Start with forwards, and try `gradient="backward"` from about 20 unknowns on. To call them without a `Simulator`: [Sensitivities](python.md#sensitivities).
+There are two ways to a gradient. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step: with `BDF`, about 8 bytes for each state. So 1000 steps of 100 states need about 1 MB.
+
+At the same tolerance, backwards is mostly less exact. Forwards, the solver chooses its steps so that the derivatives are right too. Backwards, it looks only at the states. In most of our trials with `BDF` the error of the gradient was up to 10 times larger. It can be much larger where data come early, while the solution still changes fast. With diffusion through 100 cells, data in the first tenth of the time and `rtol=1e-6`, it was 1.5e-3 instead of 2.4e-7 near the solution of the fit, as a part of the largest entry. The fits still ended at the same optimum. Two things help:
+
+- A tighter tolerance. With `rtol=1e-8` that error was 2.6e-5.
+- `gradient="forward"`, where data come early or the gradient has to be exact.
+
+`gradient="forward"` is the default, and `"backward"` always goes backwards. `gradient="auto"` goes backwards if one solve needs more than 16 sensitivities, or more than 48 with an explicit method. An unknown that only `outputs` uses needs none, and unknowns that never occur in the same experiment share one. Where there is no way back, such as without room for the steps, it goes forwards. The choice depends on the problem and not on the number of cores. Only the room for the steps depends on the memory of the computer.
+
+`jacobian` always goes forwards. To call both ways without a `Simulator`: [Sensitivities](python.md#sensitivities).
 
 ## Before you trust the fit
 
