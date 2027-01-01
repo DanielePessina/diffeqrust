@@ -1,4 +1,5 @@
 /// Makes the web pages of `docs/`. Apart from the solver, which has no packages from outside.
+/// `web` and its parts are from blood-web: they give the search, and the small script that starts it.
 Package {
     name: "site"
     version: "0.0.1"
@@ -6,5 +7,9 @@ Package {
     deps: [
         Dep { name: "md", source: .Blood },
         Dep { name: "syntax", source: .Blood },
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web" } },
+        Dep { name: "web.docs", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web/docs" } },
+        Dep { name: "web.docs.search", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web/docs/search" }, allow_ffi: true, allow_callbacks: ["bw_call"] },
+        Dep { name: "web.runtime", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web/runtime" } },
     ]
 }

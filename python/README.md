@@ -6,23 +6,19 @@ Solves ordinary differential equations and equations with constraints (DAEs), wi
 import numpy as np
 from diffeqrust import Event, Model, add
 
-# A drug goes from the gut to the blood, and leaves it. Two doses.
+# Water runs from an upper tank into a lower one, and out of it. More is added after 24 hours.
 def rhs(t, y, p):
-    absorbed = p.ka * y.gut
-    return {"gut": -absorbed, "blood": absorbed - p.ke * y.blood}
+    flow = p.k1 * y.upper
+    return {"upper": -flow, "lower": flow - p.k2 * y.lower}
 
-model = Model(rhs, start={"gut": 0.0, "blood": 0.0}, parameters={"ka": 1.0, "ke": 0.1}, events={"dose": Event(add("gut"))})
-r = model.solve(np.linspace(0, 48, 97), schedule={"dose": [(0, 100), (24, 50)]})
-r.y.blood
+model = Model(rhs, start={"upper": 0.0, "lower": 0.0}, parameters={"k1": 1.0, "k2": 0.1}, events={"pour": Event(add("upper"))})
+r = model.solve(np.linspace(0, 48, 97), schedule={"pour": [(0, 100), (24, 50)]})
+r.y.lower
 ```
 
 ## Where it runs
 
-| System | |
-|---|---|
-| macOS 15 or later, Apple silicon | tested |
-| Linux, x86-64 or arm64 | should build, not tested yet |
-| Intel Macs, Windows | no |
+macOS 15 or later with Apple silicon, and Linux. Windows and Macs with Intel processors are not supported.
 
 Python 3.11 or later. Installing compiles the solver, so it also needs Rust 1.101 and a C compiler:
 

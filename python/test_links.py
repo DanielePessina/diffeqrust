@@ -33,7 +33,7 @@ def test_links_lead_somewhere(page):
 
 
 def test_the_front_page_leads_somewhere():
-    links = re.findall(r'href="([^"]+)"', (ROOT / "site" / "banner.html").read_text())
+    links = re.findall(r'href="([^"]+)"', (ROOT / "site" / "parts" / "home.html").read_text())
     for link in links:
         page, _, heading = link.partition("#")
         file = ROOT / "docs" / page.replace(".html", ".md")
@@ -47,8 +47,9 @@ def test_every_page_is_in_the_index():
 
 
 def test_every_guide_is_a_web_page():
-    """The tables of the index and the menu of the site have the same pages, in the same order and with the same names."""
-    tables = "\n".join(re.findall(r"(?m)^\|.*", (ROOT / "docs" / "README.md").read_text()))
+    """The index and the menu of the site have the same sections and pages, in the same order and with the same names."""
+    index = (ROOT / "docs" / "README.md").read_text()
+    listed = re.findall(r"(?m)^## (.+)|^\| \[([^]]+)\]\(([\w-]+)\.md\)", index.partition("## Notes of the project")[0])
     menu = re.search(r"(?s)const MENU.*?\n\]", (ROOT / "site" / "main.blood").read_text())[0]
-    pages = [(name, file) for file, name in re.findall(r'\("([^"]+)", "([^"]+)"\)', menu)]
-    assert pages == [("Overview", "README"), *re.findall(r"\[([^]]+)\]\(([\w-]+)\.md\)", tables)]
+    shown = re.findall(r'\("", "# ([^"]+)"\)|\("([^"]+)", "([^"]+)"\)', menu)
+    assert shown == [(section, file, name) for section, name, file in listed]

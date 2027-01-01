@@ -6,24 +6,24 @@ A solver for ordinary differential equations (ODEs), and for ODEs with constrain
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
 
-This compiles the solver, so it needs [Rust](https://rustup.rs) 1.101 and a C compiler. It is tested on Macs with Apple silicon: [more about installing](docs/getting-started.md#install). **It is early:** names may still change.
+This compiles the solver, so it needs [Rust](https://rustup.rs) 1.101 and a C compiler. [More about installing](docs/getting-started.md#install).
 
 ```python
 import numpy as np
 from diffeqrust import Event, Model, add
 
-# A drug goes from the gut to the blood, and leaves it. Two doses.
+# Water runs from an upper tank into a lower one, and out of it. More is added after 24 hours.
 def rhs(t, y, p):
-    absorbed = p.ka * y.gut
-    return {"gut": -absorbed, "blood": absorbed - p.ke * y.blood}
+    flow = p.k1 * y.upper
+    return {"upper": -flow, "lower": flow - p.k2 * y.lower}
 
-model = Model(rhs, start={"gut": 0.0, "blood": 0.0}, parameters={"ka": 1.0, "ke": 0.1}, events={"dose": Event(add("gut"))})
-r = model.solve(np.linspace(0, 48, 97), schedule={"dose": [(0, 100), (24, 50)]}, sensitivities=["ke"])
-r.y.blood, r.sensitivities.y.blood.ke
+model = Model(rhs, start={"upper": 0.0, "lower": 0.0}, parameters={"k1": 1.0, "k2": 0.1}, events={"pour": Event(add("upper"))})
+r = model.solve(np.linspace(0, 48, 97), schedule={"pour": [(0, 100), (24, 50)]}, sensitivities=["k2"])
+r.y.lower, r.sensitivities.y.lower.k2
 ```
 
 - **19 methods**: BDF, Rosenbrock, implicit and explicit Runge-Kutta.
-- **Events and doses**, answered at the exact time.
+- **Events and discontinuities**, at their exact time.
 - **Exact derivatives** by parameters, forwards and backwards. Also inside JAX and PyTorch.
 - **Many solves at once**, on all cores. One solve runs on one core.
 
@@ -35,7 +35,8 @@ The guides are also web pages, at [danielepessina.github.io/diffeqrust](https://
 |---|---|
 | Install it, and solve a first model | [docs/getting-started.md](docs/getting-started.md) |
 | Copy a program that is close to mine | [docs/examples.md](docs/examples.md) |
-| Choose a method and a tolerance | [docs/methods.md](docs/methods.md) |
+| Choose a method | [docs/methods.md](docs/methods.md) |
+| See how long a solve takes | [docs/timings.md](docs/timings.md) |
 | Look up a part of the Python package | [docs/python.md](docs/python.md) |
 | Solve a model from Rust | [docs/rust.md](docs/rust.md) |
 | Understand the code | [docs/how-it-works.md](docs/how-it-works.md) |

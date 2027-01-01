@@ -444,3 +444,19 @@ Trials on an M1 Pro, one thread.
 | 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
 | Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
 | The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
+
+## 1 January 2027: new documentation
+
+Agreed with mock-ups before it was written.
+
+| Decision | | Why |
+|---|---|---|
+| Five sections: Guide, Examples, Timings, Reference, Inside. Each has its own menu | | one menu of 20 pages mixed what a user needs with how the code works |
+| Every guide stands on its own, with a complete first program and what it prints | | the examples went on from a model on another page |
+| What is missing is said once, on the page for installing | | it was repeated on many pages, where it does not help |
+| The front page solves its model in the browser, with our solver as WebAssembly. Its numbers can be dragged | | it shows what the package does before one installs it. The solver compiles for the browser without a change, to 135 kB compressed |
+| The site has JavaScript of its own, without a library, and needs a server on the own computer | | for the plots, the search, copying, and choices that stay. It was "no server and no JavaScript". The text can be read without it |
+| The search comes from [blood-web](https://github.com/anomalyco/blood-web), at a fixed commit | | it runs in the browser with an index made from our pages, so no service gets what people search for |
+| The times have a page of their own, drawn from a table in Markdown | | the same numbers can be read on GitHub, and compared at a glance on the web |
+| `docs/timings.md` compares only methods of this package until the comparison with others is measured | | no number without a measurement |
+| The guides use two water tanks, and call an event or a switch a discontinuity. One example has doses of a drug | | the solver is for every field. Drug models were on nearly all pages |

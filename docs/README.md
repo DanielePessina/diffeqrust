@@ -6,40 +6,52 @@
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
 
-This needs Rust and a C compiler, and is tested on Macs with Apple silicon: [Install](getting-started.md#install). It is early, and names may still change.
+What it needs: [Install](getting-started.md#install).
 
-## Start here
+## Guide
 
 | | |
 |---|---|
-| [Getting started](getting-started.md) | Install it, solve a first model, and check its numbers |
-| [Examples](examples.md) | Seven complete programs to copy, and what they print |
-| [Methods and tolerances](methods.md) | Which of the 19 methods to take, and how accurate the result is |
+| [Install and first model](getting-started.md) | Install it, solve a first model, and check its numbers |
+| [Choose a method](methods.md) | Which method suits your model |
+| [Check the accuracy](accuracy.md) | See how large the error is, and set the tolerances |
+| [Events and discontinuities](discontinuities.md) | Let a state or a rate jump, at a given time or at a threshold |
+| [Constraints](constraints.md) | Keep an equation true at all times |
+| [Large models](large-models.md) | Write a model with hundreds or thousands of states |
+| [Many solves](many-solves.md) | Solve one model for many parameters |
+| [Derivatives](derivatives.md) | See how a result changes with a parameter |
+| [Fit a model to data](fitting.md) | Find the parameters that explain measurements |
+| [JAX and PyTorch](jax-and-pytorch.md) | Use a solve inside JAX or PyTorch |
+| [When a solve fails](failed-solves.md) | Find out why a solve fails, or looks wrong |
 
-## How do I…
+## Examples
 
-| I want to | Read |
+| | |
 |---|---|
-| Give doses, or react when something crosses a limit | [Doses and events](doses-and-events.md) |
-| Solve one model for many parameters | [Many solves](many-solves.md) |
-| Find the parameters that explain measurements | [Fit a model to data](fitting.md) |
-| Use a solve inside JAX or PyTorch | [JAX and PyTorch](jax-and-pytorch.md) |
-| Find out why a solve fails, or looks wrong | [When a solve fails](failed-solves.md) |
+| [Examples](examples.md) | Seven complete programs to copy, and what they print |
 
-## Look up
+## Timings
+
+| | |
+|---|---|
+| [Timings](timings.md) | How long a solve takes, for 17 models and five methods |
+
+## Reference
 
 | | |
 |---|---|
 | [The Python package](python.md) | All parts of a model, a result and a solver |
+| [All methods](all-methods.md) | The 19 methods, their order and their options |
 | [Start with Rust](rust.md) | The same solver in a Rust program |
-| [How it works](how-it-works.md) | What happens from a Python function to a result, and where the code is |
+| [Words](glossary.md) | What stiff, DAE and other words mean |
 
-## In detail
+## Inside
 
 You do not need these pages to use the package. They say exactly what it does, and why.
 
-| Subject | |
+| | |
 |---|---|
+| [How it works](how-it-works.md) | What happens from a Python function to a result, and where the code is |
 | [Models from Python](models-from-python.md) | How a Python function becomes compiled equations, and the exact rules |
 | [Events](events.md) | What counts as an event, and in which order things happen |
 | [Sensitivities](sensitivities.md) | Derivatives by parameters, forwards and backwards |

@@ -1,0 +1,22 @@
+# The solver for the plots on the web pages, as WebAssembly. Not part of the workspace, which has nothing for the browser.
+[package]
+name = "live"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bde = { path = "../../crates/bde" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

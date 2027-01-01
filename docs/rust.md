@@ -1,6 +1,6 @@
 # Start with Rust
 
-The solver is a crate with the name `bde`. This page is for programs in Rust. From Python, begin with [Getting started](getting-started.md).
+The solver is a crate with the name `bde`. This page is for programs in Rust. From Python, begin with [Install and first model](getting-started.md).
 
 ## Set up
 
@@ -51,24 +51,24 @@ fn main() {
 
 ## A model
 
-For `integrate`, a model is a type that implements `Problem`. Only `size` and `rhs`, the rates of change, are required. This drug goes from the gut to the blood, and leaves it. A second dose comes at 24 hours.
+For `integrate`, a model is a type that implements `Problem`. Only `size` and `rhs`, the rates of change, are required. Water runs from an upper tank into a lower one, and out of it. More water is added after 24 hours.
 
 ```rust
 use bde::{Method, Options, Problem, Saves, Status, Stiff, integrate};
 
-struct Drug {
-    ka: f64,
-    ke: f64,
+struct Tanks {
+    k1: f64,
+    k2: f64,
 }
 
-impl Problem for Drug {
+impl Problem for Tanks {
     fn size(&self) -> usize {
         2
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
-        let absorbed = self.ka * y[0];
-        out[0] = -absorbed;
-        out[1] = absorbed - self.ke * y[1];
+        let flow = self.k1 * y[0];
+        out[0] = -flow;
+        out[1] = flow - self.k2 * y[1];
     }
     // The next time at which something happens, and what happens then.
     fn next_stop(&self, t: f64) -> f64 {
@@ -80,7 +80,7 @@ impl Problem for Drug {
 }
 
 fn main() {
-    let mut model = Drug { ka: 1.0, ke: 0.1 };
+    let mut model = Tanks { k1: 1.0, k2: 0.1 };
     let mut y = [100.0, 0.0];
     let mut work = Stiff::new(&model);
     let mut saves = Saves::at(&[12.0, 24.0, 48.0]);
@@ -88,21 +88,29 @@ fn main() {
 
     assert_eq!(report.status, Status::Success);
     for (t, state) in saves.times.iter().zip(saves.states.chunks(2)) {
-        println!("at {t} h: {:.4} in the gut, {:.4} in the blood", state[0], state[1]);
+        println!("at {t} h: {:.4} in the upper, {:.4} in the lower", state[0], state[1]);
     }
     assert!((y[1] - 5.9543).abs() < 1e-4);
 }
 ```
 
 - `saves.states` has one state after another, which `chunks` takes apart.
-- A state saved at the time of a dose is the one after it.
+- A state saved at the time of an event is the one after it.
 - Without saved times, pass `&mut Saves::none()`.
 - Make `work` once per model, and use it for many solves.
-- `Options::default()` has `rtol: 1e-6` and `atol: 1e-9`. Which method and tolerance to take: [Methods and tolerances](methods.md).
+- `Options::default()` has `rtol: 1e-6` and `atol: 1e-9`. Which method and tolerance to take: [Choose a method](methods.md).
 
 ## Did it work?
 
 Always look at `report.status`. It is `Success`, `Stopped` if an event ended the solve, or the reason of a failure. `y` then belongs to the time `report.t`. The report also counts steps, evaluations and factorisations. All statuses are explained in [solve.rs](../crates/bde/src/solve.rs).
+
+| Status | The message in Python, explained in [When a solve fails](failed-solves.md#reasons) |
+|---|---|
+| `MaxSteps` | too many steps |
+| `StepTooSmall` | no step was short enough |
+| `NonFinite` | became NaN or infinite |
+| `Singular` | the matrix of the method is singular |
+| `Inconsistent` | no state in which every balance holds |
 
 ## What else a model can tell
 
@@ -115,7 +123,7 @@ Each function below is optional. [problem.rs](../crates/bde/src/problem.rs) desc
 | `work` | how many operations one `rhs` takes, roughly | BDF does not know whether it could do without a Jacobian: see [LU or GMRES](gmres.md) |
 | `mass` | the matrix `M` in `M y' = f(t, y)`. A singular one makes a DAE | `M` is the identity |
 | `events`, `event`, `on_event` | functions to watch, and what to do where one crosses zero | no events |
-| `next_stop`, `on_stop` | times at which the state changes, such as doses | no stops |
+| `next_stop`, `on_stop` | times at which the state changes, such as an amount that is added | no stops |
 | `parameters`, `by_parameters`, ... | derivatives by the parameters | no sensitivities |
 
 Examples: [small.rs](../crates/models/src/small.rs) has short models, one of them a DAE. [network.rs](../crates/models/src/network.rs) has a pattern and a Jacobian. More on [events](events.md) and [sensitivities](sensitivities.md).
@@ -127,31 +135,31 @@ Examples: [small.rs](../crates/models/src/small.rs) has short models, one of the
 ```rust
 use bde::{Method, Options, Problem, Status, Stiff, solve_batch};
 
-struct Drug {
-    ke: f64,
+struct Tanks {
+    k2: f64,
 }
 
-impl Problem for Drug {
+impl Problem for Tanks {
     fn size(&self) -> usize {
         2
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -y[0];
-        out[1] = y[0] - self.ke * y[1];
+        out[1] = y[0] - self.k2 * y[1];
     }
 }
 
-fn patient(i: usize) -> (Drug, Vec<f64>) {
-    (Drug { ke: 0.05 + 0.01 * i as f64 }, vec![100.0, 0.0])
+fn variant(i: usize) -> (Tanks, Vec<f64>) {
+    (Tanks { k2: 0.05 + 0.01 * i as f64 }, vec![100.0, 0.0])
 }
 
 fn main() {
-    let mut work = Stiff::new(&patient(0).0);
-    let all = solve_batch(Method::Bdf, 90, &patient, 0.0, 48.0, Options::default(), &mut work, &[24.0, 48.0]);
+    let mut work = Stiff::new(&variant(0).0);
+    let all = solve_batch(Method::Bdf, 90, &variant, 0.0, 48.0, Options::default(), &mut work, &[24.0, 48.0]);
 
     assert!(all.iter().all(|one| one.report.status == Status::Success));
-    println!("patient 5 has {:.4} after 24 hours, and {:.4} after 48", all[5].saves.states[1], all[5].y[1]);
-    let exact = |t: f64| 100.0 / 0.9 * ((-0.1 * t).exp() - (-t).exp()); // For `ke` = 0.1, which patient 5 has.
+    println!("variant 5 has {:.4} after 24 hours, and {:.4} after 48", all[5].saves.states[1], all[5].y[1]);
+    let exact = |t: f64| 100.0 / 0.9 * ((-0.1 * t).exp() - (-t).exp()); // For `k2` = 0.1, which variant 5 has.
     assert!((all[5].saves.states[1] - exact(24.0)).abs() < 1e-3 && (all[5].y[1] - exact(48.0)).abs() < 1e-3);
 }
 ```

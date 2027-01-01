@@ -1,91 +1,83 @@
-# Getting started
+# Install and first model
 
-Install the package, solve a first model, and check how far its numbers can be trusted. You write the equations as a Python function. You do not need to know Rust, the language of the solver.
+Install the package and solve a first model. You write the equations as a Python function, and need no Rust.
 
 ## Install
 
-In a project of [uv](https://docs.astral.sh/uv/):
+In a project of [uv](https://docs.astral.sh/uv/), or with pip:
 
-```sh
+```sh uv
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
 
-With pip: `pip install "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"`.
+```sh pip
+pip install "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+```
 
 This compiles the solver on your computer, which takes about a minute the first time. It needs:
 
-- **Rust 1.101**, from [rustup](https://rustup.rs). We test with this version; older ones are not tried.
+- **Rust 1.101** or later, from [rustup](https://rustup.rs).
 - **Clang**, or another C compiler, which Rust uses to put the library together. On a Mac: `xcode-select --install`.
 - **Python 3.11 or later**.
 
-| System | |
+It works on macOS 15 or later with Apple silicon, and on Linux. Windows and Macs with Intel processors are not supported.
+
+To get a newer version: `uv lock --upgrade-package diffeqrust`, then `uv sync`.
+
+### Extra packages
+
+Some parts need more packages. Name them in brackets, as in `"diffeqrust[jax] @ git+..."`:
+
+| | For |
 |---|---|
-| macOS 15 or later, Apple silicon | works, and is tested |
-| Linux, arm64 | should build, but is not tested |
-| Linux, x86-64 | works, and is tested. See [below](#linux-on-x86-64) for processors from before about 2013, and for several computers |
-| Intel Macs, Windows | no |
-
-For a newer version: `uv lock --upgrade-package diffeqrust`, then `uv sync`.
-
-Some parts need more packages. Name them in brackets: `"diffeqrust[jax] @ git+..."` for JAX, `[torch]` for PyTorch, and `[petab]` for files in SBML and PEtab, which needs Python 3.12.
-
-**It is early.** Names may still change, and there are no releases yet. What is missing: [Not there yet](python.md#not-there-yet).
-
-### Linux on x86-64
-
-The solver is built for the processor it finds. With AVX2 and FMA, which nearly all have since about 2013, it uses them, and then runs on no older one. If you install on one computer and run on another that is older, `import diffeqrust` says so. For one library that runs on all of them, but several times slower:
-
-```sh
-RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
-```
-
-`-C target-cpu=native` gains nothing more: between 0.89 and 1.08 times as fast on three processors of AMD and Intel, on 1 January 2027.
+| `[jax]` | [JAX](jax-and-pytorch.md#in-jax) |
+| `[torch]` | [PyTorch](jax-and-pytorch.md#in-pytorch) |
+| `[petab]` | [files in SBML and PEtab](fitting.md#from-files-and-tables). Needs Python 3.12 |
 
 ## A first model
 
-A drug goes from the gut to the blood, and leaves it. There are two doses: 100 at the start, and 50 after 24 hours. Put this in a file `first.py`, and start it with `uv run first.py`:
+Water runs from an upper tank into a lower one, and out of it. You pour 100 litres into the upper tank at the start, and 50 litres after 24 hours. `k1` and `k2` say how fast the two tanks empty, per hour. Put this in a file `first.py`, and start it with `uv run first.py`, or with `python first.py` if you used pip:
 
 ```python
 import numpy as np
 from diffeqrust import Event, Model, add
 
 def rhs(t, y, p):
-    absorbed = p.ka * y.gut
-    return {"gut": -absorbed, "blood": absorbed - p.ke * y.blood}
+    flow = p.k1 * y.upper
+    return {"upper": -flow, "lower": flow - p.k2 * y.lower}
 
 model = Model(
     rhs,
-    start={"gut": 0.0, "blood": 0.0},
-    parameters={"ka": 1.0, "ke": 0.1},
-    events={"dose": Event(add("gut"))},
+    start={"upper": 0.0, "lower": 0.0},
+    parameters={"k1": 1.0, "k2": 0.1},
+    events={"pour": Event(add("upper"))},
 )
 
 t = np.linspace(0, 48, 97)
-plan = {"dose": [(0, 100), (24, 50)]}
+plan = {"pour": [(0, 100), (24, 50)]}
 r = model.solve(t, schedule=plan)
 
-print("at the end:", r.y.blood[-1])
-print("highest:", r.y.blood.max(), "at", r.t[r.y.blood.argmax()], "h")
+print("hours:", r.t[::24])
+print("lower:", r.y.lower[::24])
 ```
 
 It prints:
 
 ```text
-at the end: 5.954301714730002
-highest: 77.41280819695655 at 2.5 h
+hours: [ 0. 12. 24. 36. 48.]
+lower: [ 0.         33.46534082 10.07977253 19.7686396   5.95430171]
 ```
 
 - `rhs` returns the rate of change of each state. `y` has the states, `p` the parameters.
-- `start` and `parameters` give the names and the usual values. Nothing else has to be declared.
-- An event changes the state at once. This one adds to `gut`. The `schedule` says when and how much, so each solve can have its own.
+- `start` and `parameters` give the names and the usual values.
+- The event adds to `upper`. The `schedule` says when and how much, and each solve can have its own.
 
-The first solve of a new model takes longer, because the equations are compiled. The compiled model stays on disk for the next time.
+The first solve of a new model takes longer, because the equations are compiled. The compiled model is kept on disk.
 
 ## Read the result
 
-- `r.y.blood` has the amount in the blood at each time in `t`, and `r.t` has the times.
-- At the time of a dose, the results hold the value just **after** it.
-- "Highest" above means the highest of the saved values, every half hour. The solver takes its own steps, so more times in `t` show more of the curve but do not make it more accurate.
+- `r.y.lower` has the litres in the lower tank at each time in `t`, here every half hour. `r.t` has the times.
+- At the time of a pour, the results hold the value just **after** it.
 - `r.to_pandas()` makes a table with a row for each time. It needs pandas.
 
 All parts of a result: [Results](python.md#results).
@@ -95,47 +87,57 @@ All parts of a result: [Results](python.md#results).
 Name only what differs. The rest keeps its usual value, and a name that the model does not have is an error.
 
 ```python
-faster = model.solve(t, {"ke": 0.2}, schedule=plan)
-print("at the end, if it leaves twice as fast:", faster.y.blood[-1])
+faster = model.solve(t, {"k2": 0.2}, schedule=plan)
+print("at the end, if the lower tank empties twice as fast:", faster.y.lower[-1])
 ```
 
 ```text
-at the end, if it leaves twice as fast: 0.5228255384024751
+at the end, if the lower tank empties twice as fast: 0.5228255384024751
 ```
 
 For your own model, change `rhs`, `start` and `parameters`. Write the equations with NumPy, and use `np.where` in place of `if`.
 
-## Before you trust the numbers
+## Before you use the numbers
 
-A solver gives approximate numbers. No error message tells you that they are less accurate than you need. Check these points once for each new model:
-
-1. **Solve again with smaller tolerances**, here 100 times smaller, and compare. The difference is about the error of the first solve.
-
-```python
-from diffeqrust import BDF
-
-finer = model.solve(t, schedule=plan, solver=BDF(rtol=1e-8, atol=1e-11))
-print(f"largest difference: {np.abs(r.y.blood - finer.y.blood).max():.1e}")
-```
-
-```text
-largest difference: 5.9e-05
-```
-
-2. **Compare `atol` with your smallest state.** The solver does not look after digits below `atol`, which is `1e-9` if you do not set it. If a state is around `1e-9` itself, because it is in mol/l for example, give that state a smaller one: `BDF(atol={"blood": 1e-15})`.
-3. **Look at when events happened.** `r.event_times.dose` has the times. A dose at the last time in `t` or later is not given.
-4. **After many solves, look at `r.ok`.** A failed one has NaN in its results and does not stop the others.
-
-More about both tolerances: [Methods and tolerances](methods.md#tolerances).
+Solve each new model twice, the second time with smaller tolerances, and compare the results: [Check the accuracy](accuracy.md).
 
 ## Where to go next
 
 | I want to | Read |
 |---|---|
+| Know which method to take | [Choose a method](methods.md) |
+| Know how accurate a result is | [Check the accuracy](accuracy.md) |
 | Copy a complete program that is close to mine | [Examples](examples.md) |
-| Give doses, or react to a threshold | [Doses and events](doses-and-events.md) |
-| Solve one model for many patients or parameters | [Many solves](many-solves.md) |
+| Let something jump at a given time, or at a threshold | [Events and discontinuities](discontinuities.md) |
+| Solve one model for many parameters or starts | [Many solves](many-solves.md) |
+| Compute a concentration, a signal or an area under a curve | [Outputs](python.md#outputs) |
 | Fit parameters to measurements | [Fit a model to data](fitting.md) |
+| Keep an equation true at all times | [Constraints](constraints.md) |
+| Write a model with thousands of states | [Large models](large-models.md) |
+| Know how a result changes with a parameter | [Derivatives](derivatives.md) |
 | Use a solve inside JAX or PyTorch | [JAX and PyTorch](jax-and-pytorch.md) |
 | Find out why a solve fails | [When a solve fails](failed-solves.md) |
 | Look up a part of the package | [The Python package](python.md) |
+
+## Install for an older processor
+
+On Linux with an x86-64 processor, the solver is built for the computer on which you install it. To run it on an older one too, such as on a cluster with different computers, build it for all of them. It is then several times slower:
+
+```sh
+RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+```
+
+## Versions
+
+There are no releases yet, and names can change until there is one.
+
+Equations cannot contain `np.interp` or other tables of measured values. [`Model.from_function`](python.md#models-from-other-code) solves models with them, without derivatives.
+
+## Future plans
+
+- Releases on PyPI
+- Starts in a steady state
+- Ready-made infusions
+- Second derivatives
+- Several cores for one solve
+- Results as xarray

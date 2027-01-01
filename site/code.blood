@@ -1,0 +1,67 @@
+/// Blocks of code: their colours, and the names of those that are versions of each other.
+namespace site
+
+/// What stands behind the language of each block of code that has one: "uv" for "```sh uv".
+/// Neighbours with such a name become one block, in which the reader picks a version.
+fn fence_titles(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let inside = false
+    for line in source.lines() {
+        if !line.starts_with("```") { continue }
+        inside = !inside
+        if !inside || line.len() == 3 { continue }
+        let info = line[3..].trim()
+        let space = info.find(" ") ?? info.len()
+        out.push(info[space..].trim())
+    }
+    out
+}
+
+/// Colours the blocks of code whose language is known.
+fn paint_code(body: str, titles: [str]) -> str {
+    let parts = body.split("<pre><code class=\"language-")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let language = part.split("\"")[0].clone()
+        let code = between(part, ">", "</code>") ?? ""
+        let title = if titles[i - 1].is_empty() { "" } else { " data-tab=\"${titles[i - 1]}\"" }
+        out.push("<pre class=\"${if language == "text" { "printed" } else { "code" }}\"$title><code>")
+        out.push(paint(language, plain(code)))
+        out.push(part[language.len() + 2 + code.len()..])
+    }
+    out
+}
+
+fn paint(language: str, code: str) -> str {
+    let out = ""
+    let lexer = syntax.start(language)
+    let spans: Vec<syntax.Span> = []
+    for line in code.lines() {
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        let done: u64 = 0
+        for s in spans {
+            out.push(escaped(line[done..s.start].clone()))
+            let text = escaped(line[s.start..s.end].clone())
+            match class(s.tone) {
+                .Some(name) => out.push("<i class=\"$name\">$text</i>")
+                .None => out.push(text)
+            }
+            done = s.end
+        }
+        out.push(escaped(line[done..].clone()))
+        out.push("\n")
+    }
+    out
+}
+
+/// Few colours: more of them make code harder to read, not easier.
+fn class(tone: syntax.Tone) -> Option<str> {
+    match tone {
+        .Comment => .Some("comment")
+        .Keyword => .Some("keyword")
+        .StringLit => .Some("text")
+        _ => .None
+    }
+}

@@ -43,12 +43,23 @@ def check(program, want, names):
     np.testing.assert_allclose(*([float(x) for x in re.findall(number, text)] for text in (out, want)), rtol=1e-3, atol=1e-6)
 
 
-@pytest.mark.parametrize("name, count", [("getting-started", 3), ("failed-solves", 2)])
-def test_pages_whose_programs_go_on_from_each_other(name, count):
-    page, names = (DOCS / f"{name}.md").read_text(), {}
-    assert page.count("```python") == len(printed(page)) == count
-    for program, want in printed(page).items():
-        check(program, want, names)
+@pytest.mark.parametrize("name", ["getting-started", "methods", "accuracy", "discontinuities", "constraints", "large-models", "many-solves", "derivatives", "fitting", "jax-and-pytorch", "failed-solves"])
+def test_pages_whose_programs_go_on_from_each_other(name):
+    """In order, as a reader would copy them. Those that read a file of the reader are in test_api_page.py."""
+    page, names = (DOCS / f"{name}.md").read_text(), {"__name__": "example"}
+    if name == "jax-and-pytorch":
+        pytest.importorskip("jax"), pytest.importorskip("torch")
+    for program in re.findall(r"(?s)```python\n(.*?)```", page):
+        if '("problem.yaml")' not in program and '("model.xml")' not in program:
+            check(program, printed(page).get(program, ""), names)
+
+
+def test_the_program_of_the_front_page():
+    """The page solves it in the browser, and site/live has a test that it draws the same numbers."""
+    page = (DOCS.parent / "site" / "parts" / "home.html").read_text()
+    program = re.sub(r"<[^>]+>", "", re.search(r'(?s)id="program"><code>(.*?)</code>', page)[1])
+    exec(program, names := {})
+    np.testing.assert_allclose(names["r"].y.lower[-1], 5.9543, rtol=1e-4)
 
 
 def test_every_section_has_one_program():
@@ -67,8 +78,8 @@ def test_stiff():
         found["model"].solve(found["t"], solver=Tsit5())
 
 
-def test_doses_and_events():
-    found = run("Doses and events")
+def test_repeated_doses():
+    found = run("Repeated doses")
     r = found["r"]
     np.testing.assert_allclose(r.event_times.dose, [0.5, 12.5, 24.5, 36.5])
     assert r.stopped and r.event_times.gone.tolist() == [r.t_end] and r.t_end > 36.5 and np.isnan(r.y.blood[-1])
@@ -88,9 +99,9 @@ def test_dae():
 
 def test_many_solves():
     found = run("Many solves")
-    r, t, ke = found["r"], found["t"], found["ke"][:, None]
-    assert r.y.blood.shape == (1000, 97) and r.ok.all()
-    np.testing.assert_allclose(r.y.blood[:, :48], (100 / (1 - ke) * (np.exp(-ke * t) - np.exp(-t)))[:, :48], atol=1e-2)
+    r, t, k2 = found["r"], found["t"], found["k2"][:, None]
+    assert r.y.lower.shape == (1000, 97) and r.ok.all()
+    np.testing.assert_allclose(r.y.lower[:, :48], (100 / (1 - k2) * (np.exp(-k2 * t) - np.exp(-t)))[:, :48], atol=1e-2)
 
 
 def test_fit():
@@ -105,11 +116,11 @@ def test_fit():
 def test_jax():
     pytest.importorskip("jax")
     found = run("JAX")
-    np.testing.assert_allclose(found["by_dose"], found["value"] / 100, rtol=1e-5)
+    np.testing.assert_allclose(found["by_amount"], found["value"] / 100, rtol=1e-5)
     small = 1e-4
-    np.testing.assert_allclose(found["by_ke"], (found["highest"](0.1 + small, 100.0) - found["highest"](0.1 - small, 100.0)) / (2 * small), rtol=1e-2)
+    np.testing.assert_allclose(found["by_k2"], (found["at_end"](0.1 + small, 100.0) - found["at_end"](0.1 - small, 100.0)) / (2 * small), rtol=1e-2)
 
 
 def test_pytorch():
     pytest.importorskip("torch")
-    np.testing.assert_allclose(np.exp(run("PyTorch")["log_ke"].item()), 0.3, rtol=1e-3)
+    np.testing.assert_allclose(np.exp(run("PyTorch")["log_k2"].item()), 0.3, rtol=1e-3)

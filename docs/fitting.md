@@ -1,24 +1,97 @@
 # Fit a model to data
 
-This package does not fit. It gives an optimiser or a sampler what it needs: simulated values, and their exact derivatives. A complete program with SciPy is in [Examples](examples.md#a-fit-with-gradients).
+Fit with the package of your choice, such as SciPy, Ipopt, pyPESTO or PyTorch. diffeqrust gives it the simulated values and their derivatives.
 
-## A simulator
+## A fit with SciPy
 
-Optimisers such as Ipopt, pyPESTO, Ceres and SciPy want one row of numbers `x` in, and plain arrays out. A `Simulator` is that connection. It knows nothing about any of them, or about noise or likelihoods.
-
-Here a mouse and a human got a drug. They share the rate `ka`, and each has its own `ke`. The `model` also has a parameter `weight`, which is known:
+Water runs from an upper tank into a lower one, and out of it. The level of the lower tank was measured in two experiments, which began with different amounts. They share the rate `k1` of the upper tank. The lower one was opened less in the second experiment, so each has its own rate `k2`. This program finds the three rates. It needs SciPy:
 
 ```python
-from diffeqrust import Experiment
+import numpy as np
+from scipy.optimize import least_squares
+from diffeqrust import Event, Experiment, Model, add
 
+def rhs(t, y, p):
+    flow = p.k1 * y.upper
+    return {"upper": -flow, "lower": flow - p.k2 * y.lower}
+
+model = Model(
+    rhs,
+    start={"upper": 0.0, "lower": 0.0},
+    parameters={"k1": 1.0, "k2": 0.1},
+    events={"pour": Event(add("upper"))},
+)
+
+times = [0.5, 1, 2, 4, 8, 24]
 experiments = [
-    Experiment(t_low, schedule={"dose": [(0, 50)]}, parameters={"weight": 0.02, "ke": "ke_mouse"}),
-    Experiment(t_high, schedule={"dose": [(0, 200)]}, parameters={"weight": 70.0, "ke": "ke_human"}),
+    Experiment(
+        times, t0=0, schedule={"pour": [(0, 50)]}, parameters={"k2": "k2_first"}
+    ),
+    Experiment(
+        times, t0=0, schedule={"pour": [(0, 200)]}, parameters={"k2": "k2_second"}
+    ),
 ]
-sim = model.simulator(experiments, unknown=["ka", "ke_mouse", "ke_human"], observe=["blood"], log10=True)
+sim = model.simulator(
+    experiments,
+    unknown=["k1", "k2_first", "k2_second"],
+    observe=["lower"],
+    log10=True,
+)
+
+# Measurements, made up here with known rates and 3 % noise.
+true = [0.7, 0.3, 0.15]
+noise = np.random.default_rng(1).standard_normal(12)
+data = sim.values(np.log10(true)) * (1 + 0.03 * noise)
+
+def residuals(x):
+    return (sim.values(x) - data) / (0.03 * data)
+
+def slopes(x):
+    return sim.jacobian(x) / (0.03 * data)[:, None]
+
+fit = least_squares(residuals, np.log10([1.0, 0.1, 0.1]), jac=slopes)
+for name, rate in zip(sim.names, 10**fit.x):
+    print(name, rate)
 ```
 
-An `Experiment` describes one solve: its times, doses, start, and what differs in its parameters. That is a number, or the name of an unknown that only some experiments share. As in `solve`, it starts at its first time, or at `t0=`. With `name="mouse"`, `sim.index` calls it so.
+```text
+k1 0.7055658476553271
+k2_first 0.2990111278140509
+k2_second 0.1491594357251699
+```
+
+- An `Experiment` is one solve: its times, schedule and start, and the parameters that differ. A parameter is a number, or the name of an unknown, such as `"k2_first"`. It starts at its first time, or at `t0`.
+- A `Simulator` connects the model to the optimiser. One row of numbers `x` goes in, in the order of `sim.names`, and plain arrays come out.
+- With `log10=True`, `x` has the logarithms of the rates. This keeps the rates positive, and suits rates of different size.
+
+## Check the fit
+
+- Start from several points, since an optimiser can end in the wrong place.
+- If values are NaN, look at `sim.errors`. Parameters far from the answer can make a model that cannot be solved: [When a solve fails](failed-solves.md).
+- Keep the error of the solver much smaller than the noise. If the optimiser stops early, a smaller `rtol` can help, because its gradient is then more exact.
+
+## If you measure something other than a state
+
+An instrument often shows something else, such as a level or a voltage. Give the model `outputs`, which compute it from the states, and name them in `observe`:
+
+```python
+with_level = Model(
+    rhs,
+    start={"upper": 0.0, "lower": 0.0},
+    parameters={"k1": 1.0, "k2": 0.1, "area": 5.0},
+    events={"pour": Event(add("upper"))},
+    outputs=lambda t, y, p: {"level": y.lower / p.area},
+)
+sim_level = with_level.simulator(
+    experiments,
+    unknown=["k1", "k2_first", "k2_second", "area"],
+    observe=["level"],
+)
+```
+
+More about them: [Outputs](python.md#outputs).
+
+## What a simulator gives
 
 | | Gives | For |
 |---|---|---|
@@ -30,48 +103,78 @@ An `Experiment` describes one solve: its times, doses, start, and what differs i
 | `sim.value_and_gradient(x, loss)` | a number and its gradient; `loss(values)` returns a number and its derivative | Ipopt, quasi-Newton methods, Hamiltonian Monte Carlo |
 | `sim.index` | experiment, time and name of each value | matching with a table of data |
 
-- All experiments are solved together, on all cores. Where there are fewer than five, with many unknowns, `jacobian` also spreads the unknowns over the cores, with implicit methods and from 16 states on. The digits do not depend on how many cores there are.
-- `solver=` is as everywhere. The way to the gradient in `value_and_gradient` is chosen by `gradient=`: `"auto"`, the default, goes backwards for many unknowns; `"forward"` and `"backward"` always go one way. See [Forwards or backwards](#forwards-or-backwards).
+- All experiments are solved together, on all cores. The digits do not depend on how many cores there are.
+- `solver=` is the method with its tolerances, as in `solve`.
 - `observe` names outputs or states. Without it, all outputs are observed, or all states of a model without outputs.
 - A solve that fails gives NaN, and `sim.errors` has the reason for each experiment.
 - One `Simulator` can be used from several threads.
 
-With SciPy, for example:
+If your optimiser wants one number and its gradient, give `value_and_gradient` a function that turns the values into that number, and into its derivative by each value:
 
 ```python
-least_squares(lambda x: sim.values(x) - data, x0, sim.jacobian)
+def loss(values):
+    off = (values - data) / (0.03 * data)
+    return 0.5 * off @ off, off / (0.03 * data)
+
+value, gradient = sim.value_and_gradient(fit.x, loss)
+print("misfit:", value)
+```
+
+```text
+misfit: 1.998424290841319
 ```
 
 ## From files and tables
 
+**A table of data.** `table.read` makes the experiments from a data frame of pandas or Polars, or from a dictionary of columns. Each row is a measurement or an event, and a row with an amount is an event:
+
 ```python
-from diffeqrust import petab, sbml, table
+from diffeqrust import table
 
-model = sbml.read("model.xml")                     # a `Model`
-
-problem = petab.read("problem.yaml")               # reads the model and the experiments of a fitting problem
-problem.model, problem.experiments, problem.unknown
-
-experiments = table.read(frame, experiment="id", time="time", amount="dose", to="dose")     # from a data frame
+frame = {
+    "id": [1, 1, 1, 2, 2],
+    "hours": [0, 2, 8, 0, 4],
+    "added": [50, 0, 0, 200, 0],
+}
+experiments = table.read(
+    frame, experiment="id", time="hours", amount="added", to="pour"
+)
+print(model.simulator(experiments, unknown=["k2"], observe=["lower"]).values([0.1]))
 ```
 
-Each of these gives a list of `Experiment`, for `model.simulator`. The table has one row for each measurement or dose; a row with an amount is a dose. An experiment starts at its first row. `sbml` and `petab` need the extra packages of `[petab]`, see [Install](getting-started.md#install). They know only a part of both formats; anything else is an error that names it.
+```text
+[ 37.96638449  24.94408285 144.8898174 ]
+```
+
+`to` names the event that adds the amounts. An experiment starts at its first row.
+
+**A fitting problem in PEtab.** `petab.read` reads the model, the experiments and the unknowns. PEtab and SBML need the extra packages of `[petab]`: [Install](getting-started.md#extra-packages).
+
+```python
+from diffeqrust import petab
+
+problem = petab.read("problem.yaml")
+sim = problem.model.simulator(
+    problem.experiments, problem.unknown, log10=problem.log10
+)
+```
+
+**A model in SBML.** The states of the model are the concentrations of the species:
+
+```python
+import libsbml
+from diffeqrust.sbml import Network
+
+document = libsbml.readSBMLFromFile("model.xml")
+network_model = Network(document.getModel()).model()
+```
+
+diffeqrust reads a part of both formats. If a file uses something else, an error names it.
 
 ## Forwards or backwards
 
-There are two ways to a gradient. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step: with `BDF`, about 8 bytes for each state. So 1000 steps of 100 states need about 1 MB.
+A gradient can be computed in two ways. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step. `value_and_gradient` chooses for you, and `gradient="forward"` or `"backward"` always goes one way.
 
-`gradient="auto"` is the default. It goes backwards if one solve needs more than 16 sensitivities, more than 24 with `BDF`, or more than 48 with an explicit method. An unknown that only `outputs` uses needs none, and unknowns that never occur in the same experiment share one. Where there is no way back, such as without room for the steps, it goes forwards. The choice depends on the problem and not on the number of cores. Only the room for the steps depends on the memory of the computer.
+Use `rtol=1e-4` or smaller, such as the default. With a looser tolerance, a fit that goes backwards can stop a little too early.
 
-**Backwards, use `rtol=1e-4` or smaller.** The default, `1e-6`, is fine. With a looser tolerance, a fit that goes backwards can stop a little too early: with `BDF` and `rtol=1e-3`, 6 of 60 fits of a diffusion did, and none with `1e-4`.
-
-Backwards, `BDF` and `Radau5` solve at a tenth of the tolerance that you give. Otherwise their gradient would be less exact than forwards, as only one sensitivity decides on the steps and not each of them. So the values that `loss` gets are also more exact than those of `sim.values`. In our trials the gradient was then more exact than forwards in most cases. With the other methods its error was two to four times as large as forwards, but seldom above the tolerance.
-
-`jacobian` always goes forwards. To call both ways without a `Simulator`: [Sensitivities](python.md#sensitivities).
-
-## Before you trust the fit
-
-- **Start from several points.** An optimiser can end in the wrong place.
-- **Look at `sim.errors`** if values are NaN. Some parameters far from the answer make a model that cannot be solved: [When a solve fails](failed-solves.md).
-- **Solve tighter than you measure.** The error of the solver should be much smaller than the noise. If the optimiser stops early, a smaller `rtol` can help, because its gradient is then more exact.
-- **Use `log10=True`** for rates. It keeps them positive, and suits rates of very different size.
+How it chooses: [Sensitivities](sensitivities.md#how-a-simulator-chooses). To call both ways without a `Simulator`: [Derivatives](derivatives.md).

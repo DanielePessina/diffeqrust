@@ -1,0 +1,55 @@
+<h1>An ODE solver for Python, written in Rust</h1>
+<p class="lead">Write your model as a Python function. diffeqrust compiles it, derives its exact derivatives and solves it, with events, discontinuities and constraints.</p>
+
+<div class="try">
+<pre class="code" id="program"><code><i class="keyword">import</i> numpy <i class="keyword">as</i> np
+<i class="keyword">from</i> diffeqrust <i class="keyword">import</i> Event, Model, add
+
+<i class="keyword">def</i> rhs(t, y, p):
+    flow = p.k1 * y.upper
+    <i class="keyword">return</i> {<i class="text">"upper"</i>: -flow,
+            <i class="text">"lower"</i>: flow - p.k2 * y.lower}
+
+model = Model(
+    rhs,
+    start={<i class="text">"upper"</i>: 0.0, <i class="text">"lower"</i>: 0.0},
+    parameters={<i class="text">"k1"</i>: 1.0, <i class="text">"k2"</i>: <b data-knob="k2" data-min="0.02" data-max="0.5" data-step="0.01" aria-label="k2, the rate at which the lower tank empties">0.1</b>},
+    events={<i class="text">"pour"</i>: Event(add(<i class="text">"upper"</i>))},
+)
+
+t = np.linspace(0, 48, 97)
+pours = [(0, <b data-knob="first" data-min="0" data-max="200" data-step="5" aria-label="First amount">100</b>), (<b data-knob="at" data-min="2" data-max="44" data-step="1" aria-label="Time of the second amount, in hours">24</b>, <b data-knob="second" data-min="0" data-max="200" data-step="5" aria-label="Second amount">50</b>)]
+r = model.solve(t, schedule={<i class="text">"pour"</i>: pours})
+</code></pre>
+<figure class="plot" data-plot="tanks" data-knobs><svg role="img" aria-label="The amount in the lower tank over 48 hours, for the program"></svg>
+<figcaption>Drag a blue number in the program. diffeqrust solves the model again in your browser.</figcaption></figure>
+</div>
+
+<div class="install">
+<pre class="code" data-tab="uv"><code>uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+</code></pre>
+<pre class="code" data-tab="pip"><code>pip install "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+</code></pre>
+<a class="go" href="getting-started.html">Solve your first model</a>
+</div>
+
+<h2>What it is made for</h2>
+<div class="three">
+<a href="methods.html"><figure data-plot="stiff"><svg role="img" aria-label="Two substances of a reaction over eight decades of time"></svg></figure><b>Stiff models</b><span>Reactions that take milliseconds next to reactions that take hours, from three states to thousands.</span></a>
+<a href="many-solves.html"><figure data-plot="many"><svg role="img" aria-label="The same model solved for 40 values of k2"></svg></figure><b>Many solves at once</b><span>One call solves the model for thousands of parameters, starts or schedules, on all cores.</span></a>
+<a href="derivatives.html"><figure data-plot="derivative"><svg role="img" aria-label="How much the amount in the lower tank changes with k2"></svg></figure><b>Exact derivatives</b><span>How each result changes with each parameter, for a fit, JAX or PyTorch.</span></a>
+</div>
+
+<h2>I want to…</h2>
+<ul class="wishes">
+<li><a href="discontinuities.html">let something jump, at a time or at a threshold</a></li>
+<li><a href="constraints.html">keep an equation true at all times</a></li>
+<li><a href="fitting.html">fit parameters to measurements</a></li>
+<li><a href="methods.html">know which method to take</a></li>
+<li><a href="accuracy.html">know how accurate a result is</a></li>
+<li><a href="large-models.html">write a model with thousands of states</a></li>
+<li><a href="timings.html">see how long a solve takes</a></li>
+<li><a href="jax-and-pytorch.html">use a solve inside JAX or PyTorch</a></li>
+<li><a href="failed-solves.html">find out why a solve fails</a></li>
+<li><a href="rust.html">use the solver from Rust</a></li>
+</ul>
