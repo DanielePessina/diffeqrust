@@ -47,6 +47,12 @@ priv const MENU: [(str, str); 36] = [
 /// Files that are not pages, such as the notes of the project, are shown there.
 priv const SOURCE: str = "https://github.com/DanielePessina/diffeqrust/blob/main/"
 
+/// Where the pages are published.
+priv const SITE: str = "https://danielepessina.github.io/diffeqrust/"
+
+/// Shows Google that the site is ours. Search Console asks for it again from time to time, so it has to stay.
+priv const GOOGLE: str = "google05262a1df685974f.html"
+
 /// Something that a page has only on the web: the page, a piece of its HTML, and the file that goes right after the first such piece.
 priv const PARTS: [(str, str, str); 4] = [
     ("getting-started", "<pre class=\"printed\">", "plot.html"),
@@ -76,11 +82,14 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, web.docs.BadPage } {
             for (page, piece, file) in PARTS {
                 if page == name { body = insert_after(body, piece, std.sys.Fs.read_text("$own/parts/$file")?) }
             }
-            std.sys.write_text("$out/$name.html", page(name, body))?
+            std.sys.write_text("$out/$name.html", page(name, summary(source), body))?
             pages.push(searchable(name, label, source)?)
             anchors.push(heading_ids(body))
         }
-        std.sys.write_text("$out/index.html", page("", std.sys.Fs.read_text("$own/parts/home.html")?))?
+        std.sys.write_text("$out/index.html", page("", ABOUT, std.sys.Fs.read_text("$own/parts/home.html")?))?
+
+        std.sys.write_text("$out/sitemap.xml", sitemap())?
+        copy("$own/$GOOGLE", "$out/$GOOGLE")?
 
         std.sys.Fs.write("$assets/search.bin", web.encode(search_index(pages, anchors)))?
         copy("$built/search.wasm", "$assets/search.wasm")?
@@ -90,6 +99,23 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, web.docs.BadPage } {
         for part in web.runtime.all() { std.sys.write_text("$assets/${part.hashed_name}", part.hashed_body)? }
     }
     0
+}
+
+/// The one address of a page, for search engines: the front page also answers at index.html.
+fn address(name: str) -> str { if name.is_empty() { SITE.clone() } else { "$SITE$name.html" } }
+
+/// The list of all pages for search engines.
+priv fn sitemap() -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n<url><loc>${address("")}</loc></url>\n"
+    for (name, _) in MENU { if !name.is_empty() { out.push("<url><loc>${address(name)}</loc></url>\n") } }
+    out.push("</urlset>\n")
+    out
+}
+
+/// What a page is about: its first paragraph, unless it begins with a heading or a table.
+priv fn summary(source: str) -> str {
+    let body = source[(source.find("\n") ?? 0)..].trim()
+    if body.starts_with("#") || body.starts_with("|") { ABOUT.clone() } else { first_paragraph(body) }
 }
 
 priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(to, std.sys.Fs.read(from)?)? }

@@ -1,6 +1,8 @@
 # diffeqrust
 
-Solves ordinary differential equations and equations with constraints (DAEs), with events, many at once, and with exact derivatives. You write the equations as a Python function; the solver is compiled code. It works inside JAX and PyTorch.
+Python bindings for a solver of ordinary differential equations (ODEs) and equations with constraints (DAEs), written in Rust. It is made for stiff systems, with events, many solves at once and exact derivatives. You write the equations as a Python function, so you do not need to know Rust. It works inside JAX and PyTorch.
+
+[Documentation](https://danielepessina.github.io/diffeqrust/) · [Source](https://github.com/DanielePessina/diffeqrust)
 
 ```python
 import numpy as np
@@ -26,7 +28,7 @@ Python 3.11 or later. Installing compiles the solver, so it also needs Rust 1.10
 uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
 ```
 
-More in [the guide](https://github.com/DanielePessina/diffeqrust/blob/main/docs/getting-started.md#install).
+More in [the guide](https://github.com/DanielePessina/diffeqrust/blob/main/docs/getting-started.md).
 
 | Extra | For |
 |---|---|
