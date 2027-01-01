@@ -12,6 +12,20 @@ No public name is new. The steps, and so the code, are the same as before.
 | Whether the results are conditions or balances is looked up for all results of a function at once | | it was up to five calls for each state |
 | A condition among them is still named. The names are only worked out then | | they were written out for each event, and hardly ever read |
 
+## 1 January 2027: gradients of fits with many experiments
+
+Trials on an M1 Pro with 8 threads and `BDF()`, before and after in turn, median of five. The model has two states and a dose. The fits are whole ones with L-BFGS.
+
+The cause: with a `ke` and a `v` for each of 1,600 experiments, the solver took less than a tenth of the time of `value_and_gradient`. The rest went into a Jacobian of 16,000 x 3,201 numbers, nearly all zero. And where one experiment had 4,000 times and 999 had ten, each of those got 3,990 empty rows, for which the outputs were worked out too.
+
+| Decision | | Why |
+|---|---|---|
+| `value_and_gradient` with columns makes no Jacobian. Each solve adds up its rows times the weights, and then each unknown number its solves | | the gradient of those 1,600 experiments takes 46 instead of 354 ms. A fit of 1,000 with 2,001 unknowns takes 1.4 instead of 5.5 s, and 4.0 instead of 8.1 s on one thread. The losses differ by 3e-11 of their size, and there are as many calls |
+| The `Simulator` works with the rows that exist, and not with a table of solves x times | | 52 instead of 555 ms for the gradient with the long experiment, and 30 instead of 180 ms for the values. Both are the same to the last digit in values and Jacobians |
+| A fit with 20 experiments and 10 shared unknowns has no way of its own | | it takes as long as before |
+| If a measurement or a solve is NaN, only the unknown numbers of that experiment have NaN in the gradient | | so it is with `gradient="backward"`. Before, zero times NaN spoilt all of them. The value of the loss is NaN as before |
+| The rows are copied if experiments have different numbers of times | | with 400 states, two of them observed, and experiments with 50 and 51 times, that costs 0.25 of 3.9 ms |
+
 ## 1 January 2027: backwards by itself
 
 Trials on an M1 Pro, after the two changes below to recorded solves. "Random gradients" are of random models with 3 to 30 states, doses, events, balances or a start from parameters, with 1 to 3 experiments and weights. Their error is measured against BDF forward at 1e-10.
