@@ -212,7 +212,7 @@ class Model:
         # The parameters that the solution depends on. Only `outputs` may use the others.
         solved = [*read.equations, *read.switches, *read.whens, *read.start, *(f for some in (*read.changes.values(), *read.delays.values()) for f in some)]
         self._matters = way.reads(solved, "p")
-        self._condition_reads = _pattern_of(way.reads_of_each(read.switches + read.whens), len(self._y))
+        self._condition_reads = _pattern_of(way.reads_of_each(read.switches + read.whens, [*self._t, *self._y]), len(self._y))
         # What the solver may call. The loops or formulas of df/dy are found now, its machine code when a method needs it. Without `t` in the equations
         # there is no df/dt, and without events and switches there are no conditions.
         timed = way.reads(read.equations, "t")[0]
@@ -833,10 +833,10 @@ def _checked_events(events):
 
 
 def _pattern_of(reads, n):
-    """For the solver: which states each event function reads, and `n` if it reads the time. None if it does not help to know."""
+    """For the solver: which states each event function reads, and `n` if it reads the time, which is number 0 in `reads`. None if it does not help to know."""
     if reads is None or len(reads) < 2:
         return None
-    return np.cumsum([0, *map(len, reads)]).astype(np.uint64), np.array([i for own in reads for i in sorted(n if i is None else i for i in own)], np.uint64)
+    return np.cumsum([0, *map(len, reads)]).astype(np.uint64), np.array([i for own in reads for i in sorted((i - 1) % (n + 1) for i in own)], np.uint64)
 
 
 def _times(t, t0):

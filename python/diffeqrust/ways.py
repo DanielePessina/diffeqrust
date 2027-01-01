@@ -126,9 +126,10 @@ class BySymbols:
         read = set().union(*(f.free_symbols for f in formulas))
         return np.array([s in read for s in self._own[letter]], bool)
 
-    def reads_of_each(self, formulas):
-        """For each formula the states that it reads, by number, and None for the time. None if one reads more than `FEW`."""
-        place = {s: i for i, s in enumerate(self._own["y"])} | {self._own["t"][0]: None}
+    def reads_of_each(self, formulas, moving):
+        """For each formula, which of `moving` it reads, by number: the first inputs of a compiled function, its only way to see the time and the states.
+        None if one reads more than `FEW`."""
+        place = {s: i for i, s in enumerate(moving)}
         found = [[place[s] for s in f.free_symbols if s in place] for f in formulas]
         return None if any(len(own) > FEW for own in found) else found
 
@@ -258,14 +259,14 @@ class ByLoops:
         found[trace.a[(trace.op == T.INPUT) & (trace.value == kind)] - self.where[kind]] = True
         return found
 
-    def reads_of_each(self, rows):
-        """As that of `BySymbols`."""
+    def reads_of_each(self, rows, moving):
+        """As that of `BySymbols`, from the steps that the compiled function is written from."""
         if not rows:
             return []
         t = self.trace(rows)
         found = [frozenset()] * (len(t.op) + 1)  # The last one is for -1, no argument.
-        for i in np.flatnonzero((t.op == T.INPUT) & ((t.value == T.TIME) | (t.value == T.STATE))).tolist():
-            found[i] = frozenset([None if t.value[i] == T.TIME else int(t.a[i]) - self.where[T.STATE]])
+        for i in np.flatnonzero((t.op == T.INPUT) & (t.a < len(moving))).tolist():
+            found[i] = frozenset([int(t.a[i])])
         for i in np.concatenate([[], *t.levels[1:]]).astype(int).tolist():
             found[i] = found[t.a[i]].union(found[t.b[i]], found[t.c[i]], *(found[k] for k in t.term[t.first[i]:t.first[i + 1]].tolist()))
             if len(found[i]) > FEW:

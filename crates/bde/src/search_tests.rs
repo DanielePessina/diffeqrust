@@ -107,6 +107,17 @@ fn plain_dip(s: &mut Track, p: &mut Watched, i: usize, middle: usize, (low, high
 }
 
 #[test]
+fn what_does_not_fit_the_model_is_not_used() {
+    let pattern = |starts: &[usize], rows: &[usize]| Pattern { starts: starts.to_vec(), rows: rows.to_vec() };
+    // Two functions of three states and the time, which is number 3.
+    assert_eq!(groups(&pattern(&[0, 1, 3], &[0, 2, 3]), 3, 2), [0, 0]);
+    let wrong = [(&[][..], &[][..]), (&[0, 1], &[0]), (&[0, 1, 2], &[0, 4]), (&[0, 1, 3], &[0, 3, 2]), (&[0, 1, 9], &[0, 1]), (&[1, 0, 1], &[0, 1])];
+    for (starts, rows) in wrong {
+        assert_eq!(groups(&pattern(starts, rows), 3, 2), [0, 1], "{starts:?} {rows:?}");
+    }
+}
+
+#[test]
 fn many_functions_searched_at_once_give_the_events_of_a_plain_search() {
     let mut dice = Dice(1);
     let bits = |b: &Bracket| [b.a, b.b, b.ga, b.gb].map(f64::to_bits);

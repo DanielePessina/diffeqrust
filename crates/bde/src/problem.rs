@@ -90,7 +90,8 @@ pub trait Problem {
     }
     fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {}
     /// Which states each event function reads, one function after another, and at last `size()` if it reads the time. Then many functions that read
-    /// different states are searched at once. It must hold for every `t` and `y`. Without columns: the model does not say.
+    /// different states are searched at once. It must hold for every `t` and `y`. Without columns: the model does not say. What
+    /// does not fit the size of the model is not used.
     fn event_reads(&self) -> Pattern {
         Pattern::default()
     }

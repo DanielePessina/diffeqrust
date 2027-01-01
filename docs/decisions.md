@@ -217,6 +217,7 @@ Trials on an M1 Pro, median of 10 solves. The model has 2,000 states and 1,000 c
 |---|---|---|
 | Event functions that read different states share a call when a step is searched, each at its own point. The groups are made as for Jacobians by differences | | each look was a state of 2,000 numbers and a call of all functions, for one value. Tsit5 takes 9.1 instead of 61 ms, BDF 25 instead of 79. The events are the same to the last bit, which a random trial tests |
 | `Problem::event_reads` says what each function reads, and `bde_model_event_reads` in the C interface. Nobody has to give it | *open* | the solver cannot find it out: a state may count only for some values |
+| Python finds what a condition reads by the places in the one array that the compiled conditions get. What does not fit the model is not used | | a condition has no other way to see a state or the time. The names of the user's states were not enough: a switch can read an integral of `outputs`, which is a state that the user does not see. Flags of other switches and parameters stay the same in a step |
 | Functions that clearly stay on one side, without a dip, are left out first: `is_plain` | | with the groups alone it takes 14 ms, and BDF gets 10 % slower with 100 conditions on 200 states. With this alone it takes 63 ms |
 | No rule that leaves out dips which look too far from zero | | it could miss an event |
 | Python says nothing if a condition reads more than 50 states: `FEW` | | there is little to share then, and the lists could get as large as the square of the model |
