@@ -13,6 +13,13 @@ license = "AGPL-3.0-only"
 needless_range_loop = "allow"
 too_many_arguments = "allow"
 excessive_precision = "allow"
+# `!(a <= b)` also holds if one of them is not a number.
+neg_cmp_op_on_partial_ord = "allow"
+# What hides a fault: an error that is dropped, a new variant that a match passes over, an exception without its reason.
+map_err_ignore = "warn"
+let_underscore_must_use = "warn"
+match_wildcard_for_single_variants = "warn"
+allow_attributes_without_reason = "warn"
 
 [profile.release]
 opt-level = 3

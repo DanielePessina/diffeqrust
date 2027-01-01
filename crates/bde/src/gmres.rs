@@ -39,24 +39,10 @@ pub(crate) struct ByRows {
 
 impl ByRows {
     fn new(n: usize, p: &Pattern) -> ByRows {
-        let mut starts = vec![0; n + 1];
-        for &r in &p.rows {
-            starts[r + 1] += 1;
-        }
-        for i in 0..n {
-            starts[i + 1] += starts[i];
-        }
-        let mut next = starts.clone();
-        let mut columns = vec![0; p.rows.len()];
-        let mut from = columns.clone();
-        for j in 0..n {
-            for e in p.column(j) {
-                let at = &mut next[p.rows[e]];
-                columns[*at] = j as u32;
-                from[*at] = e as u32;
-                *at += 1;
-            }
-        }
+        let (starts, order) = sorted(&p.rows, n);
+        let column_of: Vec<u32> = (0..n).flat_map(|j| p.column(j).map(move |_| j as u32)).collect();
+        let columns = order.iter().map(|&e| column_of[e]).collect();
+        let from: Vec<u32> = order.iter().map(|&e| e as u32).collect();
         let mut runs: Vec<usize> = (0..n).filter(|&i| i == 0 || starts[i + 1] - starts[i] != starts[i] - starts[i - 1]).collect();
         runs.push(n);
         ByRows { starts, columns, values: vec![0.0; from.len()], from, runs }
@@ -442,7 +428,7 @@ impl Small {
     }
 }
 
-fn length(x: &[f64]) -> f64 {
+pub(crate) fn length(x: &[f64]) -> f64 {
     let mut sums = [0.0; WIDE];
     let (parts, rest) = x.as_chunks::<WIDE>();
     for x in parts {

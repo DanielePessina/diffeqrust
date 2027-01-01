@@ -100,7 +100,7 @@ class Trace:
     def extend(self, steps, owner, term):
         """Puts new rows behind the others, (op, a, b, value) for each, and gives all sums new terms. What nobody needs then is `inner`."""
         op, a, b, value = zip(*steps)
-        none, count = np.full(len(steps), -1), len(self.op)
+        none = np.full(len(steps), -1)
         add = lambda column, more: np.append(column, np.array(more, column.dtype))
         self.op, self.a, self.b, self.c, self.value = add(self.op, op), add(self.a, a), add(self.b, b), add(self.c, none), add(self.value, value)
         self.origin, self.piece, self.single = add(self.origin, none), add(self.piece, none), add(self.single, none == -1)

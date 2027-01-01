@@ -1,37 +1,35 @@
-//! Explicit Runge-Kutta time stepping: fixed step (`solve_fixed`) and adaptive (`solve`).
-//! Also the options, the report and some helpers that all methods share.
+//! The simplest solver, `solve`: explicit Runge-Kutta methods with an adaptive step, and nothing else. Also the options, the report and some helpers that all methods share.
 
 use super::*;
 
+/// How a solve ended. The numbers are the codes of the C interface, which Python knows too.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Status {
-    Success,
+    Success = 0,
     /// `max_steps` attempts were used before reaching `t1`.
-    MaxSteps,
+    MaxSteps = 2,
     /// Even the shortest step that still moves `t` had too large an error, though all its numbers were finite. The solution may go to
     /// infinity or jump here, or the tolerance is too tight. See `least_step`.
-    StepTooSmall,
+    StepTooSmall = 3,
     /// The state or derivative stopped being finite and a smaller step did not help.
-    NonFinite,
+    NonFinite = 4,
     /// Rejected before stepping: empty or non-finite input, or a bad option.
-    BadInput,
+    BadInput = 5,
     /// The matrix of an implicit method could not be factored, even with a much smaller step.
-    Singular,
+    Singular = 7,
     /// No state that satisfies the equations without a derivative was found near the start, an event or a stop. If two events or stops at one
     /// time fit only together, put both changes in one.
-    Inconsistent,
+    Inconsistent = 10,
     /// The mass matrix is singular, and this method is only for ODEs. An explicit method takes no mass matrix at all.
-    NotForDaes,
+    NotForDaes = 9,
     /// An event ended the solve early.
-    Stopped,
-    /// Adaptive stepping needs a method with an embedded error estimate.
-    NoErrorEstimate,
+    Stopped = 8,
     /// Sensitivities were asked for, but this method or model cannot give them.
-    NoSensitivities,
+    NoSensitivities = 11,
     /// An event function only touched zero, so the time of the event has no derivative by the parameters.
-    NoDerivative,
+    NoDerivative = 12,
     /// The tape for the way back reached its limit; see `Tape::limit`.
-    TapeFull,
+    TapeFull = 13,
 }
 
 /// `error <= atol + rtol * max(|y_old|, |y_new|)` in the RMS sense over components, for the error of one step.
@@ -141,7 +139,7 @@ fn combine<M: Tableau, const LAST: bool>(out: &mut [f64], error: &mut [f64], y: 
     while i < n {
         let (mut sum, mut err) = (0.0, 0.0);
         for j in 0..m {
-            sum = weight::<M, LAST>(row, j).mul_add(k[j * n + i], sum);
+            sum = M::a(row + j).mul_add(k[j * n + i], sum);
             err = M::e(j).mul_add(k[j * n + i], err);
         }
         out[i] = h.mul_add(sum, y[i]);
@@ -168,7 +166,7 @@ fn combine_some<M: Tableau, const LAST: bool, const FOURS: usize>(
     let mut sums = [F64x4::splat(0.0); FOURS];
     let mut errors = sums;
     for j in 0..m {
-        let (a, e) = (F64x4::splat(weight::<M, LAST>(row, j)), F64x4::splat(M::e(j)));
+        let (a, e) = (F64x4::splat(M::a(row + j)), F64x4::splat(M::e(j)));
         let kj = &k[j * n + i..j * n + i + 4 * FOURS];
         for x in 0..FOURS {
             let slope = F64x4::load(kj, 4 * x);
@@ -186,12 +184,6 @@ fn combine_some<M: Tableau, const LAST: bool, const FOURS: usize>(
     }
 }
 
-/// A coefficient of the row that starts at `row` in `a`. For the new state that is a row of `b`, if no stage is evaluated there.
-#[inline(always)]
-fn weight<M: Tableau, const LAST: bool>(row: usize, j: usize) -> f64 {
-    if LAST && !M::fsal() { M::b(j) } else { M::a(row + j) }
-}
-
 /// Fills stages 1.. of `k` (stage 0 must hold `f(t, y)`) and leaves the new state in `y1`, and in `error` what `error_norm` needs.
 #[inline]
 pub(crate) fn attempt<M: Tableau>(p: &mut impl Problem, t: f64, h: f64, y: &[f64], k: &mut [f64], y1: &mut [f64], error: &mut [f64]) {
@@ -202,8 +194,8 @@ fn attempt_of<M: Tableau, const N: usize>(p: &mut impl Problem, t: f64, h: f64, 
     let n = if N > 0 { N } else { y.len() };
     let s = M::stages();
     let (y, y1, error) = (&y[..n], &mut y1[..n], &mut error[..n]);
-    // With FSAL the last stage is evaluated at the new state.
-    let inner = if M::fsal() { s - 1 } else { s };
+    // The last stage is evaluated at the new state.
+    let inner = s - 1;
     let mut row = 0;
     // Each stage: move along the slopes found so far, and evaluate f there.
     for i in 1..inner {
@@ -212,12 +204,10 @@ fn attempt_of<M: Tableau, const N: usize>(p: &mut impl Problem, t: f64, h: f64, 
         row += i;
     }
     combine::<M, true>(y1, error, y, &k[..inner * n], inner, h, row);
-    if M::fsal() {
-        p.rhs(t + h, y1, &mut k[inner * n..s * n]);
-    }
+    p.rhs(t + h, y1, &mut k[inner * n..s * n]);
 }
 
-/// RMS of the error estimate divided by the per-component tolerance; accept when <= 1. With FSAL, `error` does not have the last stage yet.
+/// RMS of the error estimate divided by the per-component tolerance; accept when <= 1. `error` does not have the last stage yet.
 #[inline]
 pub(crate) fn error_norm<M: Tableau>(h: f64, y: &[f64], y1: &[f64], error: &[f64], k: &[f64], o: Options<'_>) -> f64 {
     for_size!(y.len(), error_norm_of::<M>(h, y, y1, error, k, o))
@@ -226,7 +216,7 @@ pub(crate) fn error_norm<M: Tableau>(h: f64, y: &[f64], y1: &[f64], error: &[f64
 fn error_norm_of<M: Tableau, const N: usize>(h: f64, y: &[f64], y1: &[f64], error: &[f64], k: &[f64], o: Options<'_>) -> f64 {
     let n = if N > 0 { N } else { y.len() };
     let last = M::stages() - 1;
-    let e = if M::fsal() { M::e(last) } else { 0.0 };
+    let e = M::e(last);
     let (y, y1, error, slope) = (&y[..n], &y1[..n], &error[..n], &k[last * n..(last + 1) * n]);
     // The error of four states over the tolerance.
     let four = |i: usize| over_allowed(F64x4::fma(F64x4::splat(e), F64x4::load(slope, i), F64x4::load(error, i)), h, y, y1, i, o);
@@ -270,6 +260,65 @@ pub(crate) fn least_step(t: f64) -> f64 {
     (4.0 * f64::EPSILON * t.abs()).max(1e-40)
 }
 
+/// The PI control of the step size: the factor is `0.9 err^-alpha err_prev^beta`. E. Hairer and G. Wanner, Solving Ordinary Differential
+/// Equations II, section IV.2.
+#[derive(Clone)]
+pub(crate) struct Control {
+    /// The error goes with this power of the step size.
+    q: f64,
+    err_prev: f64,
+    rejected: bool,
+}
+
+impl Control {
+    pub(crate) fn new(embedded_order: usize) -> Control {
+        Control { q: (embedded_order + 1) as f64, err_prev: 1e-4, rejected: false }
+    }
+
+    /// For a solve that starts afresh.
+    pub(crate) fn forget(&mut self) {
+        self.err_prev = 1e-4;
+    }
+
+    /// By what to multiply the step size after a good step with this error; at most `most`, and at most 1 right after a rejected one.
+    #[inline]
+    pub(crate) fn grow(&mut self, err: f64, most: f64) -> f64 {
+        let beta = 0.4 / self.q;
+        let alpha = 1.0 / self.q - 0.75 * beta;
+        let err = err.max(1e-10);
+        let grow = (0.9 * err.powf(-alpha) * self.err_prev.powf(beta)).clamp(0.2, most);
+        self.err_prev = err.max(1e-4);
+        if std::mem::take(&mut self.rejected) { grow.min(1.0) } else { grow }
+    }
+
+    /// The same after a step whose error was too large, or not a number.
+    #[inline]
+    pub(crate) fn shrink(&mut self, err: f64) -> f64 {
+        self.rejected = true;
+        if err.is_finite() { (0.9 * err.powf(-1.0 / self.q)).max(0.2) } else { 0.1 }
+    }
+}
+
+/// Where the next step may go at most from `t`: to the next stop, such as a dose, or to the end `t1`. And how far that is.
+#[inline]
+pub(crate) fn next_goal<P: Problem>(p: &mut P, t: f64, t1: f64, dir: f64) -> (f64, f64) {
+    let stop = p.next_stop(t);
+    let goal = if dir * (stop - t1) < 0.0 && dir * (stop - t) > 0.0 { stop } else { t1 };
+    (goal, (goal - t).abs())
+}
+
+/// The step `h` if `left` is left to the goal, and whether it gets there. Two half steps avoid a tiny last one.
+#[inline]
+pub(crate) fn fit_step(h: f64, left: f64) -> (f64, bool) {
+    if h >= left * (1.0 - 1e-9) {
+        (left, true)
+    } else if h > 0.5 * left {
+        (0.5 * left, false)
+    } else {
+        (h, false)
+    }
+}
+
 /// The last good step: its size, 0 if there is none, and its error, where 1 is allowed.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct LastStep {
@@ -303,24 +352,26 @@ pub(crate) fn why_failed(singular: bool, finite: bool) -> Status {
     }
 }
 
-/// Written so that a NaN option fails.
-pub(crate) fn valid(o: Options<'_>, n: usize) -> bool {
+/// Whether a solve of `y` from `t0` to `t1` can start. Written so that a NaN option fails.
+pub(crate) fn valid(o: Options<'_>, n: usize, y: &[f64], t0: f64, t1: f64) -> bool {
     // The same must hold for `atol`, or for each of `atols`.
     let fits = |floor: f64| floor >= 0.0 && o.rtol + floor > 0.0;
     let floors = if o.atols.is_empty() { fits(o.atol) } else { o.atols.len() == n && o.atols.iter().all(|&floor| fits(floor)) };
-    floors && o.rtol >= 0.0 && o.h0 >= 0.0 && o.h_max >= 0.0
+    let options = floors && o.rtol >= 0.0 && o.h0 >= 0.0 && o.h_max >= 0.0;
+    options && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
 }
 
 impl Options<'_> {
-    /// The absolute tolerance of state `i`.
+    /// The absolute tolerance of state `i`. Never quite zero: a state that is zero and stays zero has no error, and 0 / 0 would refuse its steps.
     #[inline(always)]
     pub(crate) fn floor(&self, i: usize) -> f64 {
-        if self.atols.is_empty() { self.atol } else { self.atols[i] }
+        (if self.atols.is_empty() { self.atol } else { self.atols[i] }).max(f64::MIN_POSITIVE)
     }
 
     #[inline(always)]
     pub(crate) fn floors(&self, i: usize) -> F64x4 {
-        if self.atols.is_empty() { F64x4::splat(self.atol) } else { F64x4::load(self.atols, i) }
+        let floors = if self.atols.is_empty() { F64x4::splat(self.atol) } else { F64x4::load(self.atols, i) };
+        F64x4::max(floors, F64x4::splat(f64::MIN_POSITIVE))
     }
 }
 
@@ -342,15 +393,7 @@ pub(crate) fn initial_step(
 ) -> f64 {
     let n = y.len();
     // Size of the state and of its slope, in units of the tolerance.
-    let mut d0 = 0.0;
-    let mut d1 = 0.0;
-    for i in 0..n {
-        let sc = o.floor(i) + o.rtol * y[i].abs();
-        d0 += (y[i] / sc) * (y[i] / sc);
-        d1 += (k[i] / sc) * (k[i] / sc);
-    }
-    d0 = (d0 / n as f64).sqrt();
-    d1 = (d1 / n as f64).sqrt();
+    let (d0, d1) = (scaled_norm(y, y, y, o), scaled_norm(&k[..n], y, y, o));
     // First guess: a step that changes the state by about 1%.
     let h0 = if d0 < 1e-5 || d1 < 1e-5 { 1e-6 } else { 0.01 * d0 / d1 };
     let h0 = h0.min(span);
@@ -360,12 +403,10 @@ pub(crate) fn initial_step(
     }
     f(t + dir * h0, y1, &mut k[n..2 * n]);
     // Estimate the second derivative from the two slopes.
-    let mut d2 = 0.0;
     for i in 0..n {
-        let r = (k[n + i] - k[i]) / (o.floor(i) + o.rtol * y[i].abs());
-        d2 += r * r;
+        y1[i] = k[n + i] - k[i];
     }
-    d2 = (d2 / n as f64).sqrt() / h0;
+    let d2 = scaled_norm(y1, y, y, o) / h0;
     // Choose h so that the error of one step should stay small.
     let d = d1.max(d2);
     let h1 = if d <= 1e-15 { (h0 * 1e-3).max(1e-6) } else { (0.01 / d).powf(1.0 / (order + 1) as f64) };
@@ -389,57 +430,12 @@ impl<F: FnMut(f64, &[f64], &mut [f64])> Problem for Bare<'_, F> {
     }
 }
 
-/// Takes `steps` equal steps of method `M` from `t0` to `t1`, updating `y` in place.
-pub fn solve_fixed<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f64], t0: f64, t1: f64, steps: usize, w: &mut Work) -> Report {
-    let n = y.len();
-    // Refuse bad input.
-    if n == 0 || steps == 0 || !t0.is_finite() || !t1.is_finite() || !all_finite(y) {
-        return Report::new(Status::BadInput, t0);
-    }
-    let s = M::stages();
-    // Make room for the stages.
-    w.fit(s, n);
-    let mut r = Report::new(Status::Success, t0);
-    let h = (t1 - t0) / steps as f64;
-    let mut have_k0 = false;
-    // Take the steps one after another.
-    for i in 0..steps {
-        let t = t0 + i as f64 * h;
-        // The slope at the start of the step, unless the last one left it.
-        if !have_k0 {
-            f(t, y, &mut w.k[..n]);
-            r.evals += 1;
-        }
-        // Make one step.
-        attempt::<M>(&mut Bare(f, n), t, h, y, &mut w.k, &mut w.y1, &mut w.error);
-        r.evals += s - 1;
-        if !all_finite(&w.y1) {
-            r.status = Status::NonFinite;
-            return r;
-        }
-        // Go on to the new state.
-        y.copy_from_slice(&w.y1);
-        // The last slope of this step is the first of the next.
-        if M::fsal() {
-            w.k.copy_within((s - 1) * n..s * n, 0);
-            have_k0 = true;
-        }
-        r.accepted += 1;
-        r.t = t0 + (i + 1) as f64 * h;
-    }
-    r.t = t1;
-    r
-}
-
 /// Integrates `y` in place from `t0` to `t1` (either direction) with an adaptive step.
 pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Work) -> Report {
     let n = y.len();
-    // Refuse bad input, and methods that cannot estimate their error.
-    if n == 0 || !valid(o, n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) {
+    // Refuse bad input.
+    if !valid(o, n, y, t0, t1) {
         return Report::new(Status::BadInput, t0);
-    }
-    if M::embedded_order() == 0 {
-        return Report::new(Status::NoErrorEstimate, t0);
     }
     let mut r = Report::new(Status::Success, t0);
     if t0 == t1 {
@@ -467,12 +463,7 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
     }
     h = h.min(h_max);
 
-    // PI controller, Hairer & Wanner II.4: factor = safety * err^-alpha * err_prev^beta.
-    let q = (M::embedded_order() + 1) as f64;
-    let beta = 0.4 / q;
-    let alpha = 1.0 / q - 0.75 * beta;
-    let mut err_prev = 1e-4f64;
-    let mut just_rejected = false;
+    let mut control = Control::new(M::embedded_order());
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     let mut t = t0;
@@ -493,6 +484,7 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
         attempt::<M>(&mut Bare(f, n), t, dir * h, y, &mut w.k, &mut w.y1, &mut w.error);
         r.evals += s - 1;
         let err = error_norm::<M>(h, y, &w.y1, &w.error, &w.k, o);
+        let err = if all_finite(&w.y1) { err } else { f64::NAN };
         // A non-finite stage makes `err` NaN or infinite, which fails this test.
         if err <= 1.0 {
             // The step is good: go on to the new state.
@@ -504,28 +496,15 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
                 return r;
             }
             // The slope there, for the next step.
-            if M::fsal() {
-                w.k.copy_within((s - 1) * n..s * n, 0);
-            } else {
-                f(t, y, &mut w.k[..n]);
-                r.evals += 1;
-            }
+            w.k.copy_within((s - 1) * n..s * n, 0);
             // Choose the next step size from this error and the last one.
-            let e = err.max(1e-10);
-            let mut grow = (0.9 * e.powf(-alpha) * err_prev.powf(beta)).clamp(0.2, 10.0);
-            if just_rejected {
-                grow = grow.min(1.0);
-            }
-            h = (h * grow).min(h_max);
-            err_prev = e.max(1e-4);
-            just_rejected = false;
+            h = (h * control.grow(err, 10.0)).min(h_max);
             trouble = Status::StepTooSmall;
         } else {
             // Too large an error: try again with a shorter step.
             r.rejected += 1;
-            h *= if err.is_finite() { (0.9 * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            h *= control.shrink(err);
             trouble = why_failed(false, err.is_finite());
-            just_rejected = true;
         }
     }
     r.status = Status::MaxSteps;

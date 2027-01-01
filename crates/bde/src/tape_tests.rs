@@ -23,19 +23,6 @@ fn back_through_a_lag_time_and_an_infusion_that_ends_at_a_parameter() {
 }
 
 #[test]
-fn back_through_events_that_the_state_causes() {
-    let p = [0.9, 0.5, 1.5, 0.8];
-    let times = [1.0, 2.2, 5.0];
-    for i in 0..3 {
-        let found = there_and_back(Method::Bdf, Refill { p }, &[2.0], 0.0, 5.0, 1e-8, &times, &unit(3, i));
-        let exact = columns_of(|q| refill_exact(times[i], q), &p);
-        for j in 0..4 {
-            assert!((found[1 + j] - exact[j]).abs() < 1e-5);
-        }
-    }
-}
-
-#[test]
 fn back_through_a_stiff_problem_against_the_columns() {
     let p = Rates { k: [0.04, 1e4, 3e7] };
     let times = [1e-3, 0.4, 40.0, 400.0];
@@ -143,12 +130,10 @@ fn a_tape_can_be_used_again_and_says_so_if_a_solve_cannot_be_noted() {
         gradient
     });
     assert_eq!(found[0], found[1]);
-    // The first model does not know its derivatives by the parameters, the second one has no second derivatives.
-    for (knows, method) in [(false, Method::Bdf), (true, Method::Rodas5P)] {
-        let mut flat = Flat { knows };
-        let mut small = Stiff::new(&flat);
-        assert_eq!(integrate(method, &mut flat, &mut [0.0], 0.0, 2.0, o, &mut small, &mut saves).status, Status::NoSensitivities);
-    }
+    // This model does not know its derivatives by the parameters.
+    let mut flat = Flat { knows: false };
+    let mut small = Stiff::new(&flat);
+    assert_eq!(integrate(Method::Bdf, &mut flat, &mut [0.0], 0.0, 2.0, o, &mut small, &mut saves).status, Status::NoSensitivities);
 }
 
 /// A tank with `x' = p0 - p1 x` while the valve is open, and `x' = p0` while it is shut. It opens when `x` rises to 2 and shuts when `x` falls

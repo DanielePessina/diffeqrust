@@ -79,9 +79,9 @@ fn each_stop_is_answered_once() {
 }
 
 #[test]
-fn an_unknown_method_is_bad_input() {
-    let o = solve("euler", Some(decay), &[]);
-    assert_eq!((o.code, o.end, trap().0), (5, 0.0, 0));
+fn an_unknown_method_is_a_trap() {
+    solve("euler", Some(decay), &[]);
+    assert_eq!(trap(), (1, "no such method".into()));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn a_panic_becomes_a_trap() {
     assert_eq!(trap(), (1, "the model does not have this function".into()));
     // A trap belongs to its thread, and the next good call forgets it.
     assert_eq!(std::thread::spawn(trap).join().unwrap().0, 0);
-    solve("euler", None, &[]);
+    solve("tsit5", Some(decay), &[]);
     assert_eq!(trap(), (0, String::new()));
 }
 

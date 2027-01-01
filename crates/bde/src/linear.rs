@@ -69,27 +69,32 @@ pub(crate) fn with_diagonal(n: usize, p: &Pattern) -> (Pattern, Vec<usize>, Vec<
     (Pattern { starts, rows }, at, diagonal)
 }
 
+/// The places of `keys`, sorted by key, where equal keys keep their order, and where each of the `count` keys starts in that list.
+pub(crate) fn sorted(keys: &[usize], count: usize) -> (Vec<usize>, Vec<usize>) {
+    let mut starts = vec![0; count + 1];
+    for &key in keys {
+        starts[key + 1] += 1;
+    }
+    for i in 0..count {
+        starts[i + 1] += starts[i];
+    }
+    let mut next = starts.clone();
+    let mut order = vec![0; keys.len()];
+    for (place, &key) in keys.iter().enumerate() {
+        order[next[key]] = place;
+        next[key] += 1;
+    }
+    (starts, order)
+}
+
 /// Colours the columns greedily, those with the most entries first: A. R. Curtis, M. J. D. Powell and
 /// J. K. Reid, IMA Journal of Applied Mathematics 13 (1974), 117. Returns `group` and `group_at`.
 pub(crate) fn colours(n: usize, p: &Pattern) -> (Vec<usize>, Vec<usize>) {
     // The same pattern by rows: which columns have an entry in each row.
-    let mut row_at = vec![0; n + 1];
-    for &r in &p.rows {
-        row_at[r + 1] += 1;
-    }
-    for i in 0..n {
-        row_at[i + 1] += row_at[i];
-    }
-    let mut next = row_at.clone();
-    let mut cols = vec![0; p.rows.len()];
-    let mut longest = 0;
-    for j in 0..n {
-        longest = longest.max(p.column(j).len());
-        for &r in &p.rows[p.column(j)] {
-            cols[next[r]] = j;
-            next[r] += 1;
-        }
-    }
+    let (row_at, entries) = sorted(&p.rows, n);
+    let column_of: Vec<usize> = (0..n).flat_map(|j| p.column(j).map(move |_| j)).collect();
+    let cols: Vec<usize> = entries.iter().map(|&e| column_of[e]).collect();
+    let longest = (0..n).map(|j| p.column(j).len()).max().unwrap_or(0);
     // Sort the columns by their number of entries.
     let mut by_length = vec![vec![]; longest + 1];
     for j in 0..n {
@@ -113,19 +118,7 @@ pub(crate) fn colours(n: usize, p: &Pattern) -> (Vec<usize>, Vec<usize>) {
         count = count.max(c + 1);
     }
     // List the columns, colour by colour.
-    let mut group_at = vec![0; count + 1];
-    for &c in &colour {
-        group_at[c + 1] += 1;
-    }
-    for c in 0..count {
-        group_at[c + 1] += group_at[c];
-    }
-    let mut next = group_at.clone();
-    let mut group = vec![0; n];
-    for (j, &c) in colour.iter().enumerate() {
-        group[next[c]] = j;
-        next[c] += 1;
-    }
+    let (group_at, group) = sorted(&colour, count);
     (group, group_at)
 }
 
@@ -433,12 +426,7 @@ impl Linear {
             return;
         }
         out.fill(0.0);
-        for (ends, &xj) in self.model.starts.windows(2).zip(x) {
-            let column = ends[0]..ends[1];
-            for (&r, &m) in self.model.rows[column.clone()].iter().zip(&self.mass[column]) {
-                out[r] += m * xj;
-            }
-        }
+        add_jac_times(&self.model, &self.mass, &x[..self.n], out);
     }
 
     /// Puts `b - W x` in `out`. The factors have limited pivoting, so this has to be looked at.

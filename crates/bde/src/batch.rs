@@ -52,7 +52,7 @@ pub fn use_lanes(method: Method, count: usize, w: &Stiff) -> bool {
     method == Method::Rodas5P && count >= 64 && w.linear.mass.is_empty() && w.linear.plan.widest() <= WIDEST
 }
 
-/// As `solve_batch`, with or without lanes. `method` only counts without them.
+/// As `solve_batch`, with or without lanes. With them the method is Rodas5P, whatever `method` says.
 pub fn solve_batch_with<P: Problem + Send>(
     lanes: bool,
     method: Method,
@@ -64,6 +64,7 @@ pub fn solve_batch_with<P: Problem + Send>(
     w: &mut Stiff,
     times: &[f64],
 ) -> Vec<Solved> {
+    let method = if lanes { Method::Rodas5P } else { method };
     // Once for all threads, which only borrow it, and copy it once.
     w.ready(method);
     let w = &*w;

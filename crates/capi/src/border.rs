@@ -17,7 +17,7 @@ pub type Packed = unsafe extern "C" fn(*mut f64, *const f64, *mut c_void);
 
 /// The address of a function, and of its data. Zero: there is none. C gives them as pairs of `uint64_t`.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Code {
     f: Option<Packed>,
     /// An address as a number, so that threads can share it. The data only gets read.
@@ -25,8 +25,6 @@ pub struct Code {
 }
 
 impl Code {
-    pub const NONE: Code = Code { f: None, data: 0 };
-
     pub fn exists(&self) -> bool {
         self.f.is_some()
     }

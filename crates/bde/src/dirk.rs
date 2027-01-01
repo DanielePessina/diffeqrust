@@ -149,7 +149,7 @@ fn bind_slope<P: Problem>(w: &mut Stiff, p: &mut P, t: f64, from: usize, to: usi
 /// The state at `x` in 0..1 of a step is the cubic through both states with both slopes, and a term that uses the other stages, with the
 /// weights `middle`. These are its parts: how far it is on the way from the old state to the new one, how much of the first and of the last
 /// slope it has, and how much of the other stages.
-fn parts(x: f64) -> [f64; 4] {
+pub(crate) fn parts(x: f64) -> [f64; 4] {
     let left = 1.0 - x;
     [x * x * (3.0 - 2.0 * x), x * left * left, -x * x * left, x * x * left * left]
 }
@@ -218,7 +218,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input.
-    if n == 0 || !valid(o, n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) {
+    if !valid(o, n, y, t0, t1) {
         return Report::new(Status::BadInput, t0);
     }
     let mut r = Report::new(Status::Success, t0);
@@ -231,14 +231,10 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     };
     // Room for the state and the stages, direction of time, and what watches events and saved times.
     let s = M::stages();
-    w.fit(all);
-    let mut columns = Columns::new(if all > n { s } else { 0 }, all - n);
-    if w.k.len() < (s + 2) * n {
-        w.k = vec![0.0; (s + 2) * n];
-    }
+    w.fit(all, (s + 2) * n);
+    let mut columns = Columns::new(s, all - n);
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y);
-    track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
+    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
     track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0, o.rtol);
     let has_bare = w.linear.bare.contains(&true);
@@ -287,9 +283,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
         // Go to the next stop, such as a dose, or to the end.
-        let stop = p.next_stop(t);
-        let goal = if dir * (stop - t1) < 0.0 && dir * (stop - t) > 0.0 { stop } else { t1 };
-        let left = (goal - t).abs();
+        let (goal, left) = next_goal(p, t, t1, dir);
         // Start afresh: at the beginning, and after an event or a stop.
         if restart {
             restart = false;
@@ -352,14 +346,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
             }
         }
         // Do not step past the goal, and avoid a tiny last step.
-        let last = h >= left * (1.0 - 1e-9);
-        let step = if last {
-            left
-        } else if h > 0.5 * left && h < left {
-            0.5 * left
-        } else {
-            h
-        };
+        let (step, last) = fit_step(h, left);
         // Give up if the step is lost in the rounding of t.
         if !last && step <= least_step(t) {
             r.status = trouble;
@@ -497,30 +484,14 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
             save.tape.drop_step();
         }
         t = at;
-        r.t = t;
         // The Jacobian is now one step old. If Newton's method was slow, ask for a new one.
         have_j = false;
         j_age += 1;
         if rate > SLOW && rate < 1.0 && !wanted {
             new_j = true;
         }
-        // After an event: end the solve, or start afresh from there.
-        if after != After::Go {
-            r.events += track.count;
-            restart = true;
-        }
-        if after == After::Stop {
-            r.status = Status::Stopped;
-            break;
-        }
-        // At a stop, such as a dose, the model may change the state.
-        if t == goal && goal != t1 {
-            track.stop(p, save, t, y);
-            restart = true;
-        }
-        // The end is reached.
-        if t == t1 {
-            r.status = Status::Success;
+        // An event, a stop or the end may be there.
+        if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
         // The last stage is the new state, so its slope starts the next step.
@@ -542,14 +513,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         rejected = false;
         trouble = Status::StepTooSmall;
     }
-    // The solve is over: if the state was changed, move a DAE onto its constraints.
-    if restart && !track.settle_end(w, p, r.status, t, dir * span, &mut y[..n], o) {
-        r.status = Status::Inconsistent;
-    }
-    r.status = sens.finish(p, &mut w.linear, &mut save.tape, r.status, restart, &mut track, t, y);
-    if restart {
-        track.save_after(save, t, y, o);
-    }
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
     // Count the work of this solve.
     r.evals += w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

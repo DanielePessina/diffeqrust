@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .shape import inside
+from .shape import full, inside
 from .solvers import BDF, EXPLICIT, Radau5, checked
 from .task import Directions, Task
 
@@ -356,7 +356,7 @@ def _numbers(shape, given, start, path, named):
     found = dict(given)
     for name, part in shape.parts.items():
         if name in given:
-            found[name] = _numbers(part, given[name], start, f"{path}.{name}" if path else name, named)
+            found[name] = _numbers(part, given[name], start, full(path, name), named)
         start += part.size
     return found
 

@@ -20,7 +20,7 @@
 use super::*;
 
 /// dD/dy and dD/dp for one or more stages, one after another; see `Problem::curve`.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Curves {
     pub(crate) y: Pattern,
     pub(crate) p: Pattern,
@@ -35,12 +35,8 @@ pub(crate) struct Curves {
 }
 
 impl Curves {
-    pub(crate) fn none() -> Curves {
-        Curves { y: Pattern::default(), p: Pattern::default(), by_y: vec![], by_p: vec![], count: 0, k: vec![], along: Along::default() }
-    }
-
     pub(crate) fn new<P: Problem>(p: &P) -> Curves {
-        Curves { y: p.curve_pattern(), p: p.curve_parameter_pattern(), ..Curves::none() }
+        Curves { y: p.curve_pattern(), p: p.curve_parameter_pattern(), ..Curves::default() }
     }
 
     /// Adds those at `(t, y)`, for the numbers `k` and `tau`. False if the model does not give them.
@@ -102,7 +98,7 @@ pub(crate) struct Bends {
 
 impl Bends {
     pub(crate) fn none(sens: Sens) -> Bends {
-        Bends { sens, base: vec![], side: vec![], rest: vec![], zero: vec![], per: vec![], jac: vec![], curves: Curves::none() }
+        Bends { sens, base: vec![], side: vec![], rest: vec![], zero: vec![], per: vec![], jac: vec![], curves: Curves::default() }
     }
 
     /// Empty, if there are no columns.
@@ -198,14 +194,11 @@ impl Tape {
             stages: s,
             gamma: M::gamma(),
             a: (0..s * s).map(M::a).collect(),
-            middle: vec![],
-            at: vec![],
-            first: 0,
-            last: 0,
             b: (0..s).map(M::b).collect(),
             c: (0..s * s).map(M::c).collect(),
             d: (0..s).map(M::d).collect(),
             dense: (0..s * M::dense_terms()).map(M::dense).collect(),
+            ..Table::default()
         };
     }
 

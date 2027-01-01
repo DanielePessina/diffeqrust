@@ -33,8 +33,9 @@ pub(crate) struct Note {
 }
 
 /// Which kind of method made the steps.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) enum Kind {
+    #[default]
     Bdf,
     Dirk,
     Radau,
@@ -43,7 +44,7 @@ pub(crate) enum Kind {
 
 /// The coefficients of the method that made the steps. Those that its kind does not have are empty; the names are those of
 /// `Dirk` and `Rosenbrock`. For states inside a step, `first` and `last` are the slopes that belong to its two ends.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Table {
     pub(crate) kind: Kind,
     pub(crate) stages: usize,
@@ -110,20 +111,6 @@ pub struct Tape {
 
 impl Tape {
     pub fn new(on: bool) -> Tape {
-        let table = Table {
-            kind: Kind::Bdf,
-            stages: 1,
-            gamma: 0.0,
-            a: vec![],
-            middle: vec![],
-            at: vec![],
-            first: 0,
-            last: 0,
-            b: vec![],
-            c: vec![],
-            d: vec![],
-            dense: vec![],
-        };
         Tape {
             along: vec![],
             on,
@@ -131,7 +118,7 @@ impl Tape {
             full: false,
             n: 0,
             m: 0,
-            table,
+            table: Table { stages: 1, ..Table::default() },
             mass: vec![],
             notes: vec![],
             slopes: 0,
@@ -143,7 +130,7 @@ impl Tape {
             size: 0,
             jac: vec![],
             by_p: vec![],
-            curves: Curves::none(),
+            curves: Curves::default(),
             around: vec![],
             moves: vec![],
             instants: 0,
@@ -534,7 +521,7 @@ impl Tape {
         };
         let pattern = p.parameter_pattern();
         let mut q = Slopes::new(self.table.stages + 2, l.model.rows.len(), pattern.rows.len());
-        let mut curves = Curves { y: self.curves.y.clone(), p: self.curves.p.clone(), ..Curves::none() };
+        let mut curves = Curves { y: self.curves.y.clone(), p: self.curves.p.clone(), ..Curves::default() };
         gradient.fill(0.0);
         // Saved states after the last note.
         let mut saved = self.place.len();

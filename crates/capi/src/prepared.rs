@@ -1,4 +1,4 @@
-//! Models whose functions are SymEngine's: `bde_model_new` prepares one, `bde_model_solve` solves it many times.
+//! Models whose functions have the form of SymEngine's, see `border::Packed`: `bde_model_new` prepares one, `bde_model_solve` solves it many times.
 //!
 //! Every function reads one array: `t`, the states, the parameters, the flags of the switches, and the amount of a jump.
 //! A **switch** is a comparison in the equations. Its flag, 0 or 1, stays fixed while the solver steps, and an event
@@ -19,12 +19,14 @@ static MODELS: Handles<Prepared> = Handles::new();
 static RECORDED: Handles<Arc<Recorded>> = Handles::new();
 
 /// Code for the entries of a sparse matrix, by columns.
+#[derive(Default)]
 struct Matrix {
     code: Code,
     pattern: Pattern,
 }
 
 /// The derivatives of a function by `t`, by the states and by the parameters. `by_t` gives every value.
+#[derive(Default)]
 struct Slopes {
     by_t: Code,
     by_y: Matrix,
@@ -32,6 +34,7 @@ struct Slopes {
 }
 
 /// What only sensitivities need. See docs/sensitivities.md.
+#[derive(Default)]
 struct Derivatives {
     /// df/dp.
     by_p: Matrix,
@@ -45,21 +48,6 @@ struct Derivatives {
     /// `k` and `tau` behind the other numbers. Without columns until `bde_model_curves`.
     curve: Matrix,
     curve_by_p: Matrix,
-}
-
-impl Derivatives {
-    fn none() -> Derivatives {
-        let conditions = Slopes { by_t: Code::NONE, by_y: Matrix::none(), by_p: Matrix::none() };
-        Derivatives {
-            by_p: Matrix::none(),
-            conditions,
-            changes: vec![],
-            delays: vec![],
-            by_amount: vec![],
-            curve: Matrix::none(),
-            curve_by_p: Matrix::none(),
-        }
-    }
 }
 
 /// The columns that a solve has behind the state. Column `j` says how the state changes when the parameters `which[e]`
@@ -115,17 +103,10 @@ impl Columns {
 }
 
 impl Matrix {
-    fn none() -> Matrix {
-        Matrix { code: Code::NONE, pattern: Pattern::default() }
-    }
-
     /// The entries at the point in `x`.
     fn entries(&self, x: &[f64]) -> Vec<f64> {
-        // Code without formulas writes one zero.
-        let mut out = vec![0.0; self.pattern.rows.len().max(1)];
-        if self.code.exists() {
-            self.code.call(x, &mut out);
-        }
+        let mut out = vec![0.0; self.pattern.rows.len()];
+        self.code.call(x, &mut out);
         out
     }
 
@@ -221,7 +202,7 @@ struct Parts {
     mass: Vec<f64>,
     rhs: Code,
     jacobian: Code,
-    /// If there is none, `f` does not depend on `t`.
+    /// df/dt. If there is none, `still` says whether `f` depends on `t`.
     time_slope: Code,
     /// `f` does not depend on `t`.
     still: bool,
@@ -320,9 +301,7 @@ impl Live {
 
     fn at_jump(&mut self, t: f64, y: &[f64], amount: f64) {
         self.at(t, y);
-        if let Some(last) = self.x.last_mut() {
-            *last = amount;
-        }
+        *self.x.last_mut().expect("the amount is the last number") = amount;
     }
 }
 
@@ -507,11 +486,8 @@ impl Problem for Model<'_> {
         let plan = &mut self.live.plan;
         let next = plan.given;
         plan.given += 1;
-        if plan.stops.get(next) == Some(&t) {
-            let (which, amount) = (plan.which[next], plan.amounts[next]);
-            self.jump(which, amount, t, y);
-        }
-        self.live.answered.fill(false);
+        let (which, amount) = (plan.which[next], plan.amounts[next]);
+        self.jump(which, amount, t, y);
         self.live.last = f64::NAN;
         self.read_flags(t, y);
     }
@@ -675,7 +651,7 @@ pub unsafe extern "C" fn bde_model_new(
             changes: functions[4..].to_vec(),
             caused: caused.to_vec(),
             ends: ends.iter().map(|&v| v != 0).collect(),
-            slopes: Derivatives::none(),
+            slopes: Derivatives::default(),
         };
         let nothing = Plan { stops: vec![], which: vec![], amounts: vec![], by_time: vec![], by_amount: vec![], given: 0 };
         let live = Live::new(&parts, &[], Columns::each(0), nothing);
@@ -698,7 +674,7 @@ pub unsafe extern "C" fn bde_model_event_reads(handle: u64, starts: *const usize
     });
 }
 
-/// Takes matrices one after another from the arrays of `bde_model_slopes`.
+/// Takes matrices one after another from the arrays of `bde_model_slopes`, where the length of `functions` counts numbers, of which a `Code` is two.
 struct Reader<'a> {
     functions: &'a [Code],
     starts: &'a [usize],
@@ -706,20 +682,6 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// # Safety
-    /// As for `slice`. `functions_len` counts numbers, of which a `Code` is two.
-    unsafe fn new(
-        functions: *const Code,
-        functions_len: usize,
-        starts: *const usize,
-        starts_len: usize,
-        rows: *const usize,
-        rows_len: usize,
-    ) -> Reader<'a> {
-        // SAFETY: the caller promises it.
-        unsafe { Reader { functions: slice(functions, functions_len / 2), starts: slice(starts, starts_len), rows: slice(rows, rows_len) } }
-    }
-
     fn code(&mut self) -> Code {
         take(&mut self.functions, 1)[0]
     }
@@ -761,10 +723,11 @@ pub unsafe extern "C" fn bde_model_slopes(
 ) {
     guard(|| {
         // SAFETY: the caller promises that the arrays are as long as given.
-        let mut r = unsafe { Reader::new(functions, functions_len, starts, starts_len, rows, rows_len) };
+        let mut r =
+            unsafe { Reader { functions: slice(functions, functions_len / 2), starts: slice(starts, starts_len), rows: slice(rows, rows_len) } };
         MODELS.with(handle, |ready| {
             let n = ready.parts.n;
-            let mut all = Derivatives { by_p: r.matrix(m), conditions: r.slopes(n, m), ..Derivatives::none() };
+            let mut all = Derivatives { by_p: r.matrix(m), conditions: r.slopes(n, m), ..Derivatives::default() };
             for _ in &ready.parts.changes {
                 all.changes.push(r.slopes(n, m));
                 all.delays.push(r.matrix(m));
@@ -793,7 +756,8 @@ pub unsafe extern "C" fn bde_model_curves(
 ) {
     guard(|| {
         // SAFETY: the caller promises that the arrays are as long as given.
-        let mut r = unsafe { Reader::new(functions, functions_len, starts, starts_len, rows, rows_len) };
+        let mut r =
+            unsafe { Reader { functions: slice(functions, functions_len / 2), starts: slice(starts, starts_len), rows: slice(rows, rows_len) } };
         MODELS.with(handle, |ready| {
             let (curve, curve_by_p) = (r.matrix(ready.parts.n), r.matrix(m));
             ready.parts.slopes.curve = curve;
@@ -1057,12 +1021,7 @@ pub unsafe extern "C" fn bde_model_solve(
                 limits: &limits,
             }
         };
-        let Some(method) = method_of(method) else {
-            states.fill(f64::NAN);
-            ends.fill(f64::NAN);
-            codes.fill(5);
-            return;
-        };
+        let method = method_of(method);
         let o = Options {
             rtol,
             atol,

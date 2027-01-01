@@ -46,10 +46,6 @@ impl Plan {
         self.n
     }
 
-    pub fn entries(&self) -> usize {
-        self.entries
-    }
-
     /// Numbers stored for L and U, counting the zeros inside the blocks.
     pub fn stored(&self) -> usize {
         self.u_at[self.blocks] + self.l_at[self.blocks]

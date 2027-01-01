@@ -7,9 +7,6 @@
 //!
 //! BDF does not fit: its systems need new factors at different steps, and different numbers of Newton rounds.
 
-// `!(a <= b)` also holds if one of them is not a number.
-#![allow(clippy::neg_cmp_op_on_partial_ord)]
-
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -84,11 +81,6 @@ pub(crate) fn quad(a: &[f64], i: usize) -> F64x4 {
     F64x4::load(a, 4 * i)
 }
 
-#[inline(always)]
-pub(crate) fn put_quad(a: &mut [f64], i: usize, x: F64x4) {
-    x.store(a, 4 * i);
-}
-
 /// Solves the systems that `next` hands out until there are none left. Returns what `finish` makes of each, see `solve_in_lanes`.
 pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
     count: usize,
@@ -133,7 +125,8 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
                 lanes.push(Lane { i, p, y, g, w, saves, error: None, alone: false, look: false });
             }
             // Get the next step ready. If the system is done, hand in its result.
-            if lanes[m].prepare::<M>(&mut none, o) {
+            let lane = &mut lanes[m];
+            if lane.g.prepare::<M, P>(&mut none, &mut lane.p, &mut lane.y, o, &mut lane.w, &mut lane.saves) {
                 m += 1;
             } else {
                 // The last lane, which is not prepared yet, moves here.
@@ -148,12 +141,6 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
             return done;
         }
         four.step::<M, P>(&mut lanes, &planned.linear, o);
-    }
-}
-
-impl<P: Problem + Send> Lane<P> {
-    pub(crate) fn prepare<M: Rosenbrock>(&mut self, none: &mut Bends, o: Options<'_>) -> bool {
-        self.g.prepare::<M, P>(none, &mut self.p, &mut self.y, o, &mut self.w, &mut self.saves)
     }
 }
 
@@ -192,10 +179,8 @@ impl<P: Problem + Send> Lane<P> {
         } else {
             self.error = Some(error);
             fetch(&mut self.w.y1, &x.y1, m);
+            // No `f`: the last stage of Rodas5P, the only method here, does not give it.
             fetch(&mut self.w.k, &x.k, m);
-            if last_is_first::<M>() {
-                fetch(&mut self.w.f, &x.f, m);
-            }
         }
         // Is a state inside the step needed?
         let error = self.error.unwrap_or(f64::INFINITY);
@@ -213,7 +198,7 @@ impl<P: Problem + Send> Lane<P> {
             } else {
                 fetch(&mut self.g.track.d, &x.b, m);
             }
-            self.error = Some(larger(self.error.unwrap_or(0.0), self.g.error_between::<M>(&self.y, &self.w, o)));
+            self.error = self.error.map(|error| larger(error, self.g.error_between::<M>(&self.y, &self.w, o)));
         }
         self.g.judge::<M, P>(&mut self.p, &mut self.y, self.error, &mut self.w, &mut self.saves);
     }
@@ -272,7 +257,7 @@ impl Four {
             let d = F64x4::splat(M::d(i)) * steps;
             for e in 0..self.n {
                 let sum = F64x4::fma(quad(&self.b, e), per_step, quad(&self.f, e));
-                put_quad(&mut self.b, e, F64x4::fma(d, quad(&self.ft, e), sum));
+                F64x4::fma(d, quad(&self.ft, e), sum).store(&mut self.b, 4 * e);
             }
             // Solve all four systems for the stage.
             let k = &mut self.k[4 * self.n * i..4 * self.n * (i + 1)];
@@ -306,7 +291,7 @@ impl Four {
             for e in l.all.column(j) {
                 let i = l.all.rows[e];
                 let rest = F64x4::fma(-quad(&self.matrix, e), kj, quad(&self.r, i));
-                put_quad(&mut self.r, i, rest);
+                rest.store(&mut self.r, 4 * i);
             }
         }
         lane_norms(&self.r, &self.y, &self.y, o)
@@ -330,7 +315,7 @@ pub(crate) fn lane_norms(x: &[f64], a: &[f64], b: &[f64], o: Options<'_>) -> [f6
     // Sum of squares, each part divided by the error allowed there.
     for i in 0..n {
         let (u, v) = (quad(a, i), quad(b, i));
-        let big = F64x4::max(F64x4::max(u, -u), F64x4::max(v, -v));
+        let big = F64x4::max(u.abs(), v.abs());
         let r = quad(x, i) / F64x4::fma(F64x4::splat(o.rtol), big, F64x4::splat(o.floor(i)));
         sum = F64x4::fma(r, r, sum);
     }

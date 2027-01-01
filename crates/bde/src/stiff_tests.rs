@@ -75,11 +75,6 @@ fn error_after(run: impl Fn(usize, &mut [f64], &mut Saves) -> Report, steps: usi
     (furthest(&y, &exact[exact.len() - n..]), furthest(&saves.states, exact))
 }
 
-fn furthest(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter().zip(b).fold(0.0, |most, (a, b)| most.max((a - b).abs()))
-}
-
 /// Halving the step must divide the error by about `2^order`, and between steps by `2^between`.
 fn check_order(run: impl Fn(usize, &mut [f64], &mut Saves) -> Report, exact: &[f64], order: usize, between: usize, steps: usize) {
     let (a, am) = error_after(&run, steps, exact);

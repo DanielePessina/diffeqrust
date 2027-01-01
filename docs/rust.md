@@ -47,7 +47,7 @@ fn main() {
 }
 ```
 
-`Work` is memory that the solver uses. Keep it, and the next solve asks for none. The other methods for `solve` are `Bs3` and `Dopri5`. `solve_fixed` takes steps of equal size, for a first look or for teaching.
+`Work` is memory that the solver uses. Keep it, and the next solve asks for none. The other methods for `solve` are `Bs3` and `Dopri5`.
 
 ## A model
 

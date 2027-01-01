@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_models::furthest;
 
 /// Heat that spreads around a ring of points: `y[i]' = spread (y[i - 1] - 2 y[i] + y[i + 1])`. A wave of the start fades without changing its shape.
 #[derive(Clone)]
@@ -82,7 +83,7 @@ impl Problem for Ring {
         usize::from(self.level.is_some())
     }
     fn event(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
-        out[0] = y[0] - self.level.unwrap_or(0.0);
+        out[0] = y[0] - self.level.expect("only asked if there is an event");
     }
     fn crossing(&self, _i: usize) -> Crossing {
         Crossing::Down
@@ -118,11 +119,6 @@ fn run(p: &mut Ring, y: &mut [f64], t1: f64, linear: LinearSolver, saves: &mut S
     let r = bdf(p, y, 0.0, t1, with(linear), &mut w, saves);
     assert_eq!(r.status, Status::Success);
     r
-}
-
-fn furthest(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter().zip(b).fold(0.0, |most, (x, y)| most.max((x - y).abs()))
 }
 
 #[test]

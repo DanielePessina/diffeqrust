@@ -21,7 +21,7 @@ except ImportError as e:
 from ._core import failed
 from .model import _Columns, _times
 from .plain import PlainModel
-from .shape import known_to_jax
+from .shape import full, known_to_jax
 from .solvers import checked
 from .task import Directions, Task
 
@@ -100,7 +100,7 @@ def _leaves(shape, given, usual):
         if unknown := [name for name in given if name not in shape.parts]:
             raise ValueError(f"the model has no {shape.what} {', '.join(repr(f'{path}.{name}' if path else name) for name in unknown[:10])}")
         for name, part in shape.parts.items():
-            walk(part, given.get(name, usual[name]), usual[name], f"{path}.{name}" if path else name)
+            walk(part, given.get(name, usual[name]), usual[name], full(path, name))
 
     walk(shape, given, usual, "")
     return found

@@ -8,9 +8,6 @@
 //! The three equations for `z` are coupled, a system of size `3 n`. But `1/A = T D (1/T)`, where `D` has a
 //! real number and a 2 by 2 block. So `z = T w` leaves one real and one complex system of size `n`.
 
-// `!(a <= b)` also holds if one of them is not a number.
-#![allow(clippy::neg_cmp_op_on_partial_ord)]
-
 use super::*;
 
 /// Where in the step the stages are.
@@ -275,18 +272,15 @@ pub(crate) fn radau_with<P: Problem>(
     let n = w.linear.n;
     let all = y.len();
     // Refuse bad input.
-    if n == 0 || !valid(o, n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) {
+    if !valid(o, n, y, t0, t1) {
         return Report::new(Status::BadInput, t0);
     }
     let mut r = Report::new(Status::Success, t0);
     // Room for the state, and for the stages of the last good step.
-    w.fit(all);
-    if w.k.len() < 3 * n {
-        w.k = vec![0.0; 3 * n];
-    }
+    w.fit(all, 3 * n);
     // Direction of time, and what watches events and saved times.
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y);
+    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
     // Derivatives: forward in columns, if `y` has them, or back over a tape.
     let tape = save.tape.on;
     let wanted = tape || all > n;
@@ -295,7 +289,6 @@ pub(crate) fn radau_with<P: Problem>(
         Err(status) => return Report::new(status, t0),
     };
     let mut x = Trio::new(&w.linear, &sens);
-    track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
     track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0, o.rtol);
     if tape {
@@ -352,9 +345,7 @@ pub(crate) fn radau_with<P: Problem>(
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
         // Go to the next stop, such as a dose, or to the end.
-        let stop = p.next_stop(t);
-        let goal = if dir * (stop - t1) < 0.0 && dir * (stop - t) > 0.0 { stop } else { t1 };
-        let left = (goal - t).abs();
+        let (goal, left) = next_goal(p, t, t1, dir);
         // With a mass matrix: first move `y` onto the constraints.
         if restart && !w.linear.mass.is_empty() {
             if !track.settle(w, p, t, dir * left, &mut y[..n], o) {
@@ -515,31 +506,10 @@ pub(crate) fn radau_with<P: Problem>(
         x.next();
         copy(&mut w.k[..3 * n], &s.z);
         t = here;
-        r.t = t;
         have_f = false;
         fresh = false;
-        // After an event: end the solve, or start afresh from there.
-        match after {
-            After::Stop => {
-                r.events += track.count;
-                r.status = Status::Stopped;
-                restart = true;
-                break;
-            }
-            After::Changed => {
-                r.events += track.count;
-                restart = true;
-            }
-            After::Go => {}
-        }
-        // At a stop, such as a dose, the model may change the state.
-        if t == goal && goal != t1 {
-            track.stop(p, save, t, y);
-            restart = true;
-        }
-        // The end is reached.
-        if t == t1 {
-            r.status = Status::Success;
+        // An event, a stop or the end may be there.
+        if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
         // Choose the next step size from the error, and from how it changed since the last step.
@@ -556,14 +526,7 @@ pub(crate) fn radau_with<P: Problem>(
         }
         h = (h * grow).min(h_max);
     }
-    // The solve is over: if the state was changed, move a DAE onto its constraints.
-    if restart && !track.settle_end(w, p, r.status, t, dir * span, &mut y[..n], o) {
-        r.status = Status::Inconsistent;
-    }
-    r.status = sens.finish(p, &mut w.linear, &mut save.tape, r.status, restart, &mut track, t, y);
-    if restart {
-        track.save_after(save, t, y, o);
-    }
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
     // Count the work of this solve.
     r.evals += s.evals + w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

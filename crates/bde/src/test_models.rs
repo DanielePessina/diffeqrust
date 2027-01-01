@@ -54,6 +54,12 @@ pub(crate) fn same_error(method: Method, tol: f64) -> f64 {
     if method == Method::TrBdf2 { tol / 5.0 } else { tol }
 }
 
+/// The largest difference between two lists.
+pub(crate) fn furthest(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).fold(0.0, |most, (x, y)| most.max((x - y).abs()))
+}
+
 /// Zeros, with one 1.
 pub(crate) fn unit(n: usize, i: usize) -> Vec<f64> {
     (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()

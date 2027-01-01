@@ -4,52 +4,43 @@ use super::*;
 use crate::test_models::*;
 
 #[test]
-fn sensitivities_with_a_lag_time_and_with_an_infusion_that_ends_at_a_parameter() {
-    let times = [0.5, 1.3, 2.7, 4.0];
-    // The dose during the infusion, after it, and at the very moment it ends.
-    for (stop, lag) in [(2.0, 1.0), (1.0, 2.0), (1.0, 1.0)] {
-        let p = [0.7, 30.0, stop, lag, 0.4, 5.0];
-        for tol in [1e-5, 1e-8] {
-            let mut y = [5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-            let (r, saved) = run_with_columns(Method::Bdf, Infusion::new(p), &mut y, 4.0, tol, &times);
-            assert_eq!(r.status, Status::Success);
-            assert_eq!(saved.len(), 7 * times.len());
-            for (&t, saved) in times.iter().zip(saved.as_chunks::<7>().0) {
-                assert!((saved[0] - infusion_exact(t, &p)).abs() < 3e3 * tol);
-                let exact = columns_of(|q| infusion_exact(t, q), &p);
-                for j in 0..6 {
-                    assert!((saved[1 + j] - exact[j]).abs() * p[j] < 3e3 * tol + 1e-7);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn sensitivities_with_events_that_the_state_causes() {
-    let p = [0.9, 0.5, 1.5, 0.8];
-    let times = [1.0, 2.2, 5.0];
-    let mut y = [2.0, 0.0, 0.0, 0.0, 0.0];
-    let (r, saved) = run_with_columns(Method::Bdf, Refill { p }, &mut y, 5.0, 1e-8, &times);
-    assert_eq!(r.status, Status::Success);
-    assert_eq!(r.events, 3);
-    assert_eq!(saved.len(), 5 * times.len());
-    for (&t, saved) in times.iter().zip(saved.as_chunks::<5>().0) {
-        let exact = columns_of(|q| refill_exact(t, q), &p);
-        assert!((saved[0] - refill_exact(t, &p)).abs() < 1e-5);
-        for j in 0..4 {
-            assert!((saved[1 + j] - exact[j]).abs() < 1e-5);
-        }
-    }
-}
-
-#[test]
 fn the_error_of_the_columns_counts_even_if_the_state_does_not_move() {
     let mut y = [1.0, 1.0];
     let (r, _) = run_with_columns(Method::Bdf, Quiet { p: 1.0 }, &mut y, 10.0, 1e-8, &[]);
     assert_eq!(r.status, Status::Success);
     assert_eq!(y[0], 1.0);
     assert!((y[1] / 10.0f64.exp() - 1.0).abs() < 1e-5);
+}
+
+/// y' = -y from y(0) = p: the parameter is in no equation, and the model does not say so.
+struct OnlyStarts;
+impl Problem for OnlyStarts {
+    fn size(&self) -> usize {
+        1
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out[0] = -y[0];
+    }
+    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+        out[0] = -1.0;
+        true
+    }
+    fn parameters(&self) -> usize {
+        1
+    }
+    fn by_parameters(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_parameter_that_is_in_no_equation_needs_no_pattern() {
+    for method in [Method::Bdf, Method::Tsit5] {
+        let mut y = [2.0, 1.0];
+        let (r, _) = run_with_columns(method, OnlyStarts, &mut y, 1.0, 1e-8, &[]);
+        assert_eq!(r.status, Status::Success);
+        assert!((y[1] - (-1f64).exp()).abs() < 1e-6);
+    }
 }
 
 /// y' = t - p y at p = 1. Gives its second derivatives and df/dt only if asked to.

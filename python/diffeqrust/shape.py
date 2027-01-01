@@ -37,6 +37,11 @@ def known_to_jax():
 _known = False
 
 
+def full(path, name):
+    """The name of a part as the user writes it, such as `gut.drug` for `drug` in `gut`."""
+    return f"{path}.{name}" if path else name
+
+
 class Shape:
     """The arrangement of `example`, a dictionary, an array or a number. `what` it is, such as "state" or "parameter", is for messages."""
 
@@ -62,7 +67,7 @@ class Shape:
         """A name for each number, such as `liver.bins[3]`."""
         if self.parts is None:
             return [path + (f"[{', '.join(map(str, i))}]" if i else "") for i in np.ndindex(self.shape)]
-        return [name for key, part in self.parts.items() for name in part.names(f"{path}.{key}" if path else key)]
+        return [name for key, part in self.parts.items() for name in part.names(full(path, key))]
 
     def each(self, make, start=0):
         """The arrangement as `Parts`, with `make(where, shape)` for each number or array. If that is None, it is left out."""
@@ -104,7 +109,7 @@ class Shape:
             for name, part in self.parts.items():
                 at = self._place(name)
                 if name in given:
-                    out[at] = part.join(given[name], what, None if otherwise is None else otherwise[at], f"{path}.{name}" if path else name)
+                    out[at] = part.join(given[name], what, None if otherwise is None else otherwise[at], full(path, name))
             return out
         if isinstance(given, dict):
             raise ValueError(f"{what} returned a dictionary for {path or 'the state'}, which is {self._text()}")
@@ -154,7 +159,7 @@ class Shape:
             raise ValueError(f"the model has no {self.what} {', '.join(repr(f'{path}.{n}' if path else n) for n in unknown[:10])}")
         places = {name: self._place(name) for name in given}
         # In the order of the model, so that of several mistakes the same one is reported, however the dictionary is written.
-        found = [(at, self.parts[name].over(given[name], usual[:, at], f"{path}.{name}" if path else name))
+        found = [(at, self.parts[name].over(given[name], usual[:, at], full(path, name)))
                  for name, at in sorted(places.items(), key=lambda item: item[1].start)]
         count = {len(rows) for _, rows in found} - {1} or {1}
         if len(count) > 1:
@@ -209,7 +214,7 @@ def flat(tree, lead, after=0):
 def names_in(tree, lead, path):
     """Each number of a result, behind the first `lead` axes, by its full name, such as `liver.layers[3]`."""
     if isinstance(tree, dict):
-        return {name: a for key, part in tree.items() for name, a in names_in(part, lead, f"{path}.{key}" if path else key).items()}
+        return {name: a for key, part in tree.items() for name, a in names_in(part, lead, full(path, key)).items()}
     return {path + (f"[{', '.join(map(str, i))}]" if i else ""): tree[(slice(None),) * lead + i] for i in np.ndindex(tree.shape[lead:])}
 
 
