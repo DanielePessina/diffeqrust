@@ -238,7 +238,7 @@ Rust's default for x86-64 has no instruction for a multiply-add, so each one was
 | Decision | | Why |
 |---|---|---|
 | `build.sh` takes `target-cpu=x86-64-v3` where the processor has it | | the package is always compiled on the computer of the user, and few read that they should set an option |
-| Not `native` | *open* | a wheel in a cache or an image then runs on few other computers. Any with AVX2 and FMA is good enough for the code we have, which takes four numbers at once |
+| Not `native` | | 14 solves were 0.89 to 1.08 times as fast with it, on an AMD EPYC 7763, an EPYC 9V45 and an Intel Xeon 8573C. With vectors of eight numbers allowed (AVX-512), 11 of them were 0.84 to 1.08 times as fast. And a wheel in a cache or an image would run on few other computers |
 | `RUSTFLAGS`, if set, is used as it is | | for anybody who needs something else |
 | `import diffeqrust` is an error on a processor without these instructions | | otherwise the first solve would end Python without a word |
 | No choice while it runs, with the code for both | *open* | every loop would exist twice, and nobody ships wheels yet |
