@@ -124,6 +124,8 @@ fn main() {
 }
 ```
 
+`Atol::Auto` gives each state a thousandth of `rtol` times its largest value so far: [Choose `atol` for small states](accuracy.md#choose-atol-for-small-states). It needs an `rtol` above 0.
+
 ## Did it work?
 
 Always look at `report.status`. It is `Success`, `Stopped` if an event ended the solve, or the reason of a failure. `y` then belongs to the time `report.t`. The report also counts steps, evaluations and factorisations. All statuses are explained in [options.rs](../crates/bde/src/options.rs).

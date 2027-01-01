@@ -4,6 +4,8 @@ A tolerance is a promise about one step: the estimated error of that step stays 
 
 `atol` is one number, or one for each state. Infinity leaves a state out of the test.
 
+With `atol="auto"`, it is `rtol / 1000` times the largest value of each state so far (`crates/bde/src/stepping/adaptive_atol.rs`). The largest value is brought up to date after every accepted step, so a step is judged by what was known before it. In the first step, when nothing is known yet, `atol` is 1e-9. A dose or another event changes nothing in what was learned. Over a batch, each solve learns by itself.
+
 ## Between steps
 
 Saved times and events need states inside a step. Those come from a polynomial, and the usual error estimate says nothing about it. Other solvers normally leave this unchecked.

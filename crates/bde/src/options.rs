@@ -2,6 +2,7 @@
 
 use crate::choose::Method;
 use crate::linear::turns::LinearSolver;
+use crate::stepping::adaptive_atol::INITIAL_ATOL;
 use crate::vector::all_finite;
 use lu::F64x4;
 
@@ -36,10 +37,12 @@ pub enum Status {
 }
 
 /// The absolute tolerance: a number, or one for each state, where infinity leaves a state out. `1e-9.into()` and `(&list).into()` make one.
+/// `Auto`: each state gets a thousandth of `rtol` times its largest value so far; see `stepping/adaptive_atol.rs`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Atol<'a> {
     Same(f64),
     Each(&'a [f64]),
+    Auto,
 }
 
 impl From<f64> for Atol<'_> {
@@ -137,6 +140,7 @@ pub(crate) fn valid(o: Options<'_>, n: usize, y: &[f64], t0: f64, t1: f64) -> bo
     let floors = match o.atol {
         Atol::Same(floor) => fits(floor),
         Atol::Each(floors) => floors.len() == n && floors.iter().all(|&floor| fits(floor)),
+        Atol::Auto => o.rtol > 0.0,
     };
     let options = floors && o.rtol >= 0.0 && o.h0 >= 0.0 && o.h_max >= 0.0;
     options && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
@@ -154,6 +158,7 @@ impl Options<'_> {
         let floor = match self.atol {
             Atol::Same(floor) => floor,
             Atol::Each(floors) => floors[i],
+            Atol::Auto => INITIAL_ATOL,
         };
         floor.max(f64::MIN_POSITIVE)
     }
@@ -163,6 +168,7 @@ impl Options<'_> {
         let floors = match self.atol {
             Atol::Same(floor) => F64x4::splat(floor),
             Atol::Each(floors) => F64x4::load(floors, i),
+            Atol::Auto => F64x4::splat(INITIAL_ATOL),
         };
         F64x4::max(floors, F64x4::splat(f64::MIN_POSITIVE))
     }

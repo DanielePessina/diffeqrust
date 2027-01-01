@@ -55,6 +55,18 @@ Set `atol` well below the smallest value that you care about, since the solver i
 model.solve(t, schedule=plan, solver=BDF(atol={"lower": 1e-15}))
 ```
 
+If you do not know how large your states get, let the solver find out:
+
+```python
+model.solve(t, schedule=plan, solver=BDF(atol="auto"))
+```
+
+Each state then gets its own `atol`: a thousandth of `rtol` times the largest value that the state has had so far. This suits models whose states differ by many orders of magnitude, such as the concentrations in a reaction network. It can take more steps than the default, since the small states now count as well.
+
+- A state that falls far below its own peak is accurate relative to the peak. With `rtol=1e-6`, digits below a billionth of the peak are ignored.
+- A state that never gets above `1e-9` counts as one of that size, so the smallest `atol` at `rtol=1e-6` is `1e-18`. For smaller states, give numbers.
+- `rtol` has to be above 0.
+
 Another way is to write the model in units in which its states are around 1, such as nmol/l.
 
 ## The times that you save

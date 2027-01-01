@@ -7,12 +7,14 @@ use crate::linear::gmres::Gmres;
 use crate::linear::systems::Linear;
 use crate::methods::dirk::MOST_STAGES;
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
-use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::options::{Atol, Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
+use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{Control, fit_step, initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, Saves, Step, Track};
 use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up, sum_up_some};
+use std::mem::take;
 
 /// Everything that a stiff solve needs to remember. Make it once per model and use it for many solves.
 #[derive(Clone)]
@@ -313,19 +315,24 @@ impl Progress {
     }
 
     /// Chooses the next step, and makes the derivative and the Jacobian ready for it. False if the solve is over.
-    pub(crate) fn prepare<M: Rosenbrock, P: Problem>(
+    pub(crate) fn prepare<M: Rosenbrock, P: Problem, A: StepAtol>(
         &mut self,
         x: &mut Bends,
         p: &mut P,
         y: &mut [f64],
-        o: Options<'_>,
+        step_atol: &mut A,
+        asked: Options<'_>,
         w: &mut Stiff,
         save: &mut Saves,
     ) -> bool {
-        if self.done || self.r.accepted + self.r.rejected >= o.max_steps {
+        if self.done || self.r.accepted + self.r.rejected >= asked.max_steps {
             return false;
         }
         let (t, n) = (self.t, w.linear.n);
+        if self.restart {
+            step_atol.start(&y[..n], asked.rtol);
+        }
+        let o = step_atol.options_for_first_size(asked);
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, self.t1, self.dir);
         self.goal = goal;
@@ -364,7 +371,7 @@ impl Progress {
             if self.track.begin(p, save, self.t0, t, y, o) {
                 self.restart = true;
                 self.have_f = false;
-                return self.prepare::<M, P>(x, p, y, o, w, save);
+                return self.prepare::<M, P, A>(x, p, y, step_atol, asked, w, save);
             }
             self.control.forget();
             // Choose the first step size.
@@ -453,6 +460,8 @@ pub(crate) fn try_step<M: Rosenbrock, P: Problem>(g: &mut Progress, p: &mut P, y
 impl Progress {
     /// Where a state inside the step is needed, that has to be good enough too. If so, this puts in `track.d` what
     /// has to be solved with the factors of this attempt, and then goes to `error_between`.
+    // As `attempt` in solve.rs.
+    #[inline(always)]
     pub(crate) fn look_between<M: Rosenbrock, P: Problem>(&mut self, p: &mut P, y: &[f64], err: f64, w: &mut Stiff, save: &Saves) -> bool {
         if !(err <= 1.0) {
             return false;
@@ -478,6 +487,8 @@ impl Progress {
     }
 
     /// Takes the step if its error is allowed, and chooses the size of the next one.
+    // As `attempt` in solve.rs.
+    #[inline(always)]
     pub(crate) fn judge<M: Rosenbrock, P: Problem>(&mut self, p: &mut P, y: &mut [f64], found: Option<f64>, w: &mut Stiff, save: &mut Saves) {
         let err = found.unwrap_or(f64::INFINITY);
         let step = self.step.abs();
@@ -527,6 +538,22 @@ impl Progress {
 /// Integrates `y` in place from `t0` to `t1`, in either direction, with method `M`. If `y` has columns for sensitivities behind the
 /// state, they are solved too; see `rosenbrock_sens.rs`.
 pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
+    if o.atol == Atol::Auto {
+        rosenbrock_steps::<M, P, AdaptiveAtol>(p, y, t0, t1, o, w, save)
+    } else {
+        rosenbrock_steps::<M, P, FixedAtol>(p, y, t0, t1, o, w, save)
+    }
+}
+
+fn rosenbrock_steps<M: Rosenbrock, P: Problem, A: StepAtol>(
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
     if let Some(status) = refusal::<M>(&w.linear, y, t0, t1, o) {
         return Report::new(status, t0);
     }
@@ -536,8 +563,10 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
     };
     let mut x = Bends::new(p, sens);
     let mut g = Progress::new::<M, P>(p, track, y, t0, t1, o, w, save);
+    let mut step_atol = A::new(&y[..w.linear.n], take(&mut save.adaptive_atol));
     // Each round is one attempt at a step.
-    while g.prepare::<M, P>(&mut x, p, y, o, w, save) {
+    while g.prepare::<M, P, A>(&mut x, p, y, &mut step_atol, o, w, save) {
+        let o = step_atol.options(o);
         let mut err = try_step::<M, P>(&mut g, p, &y[..w.linear.n], o, w);
         // Where a state inside the step is needed, its error counts too.
         if g.look_between::<M, P>(p, y, err.unwrap_or(f64::INFINITY), w, save) {
@@ -554,6 +583,10 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
         }
         // Accept or reject the step, and choose the next step size.
         g.judge::<M, P>(p, y, err, w, save);
+        // Nothing new after a rejected step.
+        if g.r.accepted > 0 {
+            step_atol.update(&y[..w.linear.n], o.rtol, &mut g.track.speeds.atol);
+        }
     }
-    g.finish(&mut x, p, y, o, w, save)
+    g.finish(&mut x, p, y, step_atol.options(o), w, save)
 }

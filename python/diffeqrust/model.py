@@ -454,7 +454,9 @@ class Model:
         return solver
 
     def _tolerances(self, atol):
-        """`atol` as one number, and as one for each state. If there are such, the first one does not count."""
+        """`atol` as one number, where -1 stands for "auto", and as one for each state. If there are such, the first one does not count."""
+        if isinstance(atol, str):
+            return -1.0, np.empty(0)
         if isinstance(atol, (float, int)) or np.ndim(atol) == 0 and not isinstance(atol, dict):
             return atol, np.empty(0)
         each = self.shape.over(atol, np.full((1, self.shape.size), 1e-9))[0]

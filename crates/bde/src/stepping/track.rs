@@ -6,6 +6,7 @@ use crate::linear::systems::Linear;
 use crate::methods::rosenbrock::Stiff;
 use crate::options::{Options, Report, Status};
 use crate::problem::{Crossing, Pattern, Problem};
+use crate::stepping::adaptive_atol::AdaptiveAtol;
 use crate::stepping::events::{Bracket, NONE, PARTS, counts, groups};
 use crate::vector::{all_finite, scaled_norm};
 use std::mem::take;
@@ -17,6 +18,8 @@ pub struct Saves {
     pub times: Vec<f64>,
     pub states: Vec<f64>,
     pub tape: Tape,
+    /// What a solve with `Atol::Auto` learned, for the one that goes on from there.
+    pub(crate) adaptive_atol: AdaptiveAtol,
 }
 
 impl Saves {
@@ -25,12 +28,12 @@ impl Saves {
     }
 
     pub fn at(times: &[f64]) -> Saves {
-        Saves { times: times.to_vec(), states: vec![], tape: Tape::new(false) }
+        Saves { times: times.to_vec(), states: vec![], tape: Tape::new(false), adaptive_atol: AdaptiveAtol::default() }
     }
 
     /// Also notes every step, for `Tape::back`.
     pub fn recorded(times: &[f64]) -> Saves {
-        Saves { times: times.to_vec(), states: vec![], tape: Tape::new(true) }
+        Saves { times: times.to_vec(), states: vec![], tape: Tape::new(true), adaptive_atol: AdaptiveAtol::default() }
     }
 }
 
@@ -262,12 +265,12 @@ impl Track {
         if own.is_empty() {
             own.push(Stiff::new(p));
         }
-        let floors = take(&mut self.speeds.floors);
-        let o = Options { rtol: self.speeds.rtol, atol: (&floors).into(), ..Options::default() };
+        let atol = take(&mut self.speeds.atol);
+        let o = Options { rtol: self.speeds.rtol, atol: (&atol).into(), ..Options::default() };
         self.broken = !self.settle(&mut own[0], p, t, self.speeds.span, &mut y, o);
         let dae = own[0].linear.singular;
         self.speeds.own = own;
-        self.speeds.floors = floors;
+        self.speeds.atol = atol;
         if self.broken || !dae {
             return;
         }

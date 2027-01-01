@@ -1,8 +1,9 @@
 //! The simplest solver, `solve`: explicit Runge-Kutta methods with an adaptive step, and nothing else. Its step is also that of `methods::explicit`.
 
 use crate::methods::tableaus::Tableau;
-use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::options::{Atol, Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
+use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{Control, initial_step, least_step};
 use crate::vector::{all_finite, for_size};
 use lu::F64x4;
@@ -97,7 +98,8 @@ fn combine_some<M: Tableau, const LAST: bool, const FOURS: usize>(
 }
 
 /// Fills stages 1.. of `k` (stage 0 must hold `f(t, y)`) and leaves the new state in `y1`, and in `error` what `error_norm` needs.
-#[inline]
+/// Always inline: small models are faster with it, and the compiler does not do so by itself, as two loops call this.
+#[inline(always)]
 pub(crate) fn attempt<M: Tableau>(p: &mut impl Problem, t: f64, h: f64, y: &[f64], k: &mut [f64], y1: &mut [f64], error: &mut [f64]) {
     for_size!(y.len(), attempt_of::<M>(p, t, h, y, k, y1, error))
 }
@@ -179,6 +181,17 @@ impl<F: FnMut(f64, &[f64], &mut [f64])> Problem for Bare<'_, F> {
 
 /// Integrates `y` in place from `t0` to `t1` (either direction) with an adaptive step.
 pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Work) -> Report {
+    if o.atol == Atol::Auto { solve_steps::<M, AdaptiveAtol>(f, y, t0, t1, o, w) } else { solve_steps::<M, FixedAtol>(f, y, t0, t1, o, w) }
+}
+
+fn solve_steps<M: Tableau, A: StepAtol>(
+    f: &mut impl FnMut(f64, &[f64], &mut [f64]),
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Work,
+) -> Report {
     let n = y.len();
     // Refuse bad input.
     if !valid(o, n, y, t0, t1) {
@@ -202,10 +215,12 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
         r.status = Status::NonFinite;
         return r;
     }
+    let mut step_atol = A::new(y, AdaptiveAtol::default());
+    step_atol.start(y, o.rtol);
     // The first step size: as asked, or chosen from the slopes.
     let mut h = o.h0;
     if h == 0.0 {
-        h = initial_step(f, t0, dir, span, M::order(), y, &mut w.k, &mut w.y1, o);
+        h = initial_step(f, t0, dir, span, M::order(), y, &mut w.k, &mut w.y1, step_atol.options_for_first_size(o));
         r.evals += 1;
     }
     h = h.min(h_max);
@@ -214,8 +229,10 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     let mut t = t0;
+    let asked = o;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
+        let o = step_atol.options(asked);
         // Do not step past the end.
         let left = (t1 - t).abs();
         let last = h >= left * (1.0 - 1e-14);
@@ -237,6 +254,7 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
             // The step is good: go on to the new state.
             t = if last { t1 } else { t + dir * h };
             y.copy_from_slice(&w.y1);
+            step_atol.update(y, asked.rtol, &mut []);
             r.accepted += 1;
             r.t = t;
             if last {

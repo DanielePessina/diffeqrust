@@ -502,15 +502,15 @@ pub(crate) struct Speeds {
     pub(crate) span: f64,
     pub(crate) rtol: f64,
     /// The absolute tolerance of each state; only with a mass matrix.
-    pub(crate) floors: Vec<f64>,
+    pub(crate) atol: Vec<f64>,
     /// As in `Sens`.
     pub(crate) along: Along,
 }
 
 impl Speeds {
     pub(crate) fn new(massed: bool, n: usize, span: f64, o: Options<'_>) -> Speeds {
-        let floors = (0..if massed { n } else { 0 }).map(|i| o.floor(i)).collect();
-        Speeds { massed, own: vec![], span, rtol: o.rtol, floors, along: Along::default() }
+        let atol = (0..if massed { n } else { 0 }).map(|i| o.floor(i)).collect();
+        Speeds { massed, own: vec![], span, rtol: o.rtol, atol, along: Along::default() }
     }
 
     pub(crate) fn at<P: Problem>(&mut self, p: &mut P, t: f64, y: &[f64]) -> Vec<f64> {
@@ -528,7 +528,7 @@ impl Speeds {
         if self.own.is_empty() {
             self.own.push(Stiff::new(p));
         }
-        let o = Options { rtol: self.rtol, atol: (&self.floors).into(), ..Options::default() };
+        let o = Options { rtol: self.rtol, atol: (&self.atol).into(), ..Options::default() };
         self.own[0].settle(p, t, self.span, y, o)
     }
 

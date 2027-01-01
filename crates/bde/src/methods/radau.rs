@@ -12,12 +12,14 @@ use crate::derivatives::radau_sens::Trio;
 use crate::linear::systems::Linear;
 use crate::methods::bdf::{allow_state, rms};
 use crate::methods::rosenbrock::Stiff;
-use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::options::{Atol, Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
+use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{LastStep, initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
+use std::mem::take;
 
 /// Where in the step the stages are.
 pub(crate) const RADAU_AT: [f64; 3] = [0.15505102572168219, 0.6449489742783178, 1.0];
@@ -261,6 +263,13 @@ impl Stages {
     }
 }
 
+/// Puts `by` times the absolute tolerance of each state in `scaled`.
+fn scale_atol(o: Options<'_>, by: f64, scaled: &mut [f64]) {
+    for (i, scaled) in scaled.iter_mut().enumerate() {
+        *scaled = by * o.floor(i);
+    }
+}
+
 /// Integrates `y` in place from `t0` to `t1`, in either direction. If `y` has columns for sensitivities behind the state, they are
 /// solved too; see `radau_sens.rs`.
 pub fn radau<P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
@@ -269,6 +278,23 @@ pub fn radau<P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<
 
 /// The tests set `newton` themselves, to see the error of the method alone: the part of the tolerance that Newton's method may leave.
 pub(crate) fn radau_with<P: Problem>(
+    newton: Option<f64>,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
+    if o.atol == Atol::Auto {
+        radau_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, w, save)
+    } else {
+        radau_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, w, save)
+    }
+}
+
+fn radau_steps<P: Problem, A: StepAtol>(
     newton: Option<f64>,
     p: &mut P,
     y: &mut [f64],
@@ -314,13 +340,15 @@ pub(crate) fn radau_with<P: Problem>(
     // The estimate is of order 3 and the result of order 5, so the estimate is far too large when steps are
     // small. As in Hairer and Wanner's code, a tolerance `x` therefore becomes `0.1 x^(2/3)`.
     let rtol = if o.rtol > 0.0 { 0.1 * o.rtol.powf(2.0 / 3.0) } else { 0.0 };
-    let looser = if o.rtol > 0.0 { rtol / o.rtol } else { 1.0 };
-    let floors: Vec<f64> = (0..n).map(|i| o.floor(i) * looser).collect();
-    let inner = Options { rtol, atol: (&floors).into(), ..o };
+    let by = if o.rtol > 0.0 { rtol / o.rtol } else { 1.0 };
+    let mut inner_atol = vec![0.0; n];
+    let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
+    let asked = o;
+    scale_atol(step_atol.options(o), by, &mut inner_atol);
     // The error at which Newton's method may stop.
     let small = match newton {
-        Some(part) => part * o.rtol / inner.rtol,
-        None if o.rtol > 0.0 => (10.0 * f64::EPSILON / inner.rtol).max(inner.rtol.sqrt().min(0.03)),
+        Some(part) => part * o.rtol / rtol,
+        None if o.rtol > 0.0 => (10.0 * f64::EPSILON / rtol).max(rtol.sqrt().min(0.03)),
         None => 0.03,
     };
     sens.enough = small;
@@ -342,6 +370,11 @@ pub(crate) fn radau_with<P: Problem>(
     r.status = Status::MaxSteps;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
+        if restart {
+            step_atol.start(&y[..n], asked.rtol);
+        }
+        let o = step_atol.options(asked);
+        let inner = Options { rtol, atol: (&inner_atol).into(), ..o };
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, t1, dir);
         // With a mass matrix: first move `y` onto the constraints.
@@ -350,7 +383,8 @@ pub(crate) fn radau_with<P: Problem>(
                 r.status = Status::Inconsistent;
                 break;
             }
-            h = first_size(&w.ft, &y[..n], t, left, inner);
+            scale_atol(step_atol.options_for_first_size(asked), by, &mut w.r[..n]);
+            h = first_size(&w.ft, &y[..n], t, left, Options { rtol, atol: (&w.r[..n]).into(), ..o });
         }
         if wanted && track.spoiled(&mut save.tape, t) {
             r.status = Status::NoDerivative;
@@ -394,7 +428,9 @@ pub(crate) fn radau_with<P: Problem>(
                 h = o.h0;
             } else if w.linear.mass.is_empty() {
                 copy(&mut w.k[..n], &f0);
-                h = initial_step(&mut |tt, yy, out| p.rhs(tt, yy, out), t, dir, left, 3, &y[..n], &mut w.k, &mut w.y1[..n], inner);
+                scale_atol(step_atol.options_for_first_size(asked), by, &mut w.r[..n]);
+                let first = Options { rtol, atol: (&w.r[..n]).into(), ..o };
+                h = initial_step(&mut |tt, yy, out| p.rhs(tt, yy, out), t, dir, left, 3, &y[..n], &mut w.k, &mut w.y1[..n], first);
                 r.evals += 1;
             }
             h = h.min(h_max);
@@ -505,6 +541,10 @@ pub(crate) fn radau_with<P: Problem>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        if A::LEARNS {
+            scale_atol(step_atol.options(asked), by, &mut inner_atol);
+        }
         // Choose the next step size from the error, and from how it changed since the last step.
         let mut grow = (safe * err.powf(-0.25)).min(SAFE * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
         if rejected {
@@ -519,7 +559,7 @@ pub(crate) fn radau_with<P: Problem>(
         }
         h = (h * grow).min(h_max);
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
     // Count the work of this solve.
     r.evals += s.evals + w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

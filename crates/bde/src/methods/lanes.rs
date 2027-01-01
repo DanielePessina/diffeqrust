@@ -14,8 +14,9 @@ use crate::linear::systems::Linear;
 use crate::methods::dirk::MOST_STAGES;
 use crate::methods::rosenbrock::{Progress, Stiff, refusal, rosenbrock, try_step, weights};
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
-use crate::options::{Options, Report};
+use crate::options::{Atol, Options, Report};
 use crate::problem::Problem;
+use crate::stepping::adaptive_atol::FixedAtol;
 use crate::stepping::track::{Saves, Track};
 use crate::vector::{copy, larger, sum_up};
 use lu::F64x4;
@@ -121,8 +122,8 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
                 let Start { mut p, mut y, t0, t1, mut saves } = start(i);
                 let mut w = spare.pop().unwrap_or_else(|| planned.clone());
                 w.linear.renew(&p);
-                // A system with columns for sensitivities is solved alone.
-                if y.len() != w.linear.n {
+                // A system with columns for sensitivities is solved alone, and one with tolerances of its own.
+                if y.len() != w.linear.n || o.atol == Atol::Auto {
                     let report = rosenbrock::<M, P>(&mut p, &mut y, t0, t1, o, &mut w, &mut saves);
                     done.push((i, finish(i, p, Solved { y, report, saves })));
                     continue;
@@ -138,7 +139,7 @@ pub(crate) fn work_in_lanes<M: Rosenbrock, P: Problem + Send, T>(
             }
             // Get the next step ready. If the system is done, hand in its result.
             let lane = &mut lanes[m];
-            if lane.g.prepare::<M, P>(&mut none, &mut lane.p, &mut lane.y, o, &mut lane.w, &mut lane.saves) {
+            if lane.g.prepare::<M, P, FixedAtol>(&mut none, &mut lane.p, &mut lane.y, &mut FixedAtol, o, &mut lane.w, &mut lane.saves) {
                 m += 1;
             } else {
                 // The last lane, which is not prepared yet, moves here.

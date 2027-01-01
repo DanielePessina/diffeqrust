@@ -13,6 +13,7 @@ use crate::methods::tableaus::{Dopri5, Tsit5};
 use crate::options::{Options, Report, Status};
 use crate::problem::Problem;
 use crate::stepping::track::Saves;
+use std::mem::{replace, take};
 
 /// `method` from `t0` on, and `stiff` from where the model is stiff. An explicit method cannot solve equations without a rate, and its derivatives
 /// need short steps, so then `stiff` solves everything.
@@ -39,6 +40,7 @@ pub(crate) fn auto<P: Problem>(
     let Some(t) = first.stiff_from else { return first };
     // The times that are left, and the steps.
     let mut rest = Saves::at(&save.times[save.states.len() / y.len()..]);
+    rest.adaptive_atol = take(&mut save.adaptive_atol);
     let o = Options { max_steps: o.max_steps.saturating_sub(first.accepted + first.rejected), h0: 0.0, ..o };
     let then = integrate(stiff, p, y, t, t1, o, w, &mut rest);
     save.states.append(&mut rest.states);
@@ -124,7 +126,7 @@ impl Watch {
     /// Sommeijer, L. F. Shampine and J. G. Verwer, Journal of Computational and Applied Mathematics 88 (1998), 315.
     fn look<P: Problem>(&mut self, p: &mut P, products: usize, t: f64, y: &[f64], f: &[f64], o: Options<'_>) {
         self.evals += products;
-        let fresh = std::mem::replace(&mut self.fresh, false);
+        let fresh = replace(&mut self.fresh, false);
         for (i, (per, y)) in self.per.iter_mut().zip(y).enumerate() {
             *per = 1.0 / (o.floor(i) + o.rtol * y.abs());
         }
