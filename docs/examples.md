@@ -212,7 +212,7 @@ gradient nearly zero: True
 ```
 
 - With `log10=True`, `x` has the logarithms of the rates. That keeps them positive, and suits rates of very different size.
-- For many unknown numbers, add `gradient="backward"`. The cost of a gradient then hardly grows with their number.
+- For many unknown numbers, the gradient comes [from the way back](fitting.md#forwards-or-backwards) by itself. Its cost then hardly grows with their number.
 - A fit can end in the wrong place, so start it from several points. [boehm2014_fit.py](../python/examples/boehm2014_fit.py) does this with real measurements.
 
 ## JAX

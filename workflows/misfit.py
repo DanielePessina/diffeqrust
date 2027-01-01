@@ -40,7 +40,7 @@ class Misfit:
     If a solve fails, the results are NaN.
     """
 
-    def __init__(self, model, experiments, measurements, unknown, log10=(), solver=None, gradient="forward"):
+    def __init__(self, model, experiments, measurements, unknown, log10=(), solver=None, gradient="auto"):
         self.measurements = list(measurements)
         if not self.measurements:
             raise ValueError("there are no measurements")

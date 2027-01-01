@@ -281,7 +281,7 @@ class Model:
         """
         return self._solve(True, t, parameters, start, t0, schedule, solver, sensitivities, record, at_events)
 
-    def simulator(self, experiments, unknown, observe=None, log10=(), *, solver=None, gradient="forward"):
+    def simulator(self, experiments, unknown, observe=None, log10=(), *, solver=None, gradient="auto"):
         """The solves of a fit, as plain arrays: numbers in, values and derivatives out. See `Simulator`."""
         return Simulator(self, experiments, unknown, observe, log10, solver, gradient)
 
