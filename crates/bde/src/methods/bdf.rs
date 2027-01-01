@@ -415,13 +415,13 @@ pub(crate) fn bdf_with<P: Problem>(
 
         let mut converged = false;
         let mut singular = false;
-        // Without a Jacobian there is nothing that could be newer.
+        // This can change who solves the linear systems. Without a Jacobian there is nothing that could be newer.
+        turns.attempt(c);
         let mut fresh = turns.free();
         // Whether `w.f` belongs to the guess.
         let mut known = false;
         // Solving the columns has just made a Jacobian for the last state, which is as good as one for the guess.
         let keep = if sens.m > 0 { 2 } else { w.linear.keep(o) };
-        turns.attempt(c);
         // Correct the prediction; if that fails, once more with a new Jacobian.
         loop {
             // Factor the matrix M / c - J, if the old factors are too far off or too old.
