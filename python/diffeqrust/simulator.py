@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from . import schedules
 from .shape import full, inside
 from .solvers import BDF, EXPLICIT, Radau5, checked
 from .task import Directions, Task
@@ -86,7 +87,7 @@ class Simulator:
             raise ValueError(f"experiment {many[0]} has several starts: make an Experiment for each")
         at, t0 = _all_times(experiments)
         self._task = Task.of(at, t0, self._fixed, np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
-                             model._schedules([e.schedule or {} for e in experiments]), checked(solver))
+                             schedules.read(model.events, [e.schedule or {} for e in experiments]), checked(solver))
         solver = self._task.solver
         self._many = MANY_EXPLICIT if isinstance(solver, EXPLICIT) else MANY_BDF if isinstance(solver, BDF) else MANY
         self._back_solver = _tighter(solver, model.shape) if isinstance(solver, TIGHTER_FOR) else solver

@@ -255,30 +255,25 @@ pub(crate) fn bdf_with<P: Problem>(
         return Report::new(Status::BadInput, t0);
     }
     let mut r = Report::new(Status::Success, t0);
-    // Derivatives: forward in columns, if `y` has them, or back over a tape.
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, newton) {
-        Ok(s) => s,
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, newton) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
     // Room for the state and its history.
     // Difference `j` is the state `j` of `k`; the last ones tell the error of the next higher order.
     w.fit(all, (MOST + 3) * all);
-    // Direction of time, and what watches events and saved times.
-    let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
-    track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0, o.rtol);
     // Nothing to solve: only save.
     if t0 == t1 {
         save.tape.start(p, &mut w.linear, t0, y, false);
-        track.restart(p, save, dir, t0, y, o);
+        track.restart(p, save, t0, y, o);
         return r;
     }
-    // Largest step, and the counters before this solve.
-    let span = (t1 - t0).abs();
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    // Direction of time, largest step, and the counters before this solve.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
     let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations, w.gmres.products);
     // The correction, the fixed part of the formula, and the prediction.
     let mut corr = vec![0.0; all];
@@ -343,11 +338,8 @@ pub(crate) fn bdf_with<P: Problem>(
                 r.status = status;
                 break;
             }
-            // Save this state, if its time was asked for.
-            track.restart(p, save, dir, t, y, o);
-            // A stop at the very start, such as a first dose: answer it, and start again from there.
-            if t == t0 && p.next_stop(t) == t {
-                track.stop(p, save, t, y);
+            // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
+            if track.begin(p, save, t0, t, y, o) {
                 restart = true;
                 continue;
             }
@@ -554,12 +546,17 @@ pub(crate) fn bdf_with<P: Problem>(
         // Where a state inside the step is needed, that has to be good enough too.
         let mut between = 0.0;
         if err <= 1.0 {
-            let inside = |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
+            let now = Step {
+                t0: t,
+                t1: t_new,
+                y1: &w.y1,
+                inside: |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out),
+            };
             let some = |x: f64, which: &[usize], out: &mut [f64]| add_up_some(which, &weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
-            if track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
+            if track.inside(p, save, &now, &some) {
                 let slopes = weights_in_step(LOOK, k).1.map(|v| v / (dir * h));
                 add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
-                track.defect(p, &w.linear, t, dir * h, &inside, &w.r);
+                track.defect(p, &w.linear, &now, dir * h, &w.r);
                 r.evals += 1;
                 if iterative && turns.differences {
                     p.rhs(t_new, &w.y1[..n], &mut w.f);
@@ -638,12 +635,9 @@ pub(crate) fn bdf_with<P: Problem>(
         ceiling.wait = ceiling.wait.saturating_sub(1);
         for_size!(all, advance::<>(&mut w.k, &corr, k));
         // Save states, and find the first event in the step, if there is one.
-        let inside = |x: f64, out: &mut [f64]| look_back(x - 1.0, &w.k, k, &w.zero, out);
-        let (after, at) = track.go_on(p, save, dir, t, t_new, &w.y1, &inside);
+        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| look_back(x - 1.0, &w.k, k, &w.zero, out) };
+        let (after, at) = track.go_on(p, save, &now);
         copy(y, track.state(&w.y1));
-        if tape && at == t {
-            save.tape.drop_step();
-        }
         t = at;
         // An event, a stop or the end may be there.
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
@@ -674,7 +668,7 @@ pub(crate) fn bdf_with<P: Problem>(
         h *= by;
         equal = 0;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     // Count the work of this solve.
     r.evals += w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

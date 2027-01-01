@@ -27,7 +27,7 @@ Everything meets in `bde::Problem`, the list of questions that a solver may ask 
 1. **Start.** In a DAE, move the state onto the constraints (`start.rs`). Choose a careful first step.
 2. **Try a step**, but never beyond the next stop, such as a dose. An implicit method solves its equations here, with the matrix `c M - J` (`linear.rs`), and BDF often without factors (`gmres.rs`).
 3. **Estimate the error.** If it is too large, throw the step away and go back to 2 with a smaller one.
-4. **Look inside the step** (`track.rs`): save the states that were asked for, and find events. The step ends at the first event.
+4. **Look inside the step** (`track.rs`, `events.rs`): save the states that were asked for, and find events. The step ends at the first event.
 5. **Answer the event or the stop.** The model may change the state. The method then starts afresh, as in 1.
 6. Go on with 2 until the end.
 
@@ -41,7 +41,7 @@ Everything meets in `bde::Problem`, the list of questions that a solver may ask 
 | LU or GMRES? | `crates/bde/src/turns.rs`, and [LU or GMRES](gmres.md) |
 | Rosenbrock, ESDIRK, Radau, explicit | `rosenbrock.rs`, `dirk.rs`, `radau.rs`, `explicit.rs` in `crates/bde/src/` |
 | Where are the coefficients? | `crates/bde/src/*_tableaus.rs`, generated once from the sources in the README |
-| Events and saved times | `crates/bde/src/track.rs`, and [Events](events.md) |
+| Events and saved times | `crates/bde/src/track.rs`, `events.rs` for where the events are, and [Events](events.md) |
 | Many solves on all cores | `crates/bde/src/batch.rs`; four at once per core: `crates/bde/src/lanes.rs`; where the results go: `crates/capi/src/places.rs` |
 
 ## The linear solver
@@ -70,6 +70,6 @@ Forwards costs more with each parameter, backwards hardly. More: [Sensitivities]
 1. `symbols.py` calls the user's function once, with symbols instead of numbers. That gives formulas.
 2. `formulas.py` derives the Jacobian and the other derivatives with SymEngine, and `machine.py` makes machine code of all formulas in memory, with LLVM. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks. See [loops.md](loops.md).
 3. `_core.py` passes the addresses of that code to the Rust library, `libbde`.
-4. `crates/capi/src/prepared.rs` makes a `bde::Problem` of them. The solver then runs without going back to Python.
+4. `crates/capi/src/model.rs` makes a `bde::Problem` of them, and `prepared.rs` next to it solves one or many. The solver then runs without going back to Python.
 
 More: [Models from Python](models-from-python.md).

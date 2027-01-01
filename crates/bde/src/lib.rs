@@ -8,6 +8,7 @@ mod dirk;
 mod dirk_sens;
 #[rustfmt::skip] // One line for each table.
 mod dirk_tableaus;
+mod events;
 mod explicit;
 mod gmres;
 mod lanes;
@@ -57,6 +58,7 @@ pub(crate) use along::*;
 pub(crate) use bdf::*;
 pub(crate) use dirk::*;
 pub(crate) use dirk_sens::*;
+pub(crate) use events::*;
 pub(crate) use gmres::*;
 pub(crate) use lanes::*;
 pub(crate) use linear::*;

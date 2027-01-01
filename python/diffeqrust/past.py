@@ -52,7 +52,7 @@ class Past:
 
 class Recorded:
     """The steps of some solves, kept in Rust, and freed with this object. `columns` says what the way back is for, and `kept` the
-    numbers of its columns among those of `wanted`; see `_Columns`."""
+    numbers of its columns among those of `wanted`; see `Columns`."""
 
     def __init__(self, model, task, wanted, columns, kept, numbers, states):
         self._model, self._task, self._wanted, self._columns, self._kept, self._numbers, self._states = model, task, wanted, columns, kept, numbers, states

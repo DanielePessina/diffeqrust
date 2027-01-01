@@ -86,46 +86,7 @@ impl Factors {
 
     /// Sets up the front of block `b` from the matrix and from what the children left.
     pub(crate) fn assemble(&mut self, p: &Plan, a: &[f64], b: usize) {
-        let (_, w, below) = p.block(b);
-        let r = below.len();
-        let step = w + r;
-        let s_mine = p.s_at[b]..p.s_at[b] + r * r;
-        // Start from zeros.
-        self.u[p.u_at[b]..p.u_at[b + 1]].fill(0.0);
-        self.l[p.l_at[b]..p.l_at[b + 1]].fill(0.0);
-        self.s[s_mine.clone()].fill(0.0);
-        // Put in the entries of the matrix.
-        let u_len = self.u.len();
-        let entries = p.entry_at[b]..p.entry_at[b + 1];
-        for (&from, &to) in p.from[entries.clone()].iter().zip(&p.to[entries]) {
-            if to < u_len {
-                self.u[to] = a[from];
-            } else {
-                self.l[to - u_len] = a[from];
-            }
-        }
-        // Add what each child block left.
-        let u = &mut self.u[p.u_at[b]..p.u_at[b + 1]];
-        let l = &mut self.l[p.l_at[b]..p.l_at[b + 1]];
-        for &c in &p.kids[p.kids_at[b]..p.kids_at[b + 1]] {
-            let into = &p.into[p.rows_at[c]..p.rows_at[c + 1]];
-            let rc = into.len();
-            let s_kid = p.s_at[c]..p.s_at[c] + rc * rc;
-            let [s, kid] = self.s.get_disjoint_mut([s_mine.clone(), s_kid]).expect("plan keeps a block apart from its children");
-            // The first `m` rows of the child are eliminated here, the others are passed on.
-            let m = into.iter().take_while(|&&i| i < w).count();
-            let (here, on) = into.split_at(m);
-            let (kid_here, kid_on) = kid.split_at(m * rc);
-            // Rows that this block eliminates go to U, the others to L and to the part that is passed on.
-            for (&i, row) in here.iter().zip(kid_here.chunks_exact(rc)) {
-                scatter(&mut u[i * step..][..step], row, into, 0);
-            }
-            for (&i, row) in on.iter().zip(kid_on.chunks_exact(rc)) {
-                let (to_l, to_s) = row.split_at(m);
-                scatter(&mut l[(i - w) * w..][..w], to_l, here, 0);
-                scatter(&mut s[(i - w) * r..][..r], to_s, on, w);
-            }
-        }
+        assemble(p, a, b, 0.0, [&mut self.u, &mut self.l, &mut self.s], scatter);
     }
 
     /// Eliminates the columns of block `b`. False if a pivot is zero or not finite.
@@ -304,6 +265,52 @@ impl Factors {
         // Back to the original order.
         for (&x, &i) in x.iter().zip(&p.perm) {
             b[i] = x;
+        }
+    }
+}
+
+/// Sets up the front of block `b` from the matrix and from what the children left. `T` is a number, or that of each of four matrices, and
+/// `scatter` adds a row of a child to one of its parent.
+#[inline]
+pub(crate) fn assemble<T: Copy>(p: &Plan, a: &[T], b: usize, zero: T, [u, l, s]: [&mut [T]; 3], scatter: impl Fn(&mut [T], &[T], &[usize], usize)) {
+    let (_, w, below) = p.block(b);
+    let r = below.len();
+    let step = w + r;
+    let s_mine = p.s_at[b]..p.s_at[b] + r * r;
+    // Start from zeros.
+    u[p.u_at[b]..p.u_at[b + 1]].fill(zero);
+    l[p.l_at[b]..p.l_at[b + 1]].fill(zero);
+    s[s_mine.clone()].fill(zero);
+    // Put in the entries of the matrix.
+    let u_len = u.len();
+    let entries = p.entry_at[b]..p.entry_at[b + 1];
+    for (&from, &to) in p.from[entries.clone()].iter().zip(&p.to[entries]) {
+        if to < u_len {
+            u[to] = a[from];
+        } else {
+            l[to - u_len] = a[from];
+        }
+    }
+    // Add what each child block left.
+    let u = &mut u[p.u_at[b]..p.u_at[b + 1]];
+    let l = &mut l[p.l_at[b]..p.l_at[b + 1]];
+    for &c in &p.kids[p.kids_at[b]..p.kids_at[b + 1]] {
+        let into = &p.into[p.rows_at[c]..p.rows_at[c + 1]];
+        let rc = into.len();
+        let s_kid = p.s_at[c]..p.s_at[c] + rc * rc;
+        let [own, kid] = s.get_disjoint_mut([s_mine.clone(), s_kid]).expect("plan keeps a block apart from its children");
+        // The first `m` rows of the child are eliminated here, the others are passed on.
+        let m = into.iter().take_while(|&&i| i < w).count();
+        let (here, on) = into.split_at(m);
+        let (kid_here, kid_on) = kid.split_at(m * rc);
+        // Rows that this block eliminates go to U, the others to L and to the part that is passed on.
+        for (&i, row) in here.iter().zip(kid_here.chunks_exact(rc)) {
+            scatter(&mut u[i * step..][..step], row, into, 0);
+        }
+        for (&i, row) in on.iter().zip(kid_on.chunks_exact(rc)) {
+            let (to_l, to_s) = row.split_at(m);
+            scatter(&mut l[(i - w) * w..][..w], to_l, here, 0);
+            scatter(&mut own[(i - w) * r..][..r], to_s, on, w);
         }
     }
 }

@@ -240,6 +240,7 @@ impl Progress {
     /// For input without a `refusal`.
     pub(crate) fn new<M: Rosenbrock, P: Problem>(
         p: &mut P,
+        mut track: Track,
         y: &[f64],
         t0: f64,
         t1: f64,
@@ -250,28 +251,22 @@ impl Progress {
         let (n, all) = (w.linear.n, y.len());
         // Room for the state and the stages.
         w.fit(all, M::stages().max(2) * all);
-        // Direction and length of the solve.
-        let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-        let span = (t1 - t0).abs();
-        // What watches events and saved times.
-        let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
         // Derivatives: forward in columns, if `y` has them, or back over a tape.
         let wanted = save.tape.on || all > n;
-        save.tape.clear(p, &w.linear, t0, o.rtol);
         if save.tape.on {
             save.tape.for_rosenbrock::<M, P>(p);
         }
         if t0 == t1 {
             save.tape.start(p, &mut w.linear, t0, y, false);
-            track.restart(p, save, dir, t0, y, o);
+            track.restart(p, save, t0, y, o);
         }
         Progress {
             r: Report::new(if t0 == t1 { Status::Success } else { Status::MaxSteps }, t0),
             done: t0 == t1,
             t0,
             t1,
-            dir,
-            h_max: if o.h_max > 0.0 { o.h_max.min(span) } else { span },
+            dir: track.dir,
+            h_max: o.longest(t1 - t0),
             t: t0,
             h: 0.0,
             control: Control::new(M::embedded_order()),
@@ -354,10 +349,8 @@ impl Progress {
                 self.end(status);
                 return false;
             }
-            self.track.restart(p, save, self.dir, t, y, o);
-            // A stop at the very start, such as a first dose: answer it, and start again from there.
-            if t == self.t0 && p.next_stop(t) == t {
-                self.track.stop(p, save, t, y);
+            // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
+            if self.track.begin(p, save, self.t0, t, y, o) {
                 self.restart = true;
                 self.have_f = false;
                 return self.prepare::<M, P>(x, p, y, o, w, save);
@@ -454,16 +447,16 @@ impl Progress {
             return false;
         }
         let n = w.linear.n;
-        let state = |x: f64, out: &mut [f64]| between_all::<M>(x, n, y, &w.y1, &w.k, out);
+        let now = Step { t0: self.t, t1: self.t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| between_all::<M>(x, n, y, &w.y1, &w.k, out) };
         let some = |x: f64, which: &[usize], out: &mut [f64]| between_some::<M>(x, which, &y[..n], &w.y1, &w.k, out);
         // Is a state inside the step needed, or can the usual estimate miss an error?
-        let needed = self.track.inside(p, save, self.dir, self.t, self.t_new, &w.y1, &state, &some);
+        let needed = self.track.inside(p, save, &now, &some);
         if !needed && (p.autonomous() || !M::blind_to_time()) {
             return false;
         }
         // If so, see how much the polynomial inside the step misses the equation.
         slope_between::<M>(LOOK, self.step, &y[..n], &w.y1[..n], &w.k, &w.zero[..n], &mut w.r);
-        self.track.defect(p, &w.linear, self.t, self.step, &state, &w.r);
+        self.track.defect(p, &w.linear, &now, self.step, &w.r);
         self.r.evals += 1;
         true
     }
@@ -498,18 +491,15 @@ impl Progress {
     /// Goes to the end of the step, or to the first event in it.
     pub(crate) fn accept<M: Rosenbrock, P: Problem>(&mut self, p: &mut P, y: &mut [f64], w: &mut Stiff, save: &mut Saves) {
         // Note the step, with the derivatives at its stages.
-        let start = self.t;
         if save.tape.on && !save.tape.rosenbrock_step::<M, P>(p, w, self.t, self.t_new, self.step, y) {
             self.end(Status::NoSensitivities);
             return;
         }
         // Save states, and find the first event in the step, if there is one.
-        let state = |x: f64, out: &mut [f64]| between_all::<M>(x, w.linear.n, y, &w.y1, &w.k, out);
-        let (after, at) = self.track.go_on(p, save, self.dir, self.t, self.t_new, &w.y1, &state);
+        let now =
+            Step { t0: self.t, t1: self.t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| between_all::<M>(x, w.linear.n, y, &w.y1, &w.k, out) };
+        let (after, at) = self.track.go_on(p, save, &now);
         copy(y, self.track.state(&w.y1));
-        if save.tape.on && at == start {
-            save.tape.drop_step();
-        }
         self.t = at;
         self.have_j = false;
         self.have_f = false;
@@ -529,14 +519,12 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
     if let Some(status) = refusal::<M>(&w.linear, y, t0, t1, o) {
         return Report::new(status, t0);
     }
-    let sens = match Sens::ready(p, &w.linear, &save.tape, y.len(), 1.0) {
-        Ok(sens) => sens,
+    let (sens, track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
-    let along = sens.along.clone();
     let mut x = Bends::new(p, sens);
-    let mut g = Progress::new::<M, P>(p, y, t0, t1, o, w, save);
-    g.track.speeds.along = along;
+    let mut g = Progress::new::<M, P>(p, track, y, t0, t1, o, w, save);
     // Each round is one attempt at a step.
     while g.prepare::<M, P>(&mut x, p, y, o, w, save) {
         let mut err = try_step::<M, P>(&mut g, p, &y[..w.linear.n], o, w);

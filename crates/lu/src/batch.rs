@@ -41,53 +41,11 @@ impl Batch {
         assert_eq!(a.len(), LANES * p.entries);
         let a = a.as_chunks::<LANES>().0;
         for b in 0..p.blocks {
-            self.assemble(p, a, b);
+            assemble(p, a, b, [0.0; LANES], [&mut self.u, &mut self.l, &mut self.s], lane_scatter);
             self.eliminate(p, b);
         }
         // A matrix is fine if all its pivots were.
         std::array::from_fn(|m| self.inv.iter().all(|inv| inv[m].is_finite()))
-    }
-
-    /// Sets up the front of block `b` from the matrices and from what the children left, as for a single matrix.
-    fn assemble(&mut self, p: &Plan, a: &[Four], b: usize) {
-        let (_, w, below) = p.block(b);
-        let r = below.len();
-        let step = w + r;
-        let s_mine = p.s_at[b]..p.s_at[b] + r * r;
-        // Start from zeros.
-        self.u[p.u_at[b]..p.u_at[b + 1]].fill([0.0; LANES]);
-        self.l[p.l_at[b]..p.l_at[b + 1]].fill([0.0; LANES]);
-        self.s[s_mine.clone()].fill([0.0; LANES]);
-        // Put in the entries of the matrices.
-        let u_len = self.u.len();
-        let entries = p.entry_at[b]..p.entry_at[b + 1];
-        for (&from, &to) in p.from[entries.clone()].iter().zip(&p.to[entries]) {
-            if to < u_len {
-                self.u[to] = a[from];
-            } else {
-                self.l[to - u_len] = a[from];
-            }
-        }
-        // Add what each child block left.
-        let u = &mut self.u[p.u_at[b]..p.u_at[b + 1]];
-        let l = &mut self.l[p.l_at[b]..p.l_at[b + 1]];
-        for &c in &p.kids[p.kids_at[b]..p.kids_at[b + 1]] {
-            let into = &p.into[p.rows_at[c]..p.rows_at[c + 1]];
-            let rc = into.len();
-            let s_kid = p.s_at[c]..p.s_at[c] + rc * rc;
-            let [s, kid] = self.s.get_disjoint_mut([s_mine.clone(), s_kid]).expect("plan keeps a block apart from its children");
-            let m = into.iter().take_while(|&&i| i < w).count();
-            let (here, on) = into.split_at(m);
-            let (kid_here, kid_on) = kid.split_at(m * rc);
-            for (&i, row) in here.iter().zip(kid_here.chunks_exact(rc)) {
-                lane_scatter(&mut u[i * step..][..step], row, into, 0);
-            }
-            for (&i, row) in on.iter().zip(kid_on.chunks_exact(rc)) {
-                let (to_l, to_s) = row.split_at(m);
-                lane_scatter(&mut l[(i - w) * w..][..w], to_l, here, 0);
-                lane_scatter(&mut s[(i - w) * r..][..r], to_s, on, w);
-            }
-        }
     }
 
     /// Eliminates the columns of block `b`, one panel after another.

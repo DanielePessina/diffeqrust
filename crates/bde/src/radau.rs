@@ -278,31 +278,26 @@ pub(crate) fn radau_with<P: Problem>(
     let mut r = Report::new(Status::Success, t0);
     // Room for the state, and for the stages of the last good step.
     w.fit(all, 3 * n);
-    // Direction of time, and what watches events and saved times.
-    let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
-    // Derivatives: forward in columns, if `y` has them, or back over a tape.
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, 1.0) {
-        Ok(s) => s,
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+        Ok(both) => both,
         Err(status) => return Report::new(status, t0),
     };
     let mut x = Trio::new(&w.linear, &sens);
-    track.speeds.along = sens.along.clone();
-    save.tape.clear(p, &w.linear, t0, o.rtol);
     if tape {
         save.tape.for_radau();
     }
     // Nothing to solve: only save.
     if t0 == t1 {
         save.tape.start(p, &mut w.linear, t0, y, false);
-        track.restart(p, save, dir, t0, y, o);
+        track.restart(p, save, t0, y, o);
         return r;
     }
-    // Largest step, the counters before this solve, and memory.
-    let span = (t1 - t0).abs();
-    let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
+    // Direction of time, largest step, the counters before this solve, and memory.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
     let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations);
     let mut s = Stages::new(n);
     let mut f0 = vec![0.0; n];
@@ -382,10 +377,8 @@ pub(crate) fn radau_with<P: Problem>(
             if sens.m > 0 {
                 x.begin(&w.linear, &sens);
             }
-            track.restart(p, save, dir, t, y, o);
-            // A stop at the very start, such as a first dose: answer it, and start again from there.
-            if t == t0 && p.next_stop(t) == t {
-                track.stop(p, save, t, y);
+            // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
+            if track.begin(p, save, t0, t, y, o) {
                 restart = true;
                 have_f = false;
                 continue;
@@ -447,11 +440,11 @@ pub(crate) fn radau_with<P: Problem>(
                 w.y1[i] = y[i] + s.z[2 * n + i];
             }
             // Where a state inside the step is needed, that has to be good enough too.
-            let inside = |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at);
+            let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
             let some = |at: f64, which: &[usize], out: &mut [f64]| sum_up_some(which, out, &y[..n], &s.z, &weights(at));
-            if track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
+            if track.inside(p, save, &now, &some) {
                 sum_up(&mut w.r, &w.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
-                track.defect(p, &w.linear, t, signed, &inside, &w.r);
+                track.defect(p, &w.linear, &now, signed, &w.r);
                 r.evals += 1;
                 w.linear.solve(&mut track.d);
                 err = larger(err, BETWEEN * RADAU_D[0].abs() * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));
@@ -497,12 +490,9 @@ pub(crate) fn radau_with<P: Problem>(
         }
         // Save states, and find the first event in the step, if there is one.
         r.accepted += 1;
-        let inside = |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at);
-        let (after, here) = track.go_on(p, save, dir, t, t_new, &w.y1, &inside);
+        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
+        let (after, here) = track.go_on(p, save, &now);
         copy(y, track.state(&w.y1));
-        if tape && here == t {
-            save.tape.drop_step();
-        }
         x.next();
         copy(&mut w.k[..3 * n], &s.z);
         t = here;
@@ -526,7 +516,7 @@ pub(crate) fn radau_with<P: Problem>(
         }
         h = (h * grow).min(h_max);
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
     // Count the work of this solve.
     r.evals += s.evals + w.linear.evals - before.0;
     r.jacobians = w.linear.jacobians - before.1;

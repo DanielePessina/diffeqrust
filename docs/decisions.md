@@ -11,6 +11,9 @@ The methods and the public names are the same. Only the derivatives of a solve t
 | The way back of each method asks `Slopes` for J and for the product with df/dp at a point, and `Back` knows how exact it has to be | | each method worked out the same offsets, and handed on the same four arguments |
 | `plan` of the LU finds the blocks and sorts the entries in functions of their own | | it was one function of 190 lines |
 | The LU for real and that for complex numbers stay two | | a shared loop over the panels needs about as much code to connect it as it saves |
+| `model.py`, `prepared.rs` and `track.rs` became files with one subject each | | they had 890, 1,230 and 1,000 lines. Reading one subject now takes one file of a few hundred |
+| `Step` has the ends of a step and the state inside it. `Track` knows the direction of the solve | | ten functions handed on the same five arguments |
+| `ready` in `solve.rs` is what every loop has first, and the LU puts a block together in one way for one matrix and for four | | five loops began with the same lines, and the LU had them twice |
 
 ## 1 January 2027: a gradient without the check
 

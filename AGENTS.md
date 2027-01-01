@@ -15,7 +15,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 
 | Folder | What |
 |---|---|
-| `crates/bde/` | The solver. One loop per family (`bdf`, `rosenbrock`, `dirk`, `radau`, `explicit`), shared parts in `track`, `linear`, `start`, `solve`. Derivatives: forwards in `sens`, backwards in `tape`, and `*_sens` for each family |
+| `crates/bde/` | The solver. One loop per family (`bdf`, `rosenbrock`, `dirk`, `radau`, `explicit`), shared parts in `track`, `events`, `linear`, `start`, `solve`. Derivatives: forwards in `sens`, backwards in `tape`, and `*_sens` for each family |
 | `crates/lu/` | Sparse LU: ordering, plan, factorisation, batches of four |
 | `crates/models/` | Test problems |
 | `crates/capi/`, `python/` | C interface and Python package |
@@ -23,7 +23,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 | `docs/` | Guides and details by subject. The index is [docs/README.md](docs/README.md). |
 | `site/` | Makes web pages of `docs/`: `site/build.sh`, then `python3 -m http.server -d build/site`. In Blood, which only this folder needs. `site/live` is the solver in the browser, for the plots |
 
-`Problem` in `crates/bde/src/problem.rs` is what a solver may ask of a model. For models from Python, `crates/capi/src/prepared.rs` answers with compiled functions.
+`Problem` in `crates/bde/src/problem.rs` is what a solver may ask of a model. For models from Python, `crates/capi/src/model.rs` answers with compiled functions.
 
 ## Checks before a commit
 
