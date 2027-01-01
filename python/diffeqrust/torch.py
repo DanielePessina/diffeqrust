@@ -112,7 +112,9 @@ class _Solve(torch.autograd.Function):
     @staticmethod
     def backward(ctx, by_y, by_outputs):
         needed = ctx.needs_input_grad[3:]
-        found = iter(_Back.apply(ctx.solution, [place for place, need in zip(ctx.places, needed) if need], by_y, by_outputs, *ctx.saved_tensors))
+        # An ordinary `backward` needs no operation of PyTorch, which takes longer. `vmap` and a second derivative do.
+        back = _Back.apply if torch.is_grad_enabled() or torch._C._are_functorch_transforms_active() else _Back.forward
+        found = iter(back(ctx.solution, [place for place, need in zip(ctx.places, needed) if need], by_y, by_outputs, *ctx.saved_tensors))
         return None, None, None, *(next(found) if need else None for need in needed)
 
 
