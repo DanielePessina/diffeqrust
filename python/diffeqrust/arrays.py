@@ -174,6 +174,8 @@ class Recorder(T.Tape):
     """A tape that takes and gives what a model function works with."""
 
     def values(self, rows):
+        if type(rows) is int:  # Most often, and the quickest to see.
+            return Value(self, rows)
         return Values(self, rows) if np.ndim(rows) else Value(self, int(rows))
 
     def rows(self, given):

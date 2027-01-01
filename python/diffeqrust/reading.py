@@ -32,8 +32,9 @@ class Reading:
                 if "no supported conversion" in str(e):  # From SciPy.
                     raise TypeError("a sparse matrix cannot multiply symbols: write diffeqrust.sparse_dot(matrix, y) instead of matrix @ y") from e
                 raise
-        self.balanced = {name: i for name, i in self.states.items() if way.is_balance(equations[i])}
-        equations = self._formulas([way.off(e) for e in equations], self.shape, "rhs")
+        balances, equations = way.balances(equations)
+        self.balanced = {name: i for name, i in self.states.items() if balances[i]}
+        equations = self._formulas(equations, self.shape, "rhs")
         given, rates, more = None, [], []
         if outputs is not None:
             integrals = way.integrals(self.shape.size)
@@ -43,10 +44,10 @@ class Reading:
         self.equations = equations + rates
         self.switches, self.at_equal = way.found_switches(self.equations)
         with noting(None):
-            self.whens = [way.condition(e.when(t, y, p), name) for name, e in events.items() if e.when is not None]
-            self.start = self._listed(first, "start") + [way.formula(0.0)] * len(more)
+            self.whens = self._whens({name: e.when for name, e in events.items() if e.when is not None}, t, y, p)
+            self.start = self._listed(first, "start") + way.formulas([0.0] * len(more))[0]
             self.changes = {name: self._changed(name, e, t, flat, p, amount) + more for name, e in events.items()}
-            self.delays = {name: [way.formula(of(e.delay, p))] for name, e in events.items() if e.delay is not None}
+            self.delays = {name: way.formulas([of(e.delay, p)])[0] for name, e in events.items() if e.delay is not None}
             self.outputs, self.o_shape = None, None
             if outputs is not None:
                 self.o_shape = Shape(given, "output")
@@ -54,10 +55,17 @@ class Reading:
 
     def _formulas(self, values, shape, what):
         """The formula of each number that a function of the user returned."""
-        listed = [self.way.formula(v) for v in values]
-        for name, f in zip(shape.names(), listed):
-            if self.way.is_condition(f):
-                raise TypeError(f"{what} returned a condition for {name!r}: write np.where(condition, 1.0, 0.0)")
+        listed, conditions = self.way.formulas(values)
+        if any(conditions):
+            raise TypeError(f"{what} returned a condition for {shape.names()[conditions.index(True)]!r}: write np.where(condition, 1.0, 0.0)")
+        return listed
+
+    def _whens(self, functions, t, y, p):
+        """The formulas that are zero when an event happens, from the functions `when` by event."""
+        listed, conditions = self.way.formulas(when(t, y, p) for when in functions.values())
+        for name, condition in zip(functions, conditions):
+            if condition:
+                raise TypeError(f"`when` of event {name!r} has to cross zero: write y.x - p.limit instead of y.x > p.limit")
         return listed
 
     def _listed(self, out, what, otherwise=None, shape=None):
@@ -75,8 +83,9 @@ class Reading:
         elif event.change is not None:
             new = self.shape.join(event.change(t, self.shape.split(y), p, *[amount] * event.amount), what, new)
         new = self._formulas(new, self.shape, what)
-        for s, i in self.balanced.items():
-            if new[i] != self.way.formula(before[i]):
+        old = self.way.formulas(before[i] for i in self.balanced.values())[0] if self.balanced else []
+        for (s, i), same in zip(self.balanced.items(), old):
+            if new[i] != same:
                 raise ValueError(f"{what} changes {s!r}, which has a balance: change the states that it follows from")
         return new
 
