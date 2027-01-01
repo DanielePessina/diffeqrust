@@ -12,13 +12,13 @@ if os.environ.get("LOOPS"):
     read, by_symbols = ways.read, ways.BySymbols
 
     def with_loops(compile, *args):
-        def noted(optimise):
+        def noted(levels):
             import sys
             if os.environ.get("LOOPS_LOG"):
                 why = sys._getframe(2).f_locals.get("why")
                 with open(os.environ["LOOPS_LOG"], "a") as file:
                     file.write(f"{os.environ.get('PYTEST_CURRENT_TEST')}: {type(why).__name__}: {why}\n")
-            return by_symbols(optimise)
+            return by_symbols(levels)
 
         ways.BySymbols = noted
         return read("auto", *args)

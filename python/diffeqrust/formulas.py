@@ -1,5 +1,4 @@
-"""Exact sparse derivatives of formulas, and machine code for them, both by SymEngine."""
-import ctypes
+"""Exact sparse derivatives of formulas, by SymEngine, and machine code for them."""
 from collections import defaultdict
 from functools import cached_property
 
@@ -7,6 +6,7 @@ import numpy as np
 import symengine as se
 
 from . import cache
+from .machine import Loaded, Machine
 
 
 class Derivatives:
@@ -106,31 +106,6 @@ def _pull(f, powers, done):
     return done[f]
 
 
-def roots(formulas):
-    """The same formulas, but with powers such as `r^(-3/2)` as `1 / (r sqrt(r))`: a square root takes a tenth of the time of a general power."""
-    done = {}
-
-    def half(e):
-        """`n`, if the exponent `e` is the number `n + 1/2` and not large."""
-        n = float(e) - 0.5 if e.is_Number and e.is_real else 0.5
-        return int(n) if n == int(n) and -5 <= n <= 4 else None
-
-    def new(f):
-        if not f.args:
-            return f
-        if f not in done:
-            args = [new(a) for a in f.args]
-            n = half(args[1]) if isinstance(f, se.Pow) else None
-            if n is not None:
-                # Unevaluated, as SymEngine would join the two powers again.
-                done[f] = se.UnevaluatedExpr(se.sqrt(args[0])) * args[0] ** n if n >= 0 else 1 / (se.UnevaluatedExpr(se.sqrt(args[0])) * args[0] ** (-n - 1))
-            else:
-                done[f] = f if args == list(f.args) else f.func(*args)
-        return done[f]
-
-    return [new(f) if any(half(p.args[1]) not in (None, 0) for p in f.atoms(se.Pow)) else f for f in formulas]
-
-
 class Numbers:
     """In place of machine code for a function whose values are all numbers, such as most starts, or that has none. Python takes the numbers as they are.
     `compile()` only makes machine code if the solver needs the `address`."""
@@ -149,32 +124,18 @@ class Numbers:
         return np.tile(self._values, (len(x), 1)) if x.ndim == 2 else self._values.copy()
 
 
-def code(inputs, formulas, optimise):
+def code(inputs, formulas, level):
     """`Code` for these formulas, or their `Numbers`."""
-    compile = lambda: Code(inputs, formulas, optimise)
+    compile = lambda: Code(inputs, formulas, level)
     return Numbers([float(f) for f in formulas], compile) if all(isinstance(f, (se.Integer, se.RealDouble)) for f in formulas) else compile()
 
 
-class Code:
+class Code(Loaded):
     """Machine code for some formulas: `void f(double *out, const double *x, void *data)`, with `x` in the order of `inputs`.
 
-    It keeps no memory of its own, so many threads can run it at once.
+    level  How much is done to make it fast, from 0 to 2: see `_compiled` in machine.py. From 1 on, SymEngine also looks for parts that several
+           formulas share, which takes time with the square of the size.
     """
 
-    def __init__(self, inputs, formulas, optimise=False):
-        self.size = len(formulas)
-        # SymEngine refuses an empty list. Its search for shared parts (cse) takes time with the square of the size, and
-        # LLVM's level 2 as well. In the networks we tried, solves were not clearly faster with it.
-        formulas = roots(formulas) or [se.Integer(0)]
-        self._call = cache.compiled(inputs, formulas, optimise, lambda: se.Lambdify(inputs, formulas, backend="llvm", cse=optimise, opt_level=2 if optimise else 0))
-        self._function, self._data = self._call.as_ctypes()
-        self.address = ctypes.cast(self._function, ctypes.c_void_p).value
-        self.data = self._data.value
-
-    def __call__(self, x):
-        """`x` is one input, or a matrix with one in each row."""
-        if x.ndim == 2:
-            return np.reshape(self._call(x), (len(x), -1))[:, :self.size]
-        out = np.empty(max(self.size, 1))
-        self._call.unsafe_real(np.ascontiguousarray(x, dtype=np.float64), out)
-        return out[:self.size]
+    def __init__(self, inputs, formulas, level=0):
+        super().__init__(cache.compiled(inputs, formulas, level, lambda: Machine.of_formulas(inputs, formulas, level)))

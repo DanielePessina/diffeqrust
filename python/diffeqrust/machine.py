@@ -1,9 +1,10 @@
-"""Machine code for loops, by LLVM through llvmlite (https://llvmlite.readthedocs.io).
+"""Machine code for loops and for formulas, by LLVM through llvmlite (https://llvmlite.readthedocs.io).
 
 The compiled function is `void f(double *out, const double *x, void *data)`. `data` points to its tables: which numbers the loops read and
 write, and the constants. It asks for memory when it is called and gives it back, so many threads can run it at once.
 """
 import ctypes
+from functools import partial
 
 import llvmlite.binding as llvm
 import llvmlite.ir as ir
@@ -26,8 +27,8 @@ class Machine:
         self.doubles = trace.value[constants >= 0]
         writer = _Writer(size, int(stored.max(initial=-1)) + 1)
         if written:
-            self.ints = np.zeros(1, np.int32)
-            self.code = _compiled(writer.written(written(loops, stored, constants, size)), level=0)
+            self.ints, code = np.zeros(1, np.int32), written(loops, stored, constants, size)
+            self.code = _compiled(writer.written(code.pieces, code.functions), level=0)
             return
         # What is only added to begins at zero. So does what no loop writes, such as an entry that is always zero.
         writer.clear({loop.base for loop in loops if loop.add} | ({"out"} if all(loop.base == "stored" for loop in loops) else set()))
@@ -38,6 +39,14 @@ class Machine:
             writer.loop(loop, targets, columns)
         self.ints = np.concatenate([np.zeros(1, np.int64), *writer.ints]).astype(np.int32)
         self.code = _compiled(str(writer.finish()))
+
+    @classmethod
+    def of_formulas(cls, inputs, formulas, level):
+        """Code without loops or tables: a formula for each value. See `Code` in formulas.py."""
+        self = cls.__new__(cls)
+        self.size, self.doubles, self.ints = len(formulas), np.zeros(0), np.zeros(1, np.int32)
+        self.code = _compiled(_Writer(self.size, 0).values(inputs, formulas, share=level > 0), level)
+        return self
 
 
 def _places(loops, array, count):
@@ -107,6 +116,15 @@ class _Writer:
         for base in sorted(bases):
             self.b.call(memset, [self.arrays[base], I32(0), I64(8 * (self.size if base == "out" else self.stored))])
 
+    def values(self, inputs, formulas, share):
+        """The text of the module for one formula after another, without a loop."""
+        lines = _Lines(self.module)
+        read = set().union(*(f.free_symbols for f in formulas))
+        known = {s: lines.load("x", i) for i, s in enumerate(inputs) if s in read}
+        for i, value in enumerate(_written_once(lines, formulas, known) if share else [_write(lines, f, known) for f in formulas]):
+            lines.store(value, "out", i)
+        return self.written(["".join(lines.text)])
+
     def loop(self, loop, targets, columns):
         """One loop, in the form that suits its columns."""
         b, count = self.b, len(targets[0])
@@ -174,10 +192,7 @@ class _Writer:
             if s in read:
                 known[s] = b.load(b.gep(self.arrays[array], [place]))
                 known[s].set_metadata("noalias", self._written)
-        shared, formulas = se.cse(formulas)
-        for s, f in shared:
-            known[s] = _write(b, f, known)
-        return [_write(b, f, known) for f in formulas]
+        return _written_once(self.b, formulas, known)
 
     def _write(self, loop, place, value):
         b, to = self.b, self.b.gep(self.arrays[loop.base], [place])
@@ -187,14 +202,14 @@ class _Writer:
             value = b.fadd(old, value, flags=SUMS)
         b.store(value, to).set_metadata("alias.scope", self._written)
 
-    def written(self, code):
-        """The text of the module with the pieces of `code`, called one after another."""
+    def written(self, pieces, functions=()):
+        """The text of the module with these pieces of text, called one after another. `functions`: lines that declare what they call."""
         kinds = [a.type for a in self.function.args]
-        for k in range(len(code.pieces)):
+        for k in range(len(pieces)):
             self.b.call(ir.Function(self.module, ir.FunctionType(ir.VoidType(), kinds), f"piece{k}"), self.function.args)
         text = "\n".join(line for line in str(self.finish()).splitlines() if not line.startswith('declare void @"piece'))
         arguments = "double* %out, double* %x, i32* %ints, double* %const, double* %stored"
-        return "\n".join([text, *sorted(code.functions), *(f"define internal void @piece{k}({arguments}) {{\n{piece}ret void\n}}" for k, piece in enumerate(code.pieces))])
+        return "\n".join([text, *sorted(functions), *(f"define internal void @piece{k}({arguments}) {{\n{piece}ret void\n}}" for k, piece in enumerate(pieces))])
 
     def finish(self):
         """Adds `f`, which finds the tables and memory for the stored values, and `many`, which calls `f` for each row of a matrix."""
@@ -224,41 +239,89 @@ class _Writer:
         return self.module
 
 
+class _Lines:
+    """Straight code as text, with the methods of `ir.IRBuilder` that `_write` needs. An object for each instruction would take several times as long."""
+
+    def __init__(self, module):
+        self.module, self.text = module, []
+
+    def _new(self, text):
+        self.text.append(f"%v{len(self.text)} = {text}\n")
+        return f"%v{len(self.text) - 1}"
+
+    def load(self, base, place):
+        return self._new(f"load double, double* {self._new(f'getelementptr double, double* %{base}, i64 {place}')}")
+
+    def store(self, value, base, place):
+        pointer = self._new(f"getelementptr double, double* %{base}, i64 {place}")
+        self.text.append(f"store double {_name(value)}, double* {pointer}\n")
+
+    def _of_two(step, kind):
+        return lambda self, a, b, flags=(): self._new(f"{step} {' '.join(flags)} {kind} {_name(a)}, {_name(b)}")
+
+    fadd, fmul, fdiv, and_, or_ = _of_two("fadd", "double"), _of_two("fmul", "double"), _of_two("fdiv", "double"), _of_two("and", "i1"), _of_two("or", "i1")
+
+    def not_(self, a):
+        return self._new(f"xor i1 {_name(a)}, true")
+
+    def fcmp_ordered(self, sign, a, b):
+        return self._new(f"fcmp {'olt' if sign == '<' else 'ole'} double {_name(a)}, {_name(b)}")
+
+    def select(self, condition, a, b):
+        return self._new(f"select i1 {_name(condition)}, double {_name(a)}, double {_name(b)}")
+
+    def call(self, function, args):
+        return self._new(f"call double {function.get_reference()}({', '.join(f'double {_name(a)}' for a in args)})")
+
+
+def _name(value):
+    """A value of `_Lines` is its name already, and a constant of llvmlite has one."""
+    return value if isinstance(value, str) else value.get_reference()
+
+
+def _written_once(b, formulas, known):
+    """The formulas, with what they share worked out only once. `_write` finds equal parts, and SymEngine also those of longer sums and products."""
+    shared, formulas = se.cse(formulas)
+    for s, f in shared:
+        known[s] = _write(b, f, known)
+    return [_write(b, f, known) for f in formulas]
+
+
 def _write(b, f, known):
-    """A formula of SymEngine in LLVM's language. `known` has the values of its symbols."""
-    of = lambda g: _write(b, g, known)
-    kind, args = type(f).__name__, f.args
+    """A formula of SymEngine in LLVM's language. `known` has the values of its symbols, and gets those of all its parts, so that none is written twice."""
     if f in known:
         return known[f]
+    of = partial(_write, b, known=known)  # Not a function of our own: Python limits how deep they nest, and so how deep a formula may.
+    kind, args = type(f).__name__, f.args
     if not args and f.is_Symbol is not True:
-        return ir.IntType(1)(kind == "BooleanTrue") if kind.startswith("Boolean") else F64(float(f))
-    if f.is_Add:
+        out = ir.IntType(1)(kind == "BooleanTrue") if kind.startswith("Boolean") else F64(float(f))
+    elif f.is_Add:
         out = of(args[0])
         for g in args[1:]:
             out = b.fadd(out, of(g), flags=FAST)
-        return out
-    if f.is_Mul:
-        return _product(b, args, of)
-    if f.is_Pow:
-        return _power(b, *args, of)
-    if kind == "Piecewise":
+    elif f.is_Mul:
+        out = _product(b, args, of)
+    elif f.is_Pow:
+        out = _power(b, *args, of)
+    elif kind == "Piecewise":
         *pairs, last, _ = args
         out = of(last)
         for value, condition in reversed(list(zip(pairs[::2], pairs[1::2]))):
             out = b.select(of(condition), of(value), out)
-        return out
-    if kind in ("StrictLessThan", "LessThan"):
-        return b.fcmp_ordered("<" if kind == "StrictLessThan" else "<=", of(args[0]), of(args[1]))
-    if kind == "Equality" and any(type(g).__name__ == "BooleanTrue" for g in args):  # How `cse` writes a condition that it has named.
-        return of(next(g for g in args if type(g).__name__ != "BooleanTrue"))
-    if kind in ("And", "Or"):
+    elif kind in ("StrictLessThan", "LessThan"):
+        out = b.fcmp_ordered("<" if kind == "StrictLessThan" else "<=", of(args[0]), of(args[1]))
+    elif kind == "Equality" and any(type(g).__name__ == "BooleanTrue" for g in args):  # How `cse` writes a condition that it has named.
+        out = of(next(g for g in args if type(g).__name__ != "BooleanTrue"))
+    elif kind in ("And", "Or"):
         out = of(args[0])
         for g in args[1:]:
             out = (b.and_ if kind == "And" else b.or_)(out, of(g))
-        return out
-    if kind == "Not":
-        return b.not_(of(args[0]))
-    return _call(b, FUNCTIONS[kind.lower()], of(args[0]))
+    elif kind == "Not":
+        out = b.not_(of(args[0]))
+    else:
+        out = _call(b, FUNCTIONS[kind.lower()], of(args[0]))
+    known[f] = out
+    return out
 
 
 def _call(b, name, *args):
@@ -302,11 +365,12 @@ def _machine(level=2):
 
 
 def _compiled(text, level=2):
-    """The object code of a module, for this processor. At level 0, LLVM only translates it, which is fast."""
+    """The object code of a module, for this processor. LLVM only translates it at level 0, which is fast, chooses instructions and registers
+    with care at level 1, and first rewrites it at level 2, which loops need."""
     machine = _machine(level)
     parsed = llvm.parse_assembly(text)
     parsed.triple, parsed.data_layout = llvm.get_default_triple(), str(machine.target_data)
-    if level == 0:
+    if level < 2:
         return machine.emit_object(parsed)
     choices = llvm.create_pipeline_tuning_options(speed_level=2)
     choices.loop_vectorization = choices.slp_vectorization = True

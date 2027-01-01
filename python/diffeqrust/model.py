@@ -154,7 +154,7 @@ class Model:
         self.events = _checked_events(events)
         self._rhs = rhs
         read = ways.read(compile, rhs, start, self._p_shape, self.events, outputs)
-        way, self._optimise = read.way, read.way.optimise
+        way, self._levels = read.way, read.way.levels
         self.shape, self._states, self.balanced, self._o_shape = read.shape, read.states, read.balanced, read.o_shape
         # All functions read one array: these symbols, in this order. What `outputs` integrates are more states, behind those that the user sees.
         (self._t, self._y, self._p, flags, self._amount) = (symbols(count, letter)[0] for count, letter in (
@@ -166,7 +166,7 @@ class Model:
         # With a balance, the solver needs a 1 for each state that has a rate, in the pattern of df/dy.
         balanced = set(self.balanced.values())
         moving = [i for i in range(len(self._y)) if i not in balanced]
-        self.f = way.function(self, read.equations, diagonal=moving if self.balanced else ())
+        self.f = way.function(self, read.equations, diagonal=moving if self.balanced else (), often=True)
         self.start = way.function(self, read.start)
         self.changes = {name: way.function(self, rows) for name, rows in read.changes.items()}
         self.delays = {name: way.function(self, rows) for name, rows in read.delays.items()}
