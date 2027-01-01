@@ -484,30 +484,32 @@ class Model:
         return x
 
     def _outputs_at(self, task, y, columns, wanted):
-        """The outputs at all states `y` of the solver, solves x times x outputs, and with another axis for the columns: their derivatives by the states times
-        those of the states, and those by the parameters."""
-        (solves, times, n), size = y.shape, self._o_shape.size
-        values = np.empty((solves * times, size))
+        """The outputs at all states `y` of the solver, solves x times x outputs, and with another axis for the columns."""
+        (solves, times, n), k = y.shape, wanted.count
+        values, changes = self._outputs_of(np.repeat(np.arange(solves), times), task.p, task.at.ravel(), y.reshape(-1, n), columns.reshape(solves * times, n, k), wanted)
+        return values.reshape(solves, times, -1), changes.reshape(solves, times, values.shape[1], k)
+
+    def _outputs_of(self, solve, p, at, y, columns, wanted):
+        """The outputs in rows: each belongs to a `solve`, and has a time and the states `y`. Their derivatives are those by the states times those of
+        the states, and those by the parameters."""
+        values, n = np.empty((len(y), self._o_shape.size)), y.shape[1]
         changes = np.zeros((*values.shape, wanted.count))
-        # One row for each solve and time. These are views.
-        at, y, columns = task.at.ravel(), y.reshape(len(values), n), columns.reshape(len(values), n, wanted.count)
         rows = max(_PIECE // len(self._inputs), 1)
         for begin in range(0, len(y), rows):
             some = slice(begin, begin + rows)
-            own, out, by = y[some], values[some], changes[some]
-            solve = np.arange(begin, begin + len(own)) // times
-            x = self._inputs_for(task.p[solve])
+            own, out, by = y[some], values[some], changes[some]  # These are views.
+            x = self._inputs_for(p[solve[some]])
             x[:, 0], x[:, 1:1 + n] = at[some], own
             out[:] = self.outputs.code(x)
             if wanted.count:
                 for row, state, slope in self.outputs.by_y.entries(x):
                     by[:, row] += slope[:, None] * columns[some, state]
-                wanted.add(self.outputs.by_p, x, by, solve)
+                wanted.add(self.outputs.by_p, x, by, solve[some])
             unknown = np.isnan(own)  # After a solve has ended. A comparison would turn NaN into a number.
             if unknown.any():
                 unknown = unknown.any(axis=1)
                 out[unknown] = by[unknown] = np.nan
-        return values.reshape(solves, times, size), changes.reshape(solves, times, size, wanted.count)
+        return values, changes
 
     def _expand(self, names, known, what):
         """The positions of the numbers that these names stand for: `bins` is all of `bins[0]`, `bins[1]` and so on."""

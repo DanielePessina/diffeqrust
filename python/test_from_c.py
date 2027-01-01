@@ -1,9 +1,13 @@
 """`Model.from_c`: the same model in C and in Python has to give the same."""
+import os
+import shutil
+import sys
+
 import numpy as np
 import pytest
 from scipy import sparse
 
-from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, Tsit5, add, cache
+from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, Tsit5, add, c_model, cache
 
 RHS = """
 #include <math.h>
@@ -105,6 +109,40 @@ def test_a_changed_header_is_compiled_again(write, tmp_path, monkeypatch):
         before = len(cache.loaded)
         found.append((write(text).solve([0.0, 1.0]).y.blood[-1], len(cache.loaded) - before > 0))
     np.testing.assert_allclose([y for y, _ in found], [2, 2, 3], rtol=1e-6)
+
+
+def test_other_options_are_compiled_again(write, tmp_path, monkeypatch):
+    monkeypatch.setenv("DIFFEQRUST_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(cache, "WORTH", 0.0)
+    saved = lambda: write(RHS) and len(list((tmp_path / "cache").glob("*.code")))
+    first = saved()
+    assert saved() == first
+    monkeypatch.setattr(c_model, "_OPTIONS", ("-O1", "-fPIC"))
+    assert saved() == first + 1
+    monkeypatch.setattr(c_model, "_LIBRARIES", ("-lm", "-lc"))
+    assert saved() == first + 2
+
+
+def test_the_command(write, tmp_path, monkeypatch):
+    """The libraries come behind the source, `-`. Before it, a linker may find that nothing needs them yet."""
+    compiler, log = tmp_path / "compiler", tmp_path / "log"
+    compiler.write_text(f'#!/bin/sh\necho "$@" >> {log}\nexec {os.environ.get("CC") or shutil.which("clang") or "cc"} "$@"\n')
+    compiler.chmod(0o755)
+    monkeypatch.setenv("CC", str(compiler))
+    write(RHS)
+    command, = (line.split() for line in log.read_text().splitlines() if "-shared" in line)
+    assert command.index("-lm") > command.index("-")
+    assert "-fno-math-errno" in command
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("gcc"), reason="only the C library of Linux has these functions")
+def test_four_exponentials_at_once(tmp_path, monkeypatch):
+    """With this option, gcc calls functions from another part of the mathematics library. Linked too early, it was missing."""
+    monkeypatch.setenv("CC", "gcc -ffast-math")
+    file = tmp_path / "many.c"
+    file.write_text("#include <math.h>\nvoid rhs(double t, const double *y, const double *p, double *dy) { for (int i = 0; i < 64; i++) dy[i] = -exp(-p[0] * y[i]); }")
+    r = Model.from_c(file, np.linspace(1, 2, 64), {"k": 0.5}).solve([0.0, 1.0], solver=Tsit5(rtol=1e-9, atol=1e-12))
+    np.testing.assert_allclose(r.y[-1], 2 * np.log(np.exp(np.linspace(1, 2, 64) / 2) - 0.5), rtol=1e-7)
 
 
 def test_start_as_one_array(tmp_path):

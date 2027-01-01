@@ -188,7 +188,7 @@ in_c = Model.from_c(
 ```
 
 - `y` and `p` have the numbers in the order of `start` and `parameters`. The rest is as in every model: events, outputs, `solve_many`.
-- It is compiled at the first use, with `clang` or `cc`, and then saved.
+- It is compiled at the first use, with `clang` or `cc`, and then saved. `CC` in the environment names another compiler, also with options: `CC="gcc -ffast-math"`. Functions such as `exp` and `sqrt` do not set `errno`.
 - The file can also have `jacobian`, `by_parameters` and `by_time`, of the same form. They write df/dy, df/dp and df/dt, matrices column after column. Without `jacobian` the solver takes differences. Gradients need the first two, and a method other than the Rosenbrock ones, such as `BDF`.
 - For a large model, `pattern` is a sparse matrix that says which entries `jacobian` writes, and `parameter_pattern` does the same for `by_parameters`.
 - `balances=["free"]` names states without a rate. What `rhs` writes for them has to be zero.

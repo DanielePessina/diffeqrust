@@ -9,8 +9,12 @@ import numpy as np
 import pytest
 
 from diffeqrust import BDF, Event, Model, Rodas5P, add, balance, cache, integral, safe_where, sparse_dot, ways
+from diffeqrust import tape as T
+from diffeqrust.arrays import Recorder
 from diffeqrust.functions import LoopFunction
 from diffeqrust.machine import Loaded
+from diffeqrust.reading import Reading
+from diffeqrust.shape import Shape
 from tables import by_p, each, table, tight
 
 COMPARE = Path(__file__).resolve().parents[1] / "bench"
@@ -254,6 +258,61 @@ def test_a_choice_of_the_user_counts(compile):
 
 
 # ---- On disk.
+def test_steps_are_looked_up_in_any_order():
+    tape = Recorder()
+    y = tape.values(tape.inputs(T.STATE, 6))
+    # Arrays and single numbers in turns, so that there are many pieces, and single ones that are no piece yet.
+    for k in range(30):
+        y[k % 6] = y[k % 5] * 2.5 + k
+        if k % 3 == 0:
+            y = np.sin(y) * np.arange(6)
+    y[0] + 77.0
+    rows = np.random.default_rng(1).integers(0, tape.count, 500)
+    found = tape.look(rows)
+    np.testing.assert_array_equal(found, [column[rows] for column in tape.table()[:3]])
+    assert tape.look(rows[:0]).shape == (3, 0)
+
+
+def test_one_wrong_result_among_many_is_found():
+    """A condition or a balance where a number has to be, with loops, where no formula is looked at alone."""
+    n = 50
+    ok, zero = (lambda t, y, p: -p.k * y.x), lambda t, y, p: y.x[3] - p.k
+    change = lambda t, y, p: {"x": 2 * y.x}
+
+    def read(rhs=lambda t, y, p: {"x": ok(t, y, p)}, start=None, events=None, outputs=None):
+        return Reading(ways.ByLoops(), rhs, start or {"x": np.ones(n)}, Shape({"k": 1.0}, "parameter"), events or {}, outputs)
+
+    def put(at, wrong):
+        """All results as they are, and one wrong one."""
+        def rhs(t, y, p):
+            out = list(ok(t, y, p))
+            out[at] = wrong(y)
+            return {"x": out}
+        return rhs
+
+    flag, held = (lambda y: y.x[2] > 0.5), lambda y: balance(y.x[2], 1.0)
+    for at in (0, 17, n - 1):
+        with pytest.raises(TypeError, match=rf"rhs returned a condition for 'x\[{at}\]': write np.where"):
+            read(put(at, flag))
+        assert read(put(at, held)).balanced == {f"x[{at}]": at}
+        with pytest.raises(TypeError, match=rf"event 'e' returned a condition for 'x\[{at}\]'"):
+            read(events={"e": Event(put(at, flag), when=zero)})
+        with pytest.raises(TypeError, match="not Balance"):
+            read(events={"e": Event(put(at, held), when=zero)})
+        with pytest.raises(ValueError, match=rf"event 'e' changes 'x\[{at}\]', which has a balance"):
+            read(put(at, held), events={"e": Event(put(at, lambda y: y.x[at] + 1), when=zero)})
+        with pytest.raises(TypeError, match=rf"outputs returned a condition for 'x\[{at}\]'"):
+            read(outputs=put(at, flag))
+        with pytest.raises(TypeError, match="not Balance"):
+            read(outputs=put(at, held))
+    with pytest.raises(TypeError, match="`when` of event 'late' has to cross zero: write y.x - p.limit"):
+        read(events={"soon": Event(change, when=zero), "late": Event(change, when=lambda t, y, p: flag(y))})
+    with pytest.raises(TypeError, match="not Balance"):
+        read(events={"e": Event(change, when=lambda t, y, p: held(y))})
+    with pytest.raises(TypeError):
+        read(put(3, lambda y: "text"))
+
+
 def test_loops_are_saved(small, tmp_path, monkeypatch):
     monkeypatch.setenv("DIFFEQRUST_CACHE", str(tmp_path))
     monkeypatch.setattr(cache, "WORTH", 0.0)
