@@ -89,10 +89,10 @@ The choice is in one place, `read` in `ways.py`. A *step* is a product, an `exp`
 
 | Model, with `compile="auto"` | What it gets |
 |---|---|
-| Up to 2,000 steps | SymEngine with `"optimized"`: a formula for each value. Ready soon, and fast to run |
+| Up to 2,000 steps | a formula for each value: `f` compiled with care, the others only translated. Ready soon, and fast to run |
 | More, and at least 8 passes for each loop | loops, written out if they read here and there: [Networks](#networks) |
-| More, but hardly any formula occurs twice | a formula for each value: `"optimized"` up to 5,000 steps, `"quick"` above |
-| Something that loops cannot do | a formula for each value: `"optimized"` if it is small, otherwise `"quick"` |
+| More, but hardly any formula occurs twice | a formula for each value: as for small models up to 5,000 steps, `"quick"` above |
+| Something that loops cannot do | a formula for each value: as for small models if it is small, otherwise `"quick"` |
 
 From 200 states on, a model without loops gives a warning. It says why, and names the line of the model. If one of the limits below was passed, the warning comes for small models too. `compile="quick"` and `"optimized"` never use loops.
 

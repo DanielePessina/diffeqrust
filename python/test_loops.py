@@ -244,7 +244,7 @@ def test_small_models_have_no_loops_and_no_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         m = Model(lambda t, y, p: -np.exp(y), np.ones(5), compile="auto")
-    assert not isinstance(m.f, LoopFunction) and m._optimise
+    assert not isinstance(m.f, LoopFunction) and m._levels == ways.SOON
 
 
 @pytest.mark.parametrize("compile", ["quick", "optimized"])

@@ -22,7 +22,7 @@ from symengine.lib.symengine_wrapper import RealDouble
 
 FORM = 1             # Another number when the files change.
 LIMIT = 1_000_000_000  # Bytes. Beyond it, what was not used for the longest time goes.
-WORTH = 0.05         # Seconds. What compiles faster is not saved.
+WORTH = 0.01         # Seconds. What compiles faster is not saved, as loading takes 2 ms or 3.
 
 loaded = []  # What this session took from the disk: how long each one had taken to compile, and the day.
 
@@ -42,9 +42,9 @@ def clear():
         file.unlink(missing_ok=True)
 
 
-def compiled(inputs, formulas, optimise, compile):
-    """What `compile()` makes of the formulas, from the disk if it is there."""
-    return compile() if folder() is None else kept(_key(inputs, formulas, optimise), compile)
+def compiled(inputs, formulas, level, compile):
+    """What `compile()` makes of the formulas, from the disk if it is there. `level`: see `Code`."""
+    return compile() if folder() is None else kept(_key(inputs, formulas, level), compile)
 
 
 def find(key):
@@ -80,14 +80,14 @@ def key_of_loops(trace, what):
 
 @lru_cache
 def _makers():
-    """What turns steps into code: our own files, and LLVM. With another one of these, the code is another too."""
+    """What turns steps and formulas into code: our own files, and LLVM. With another one of these, the code is another too."""
     ours = [hashlib.sha256((Path(__file__).parent / name).read_bytes()).hexdigest() for name in ("tape.py", "loops.py", "formulas.py", "functions.py", "machine.py", "together.py", "written.py")]
     return [version("llvmlite"), *ours]
 
 
-def _key(inputs, formulas, optimise):
+def _key(inputs, formulas, level):
     """SymEngine writes a formula the same way in every session, but rounds its numbers. So those are added with all their digits."""
-    h = hashlib.sha256(json.dumps([FORM, machine(), optimise, [str(s) for s in inputs]]).encode())
+    h = hashlib.sha256(json.dumps([FORM, machine(), _makers(), level, [str(s) for s in inputs]]).encode())
     for f in formulas:
         numbers = sorted(float(x).hex() for x in f.atoms(RealDouble))
         h.update(f"\n{f} {numbers}".encode())

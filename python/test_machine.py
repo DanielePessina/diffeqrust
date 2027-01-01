@@ -1,0 +1,91 @@
+"""Machine code for formulas: every function that a model accepts gives what NumPy gives, at each level, also at NaN and infinity."""
+from itertools import product
+
+import numpy as np
+import pytest
+
+from diffeqrust import cache, symbols
+from diffeqrust.formulas import Code, Derivatives
+
+LEVELS = 0, 1, 2
+SPECIAL = [0.0, -0.0, 1.0, -1.0, 0.5, 2.0, 1e16, 1e-310, np.inf, -np.inf, np.nan]
+RNG = np.random.default_rng(0)
+PAIRS = np.array([*product(SPECIAL, SPECIAL), *RNG.normal(0, 3, (100, 2)), *RNG.uniform(0, 1, (100, 2))])
+POWERS = [2, 3, 8, 9, -1, -2, -8, -9, 0.5, 1.5, 7.5, 8.5, -0.5, -1.5, -7.5, -8.5, 0.3, -0.7]
+
+
+def in_a_choice(u):
+    """A comparison, or a rule such as `logical_and`, as the condition of an `np.where`."""
+    if u not in symbols._LOGIC:
+        return lambda a, b: np.where(u(a, b), a, 7.0)
+    return (lambda a, b: np.where(u(a > 0, b > 0), a, b)) if u.nin == 2 else (lambda a, b: np.where(u(a > 0), a, b))
+
+
+CASES = {u.__name__: (lambda a, b, u=u: u(a, b)) if u.nin == 2 else (lambda a, b, u=u: u(a)) for u in symbols._FORMULAS}
+CASES |= {u.__name__: in_a_choice(u) for u in symbols._CONDITIONS}
+CASES |= {f"power {e}": lambda a, b, e=e: a**e for e in POWERS}
+CASES |= {
+    "choice in a choice": lambda a, b: np.where(a > b, np.where(a > 1, a, b), np.where(b >= 0, b * b, -a)),
+    "the same part twice": lambda a, b: np.exp(a * b) + a * b / (1 + np.exp(a * b)),
+    "NaN and infinity": lambda a, b: np.where(a > 0, np.nan, np.where(b > 0, np.inf, a)),
+}
+
+
+def as_a_model(name, a, b):
+    """What NumPy gives, but for the rules that models have of their own."""
+    if name in ("maximum", "minimum", "fmax", "fmin"):  # A choice: `b`, if one of them is NaN.
+        return np.where(a > b if "max" in name else a < b, a, b)
+    if name in ("logical_not", "invert"):  # `not a > 0` is `a <= 0`, which is false for NaN too.
+        return np.where(a <= 0, a, b)
+    if name in ("cbrt", "expm1", "log1p"):  # Written with a power, `exp` and `log`: no root of a negative number, and fewer digits near 0.
+        return {"cbrt": a ** (1 / 3), "expm1": np.exp(a) - 1, "log1p": np.log(1 + a)}[name]
+    if name.startswith("power") and name.endswith(".5") and abs(power := float(name[6:])) <= 8:  # Products and a root, so NaN at minus infinity.
+        value = np.sqrt(a) * a ** int(abs(power))
+        return value if power > 0 else 1 / value
+    return CASES[name](a, b)
+
+
+def formula_of(name):
+    inputs, seen = symbols.symbols(2, "y")
+    return inputs, symbols.formula(CASES[name](*seen))
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_values_are_those_of_numpy(name):
+    inputs, f = formula_of(name)
+    with np.errstate(all="ignore"):
+        right = as_a_model(name, *PAIRS.T)
+    for level in LEVELS:
+        np.testing.assert_allclose(Code(inputs, [f], level)(PAIRS)[:, 0], right, rtol=3e-15, atol=1e-307, err_msg=f"level {level}")
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_slopes_are_the_same_at_each_level(name):
+    inputs, f = formula_of(name)
+    slopes = Derivatives(inputs).sparse([f])[2]
+    if slopes:
+        usual = PAIRS[np.isfinite(PAIRS).all(axis=1) & (np.abs(PAIRS) < 1e10).all(axis=1)]
+        quick, *others = [Code(inputs, slopes, level)(usual) for level in LEVELS]
+        for other in others:
+            np.testing.assert_allclose(quick, other, rtol=1e-13, atol=1e-14)
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_formula_may_be_deep(level):
+    inputs, (a, b) = symbols.symbols(2, "y")
+    f, right, x = a, 0.3, np.array([0.3, 0.7])
+    for _ in range(400):
+        f, right = np.sin(f) + b, np.sin(right) + 0.7
+    np.testing.assert_allclose(Code(inputs, [symbols.formula(f)], level)(x), right, rtol=1e-13)
+
+
+def test_nothing_to_compute():
+    inputs, _ = symbols.symbols(2, "y")
+    assert Code(inputs, [])(PAIRS).shape == (len(PAIRS), 0) and Code(inputs, [])(PAIRS[0]).shape == (0,)
+
+
+def test_each_level_and_each_version_has_a_key_of_its_own(monkeypatch):
+    inputs, f = formula_of("exp")
+    keys = [cache._key(inputs, [f], level) for level in LEVELS]
+    monkeypatch.setattr(cache, "_makers", lambda: ["another version of what makes the code"])
+    assert len({*keys, *(cache._key(inputs, [f], level) for level in LEVELS)}) == 6

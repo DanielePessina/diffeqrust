@@ -44,7 +44,7 @@ def test_another_session_finds_it(disk):
 
 @pytest.mark.parametrize("other", [dict(rate=0.30000000000000004), dict(rate=0.31), dict(compile="quick")])
 def test_another_model_or_option_is_compiled(disk, other):
-    keys = {cache._key(m._inputs, m.f.formulas, m._optimise) for m in (decay(), decay(**other))}
+    keys = {cache._key(m._inputs, m.f.formulas, m._levels[0]) for m in (decay(), decay(**other))}
     assert len(keys) == 2
 
 

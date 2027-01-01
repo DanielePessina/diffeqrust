@@ -2,6 +2,34 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 31 December 2026: one writer of machine code
+
+Trials on an M1 Pro, median of 5, in a new process with the import, on top of compiling only what a solve calls. *mixed-20* and *mixed-80* are made-up models of 20 and 80 states, in which every state reads every other. No public name is new.
+
+| Decision | | Why |
+|---|---|---|
+| `machine.py` writes the code of all formulas, with llvmlite, as it did for loops. SymEngine only derives them | *open* | first solve with BDF: mixed-80 309 instead of 884 ms, mixed-20 110 instead of 211, pleiades 90 instead of 141, at the same errors. Small models, and all with Tsit5, take 1 to 6 ms more |
+| `compile="auto"` compiles `f` at level 1 and all other functions at level 0: `SOON` in `ways.py` | *open* | `f` at level 0 made 3,000 solves of pleiades with Tsit5 20 % slower and 10,000 of mixed-80 17 %. With the Jacobian at level 1, the first solve gained nothing. Solves in batches are as fast as before, within 4 %, and those of pleiades with Tsit5 1.13 times as fast |
+| Level 1 has none of LLVM's passes that rewrite code | | they take 3 to 80 ms for `f`, and only pleiades ran faster. `compile="optimized"` has them |
+| Equal parts of formulas are found while they are written. SymEngine's search for more of them is left to level 1 and 2 | | without that search, the Jacobian of mixed-80 is ready 70 ms sooner and as fast. `f` is up to 13 % faster with it |
+| Formulas without loops are written as text, not with llvmlite's builder | | a network of 200 states with `"quick"`: 301 instead of 427 ms. SymEngine took 246 |
+| `"optimized"` takes 1.2 to 1.5 times as long to prepare as with SymEngine | *open* | it now has all passes of LLVM's level 2. A solve of pleiades takes 0.16 instead of 0.20 ms, others the same |
+| Code that took 0.01 s to compile is saved on disk, no longer from 0.05 s on | | loading takes 2 to 3 ms. With code on disk, pleiades with BDF takes 71 instead of 104 ms |
+| The key of saved code has a hash of our own files that make it, as for loops | | code from the writer before is never read |
+
+Other libraries that we tried or read about, to compile or solve faster:
+
+| Library | Why not |
+|---|---|
+| Cranelift | the first solve of networks was 1.2 to 1.4 times as fast, for 52 more crates, 2.7 MB and a second writer |
+| TPDE | makes no object files for a Mac, and needs an LLVM of its own |
+| Other settings of LLVM | its fast instruction selection is the default at level 0, and the others were slower |
+| dstogov/ir, veclift | C and C++ to build and ship with the package. Not measured |
+| SLEEF | all of `f` and the Jacobian is 27 % of a solve of `nerve`, so faster functions gain little |
+| faer, sparse LU | 1.1 to 7 times as slow as ours on all 12 matrices |
+| rslab | parts follow KLU, and it is not clear from which source. Not read |
+| mimalloc | batches 1.00 to 1.04 times as fast, with 11 % more memory |
+
 ## 31 December 2026: the steps of a recorded solve
 
 Trials on an M1 Pro, 8 threads. An error is the largest one in the gradient, divided by the largest entry of the gradient. How it works: [sensitivities.md](sensitivities.md#the-steps-of-a-recorded-solve).

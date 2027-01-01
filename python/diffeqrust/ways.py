@@ -1,6 +1,6 @@
 """The two ways from a user's functions to machine code, and the choice between them.
 
-`BySymbols`: a formula for each value, by SymEngine. The code has no loops. That is best for small models, but takes long for large ones.
+`BySymbols`: a formula for each value. The code has no loops. That is best for small models, but takes long for large ones.
 `ByLoops`: equal formulas become one loop, or for networks long code without loops. See docs/loops.md.
 """
 import warnings
@@ -19,19 +19,22 @@ from .symbols import Balance, Integrals, Switches, _integrals, formula, noting, 
 # ---- The choice, all in one place.
 COMPILE = ("auto", "quick", "optimized")
 # Both sizes are in steps, such as a product or an `exp`, with the formula of each state written out.
-SMALL = 2000     # Up to here "optimized" is ready in about 0.3 s, and as fast as loops or faster. Measured with models of 3 to 1,000 states.
-MEDIUM = 5000    # Up to here it takes about a second, which is still worth it if there are no loops.
+SMALL = 2000     # Up to here a formula for each value is ready in about 0.3 s, and as fast as loops or faster. Measured with models of 3 to 1,000 states.
+MEDIUM = 5000    # Up to here `SOON` is still worth its time if there are no loops.
 ALIKE = 8        # A loop has to have as many passes on average, or there is little that is equal.
 FEW = 50         # If a condition reads more states than this, the solver is not told what they read: there is little to gain.
+# The levels of `Code`, for `f` and for all other functions. `f` is called most, and careful code makes it up to a third faster. The Jacobian takes most
+# of the time to compile, and a solve is hardly faster if that is done with care. The others are small and rarely called.
+QUICK, SOON, OPTIMIZED = (0, 0), (1, 0), (2, 2)
 MANY_STATES = 200  # From here on, the user is told if there are no loops.
 
 
 def read(compile, rhs, start, p_shape, events, outputs):
     """The `Reading` of a model. `compile` is "quick" or "optimized", which have no loops, or "auto": loops for large models that have equal formulas,
-    and "optimized" for small ones."""
-    by_symbols = lambda optimise: Reading(BySymbols(optimise), rhs, start, p_shape, events, outputs)
+    and `SOON` for small ones."""
+    by_symbols = lambda levels: Reading(BySymbols(levels), rhs, start, p_shape, events, outputs)
     if compile != "auto":
-        return by_symbols(compile == "optimized")
+        return by_symbols(OPTIMIZED if compile == "optimized" else QUICK)
     by_loops = lambda **more: Reading(ByLoops(**more), rhs, start, p_shape, events, outputs)
     why, size = None, 0
     try:
@@ -39,16 +42,17 @@ def read(compile, rhs, start, p_shape, events, outputs):
         found.way.again = lambda: by_loops(notes_lines=True).way
         size, passes = found.way.size(found.equations)
         if size <= SMALL:
-            return by_symbols(True)
+            return by_symbols(SOON)
         if sum(passes) >= ALIKE * len(passes):
             found.way.tape.forget()
             return found
         why = T.NoLoops("few of its formulas are equal")
     except Exception as e:  # Also a mistake in the user's function: then the other way finds it too, and explains it.
         why = e
-    found = by_symbols(None)
+    found = by_symbols(QUICK)
     large = len(found.states) >= MANY_STATES
-    found.way.optimise = 0 < size <= MEDIUM or not large and not isinstance(why, T.TooMuch)
+    if 0 < size <= MEDIUM or not large and not isinstance(why, T.TooMuch):
+        found.way.levels = SOON
     if large or isinstance(why, T.TooMuch):
         line = _line_in(why)
         if line is None and len(getattr(why, "rows", ())):  # Found when the model was read already: once more, with the line of each step.
@@ -79,8 +83,8 @@ def _line_in(error):
 class BySymbols:
     """Formulas are those of SymEngine."""
 
-    def __init__(self, optimise):
-        self.optimise, self._own = optimise, {}
+    def __init__(self, levels):
+        self.levels, self._own = levels, {}
         self.formula = formula
 
     def inputs(self, letter, count):
@@ -114,8 +118,8 @@ class BySymbols:
     def integrals(self, first):
         return Integrals(first)
 
-    def function(self, model, formulas, diagonal=()):
-        return Function(model, formulas, diagonal=diagonal)
+    def function(self, model, formulas, diagonal=(), often=False):
+        return Function(model, formulas, diagonal=diagonal, often=often)
 
     def reads(self, formulas, letter):
         """Which of the inputs with this letter the formulas read."""
@@ -165,7 +169,7 @@ class ByLoops:
     KINDS = {"t": T.TIME, "y": T.STATE, "p": T.PARAMETER, "amount": T.AMOUNT}
 
     def __init__(self, notes_lines=False):
-        self.tape, self.optimise = Recorder(notes_lines), False
+        self.tape, self.levels = Recorder(notes_lines), QUICK  # For what cannot be done with loops.
         self._count, self._traces = {}, {}
         self.again = None  # Reads the model once more, with the line of each step.
 
@@ -242,7 +246,7 @@ class ByLoops:
         size = written_size(trace)
         return size, [len(loop) for loop in values(trace)] if size > SMALL else []
 
-    def function(self, model, rows, diagonal=()):
+    def function(self, model, rows, diagonal=(), often=False):
         return LoopFunction(model, self, rows, diagonal)
 
     def along(self, trace):

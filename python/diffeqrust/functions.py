@@ -22,19 +22,19 @@ class Function:
 
     `by_y` and `by_p` are its derivatives, made when first asked for. A matrix has a `pattern`, the starts of its columns
     and the rows of its entries, and only those entries as values. `by_t` has every value. `more` are inputs behind those of the model.
-    A matrix gets its machine code when that is first asked for: explicit methods never call df/dy.
+    A matrix gets its machine code when that is first asked for: explicit methods never call df/dy. `often`: the solver calls it more than others.
     """
     work = 0.0  # Not known. Counting the operations of large formulas takes long, and small models do not need it.
 
-    def __init__(self, model, formulas, pattern=None, diagonal=(), more=()):
-        self.formulas, self.pattern, self._model, self._more = formulas, pattern, model, more
+    def __init__(self, model, formulas, pattern=None, diagonal=(), more=(), often=False):
+        self.formulas, self.pattern, self._model, self._more, self._level = formulas, pattern, model, more, model._levels[not often]
         self._diagonal = diagonal  # The rows whose diagonal entry `by_y` always has.
         if pattern is None:
             self.code
 
     @cached_property
     def code(self):
-        return code([*self._model._inputs, *self._more], self.formulas, self._model._optimise)
+        return code([*self._model._inputs, *self._more], self.formulas, self._level)
 
     def __call__(self, t, y, p, amount=0.0):
         return self.code(self._model._pack(t, y, p, amount))
