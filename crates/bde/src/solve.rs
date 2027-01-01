@@ -1,6 +1,6 @@
 //! The simplest solver, `solve`: explicit Runge-Kutta methods with an adaptive step, and nothing else. Also the options, the report and some helpers that all methods share.
 
-use super::*;
+use crate::*;
 
 /// How a solve ended. The numbers are the codes of the C interface, which Python knows too.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -535,5 +535,5 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
 }
 
 #[cfg(test)]
-#[path = "solve_tests.rs"]
+#[path = "tests/solve_tests.rs"]
 mod tests;

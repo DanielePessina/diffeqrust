@@ -1,6 +1,6 @@
 //! Where a solve with a mass matrix starts, also after an event or a dose: on the constraints, with a known slope.
 
-use super::*;
+use crate::*;
 
 impl Stiff {
     /// Brings `y` to a state that the model allows, and puts the slope `y'` there in `self.ft`.

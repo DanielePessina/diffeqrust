@@ -7,7 +7,7 @@
 //! count as given. D. Beigel, M. S. Mommer, L. Wirsching and H. G. Bock, Numerische Mathematik 126 (2014), 383;
 //! A. Sandu, Advances in Automatic Differentiation (2008), 1.
 
-use super::*;
+use crate::*;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum What {
@@ -820,13 +820,13 @@ impl Tape {
 }
 
 #[cfg(test)]
-#[path = "tape_tests.rs"]
+#[path = "../tests/tape_tests.rs"]
 pub(crate) mod tests;
 
 #[cfg(test)]
-#[path = "dae_sens_tests.rs"]
+#[path = "../tests/dae_sens_tests.rs"]
 pub(crate) mod dae_tests;
 
 #[cfg(test)]
-#[path = "all_sens_tests.rs"]
+#[path = "../tests/all_sens_tests.rs"]
 mod all_tests;

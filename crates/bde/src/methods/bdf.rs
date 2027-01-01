@@ -6,7 +6,7 @@
 //! method has converged, follows the ideas of CVODE: A. C. Hindmarsh and others, ACM Transactions on
 //! Mathematical Software 31 (2005), 363.
 
-use super::*;
+use crate::*;
 
 /// The highest order. From 7 on the formulas are not stable.
 pub(crate) const MOST: usize = 6;
@@ -759,5 +759,5 @@ pub(crate) fn add(v: &mut [f64], to: usize, from: usize, n: usize) {
 }
 
 #[cfg(test)]
-#[path = "bdf_tests.rs"]
+#[path = "../tests/bdf_tests.rs"]
 mod tests;

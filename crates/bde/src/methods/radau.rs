@@ -8,7 +8,7 @@
 //! The three equations for `z` are coupled, a system of size `3 n`. But `1/A = T D (1/T)`, where `D` has a
 //! real number and a 2 by 2 block. So `z = T w` leaves one real and one complex system of size `n`.
 
-use super::*;
+use crate::*;
 
 /// Where in the step the stages are.
 pub(crate) const RADAU_AT: [f64; 3] = [0.15505102572168219, 0.6449489742783178, 1.0];

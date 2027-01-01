@@ -12,7 +12,7 @@
 //! asked, as everything it is judged by is in double precision: N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and
 //! Distributed Systems 33 (2022), 1027.
 
-use super::*;
+use crate::*;
 
 /// The most directions. A system that needs more is a failure: the caller has something better to do than to restart.
 pub(crate) const DIRECTIONS: usize = 30;
@@ -511,5 +511,5 @@ fn add_directions(x: &mut [f64], v: &[f32], by: &[f64]) {
 }
 
 #[cfg(test)]
-#[path = "gmres_tests.rs"]
+#[path = "../tests/gmres_tests.rs"]
 mod tests;

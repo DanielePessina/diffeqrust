@@ -5,7 +5,7 @@
 //! The last stage of these methods is the new state, as for the ESDIRK methods. So both share the polynomial between steps, the tape
 //! and the way back; see `dirk.rs` and `dirk_sens.rs`. `solve` in `solve.rs` is the small loop for a plain solve.
 
-use super::*;
+use crate::*;
 
 pub(crate) fn explicit_table<M: Tableau>() -> Table {
     let stages = M::stages();
@@ -283,5 +283,5 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
 }
 
 #[cfg(test)]
-#[path = "explicit_tests.rs"]
+#[path = "../tests/explicit_tests.rs"]
 mod tests;

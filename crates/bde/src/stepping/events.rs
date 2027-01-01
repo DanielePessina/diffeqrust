@@ -1,6 +1,6 @@
 //! Where in a step the events are: the points where an event function crosses zero.
 
-use super::*;
+use crate::*;
 use std::mem::take;
 
 /// An event lies between the points `a` and `b` of a step, where its function is `ga` and `gb`. No event: `a` is infinite.
@@ -353,9 +353,9 @@ pub(crate) fn counts(way: Crossing, a: f64, b: f64) -> bool {
 }
 
 #[cfg(test)]
-#[path = "search_tests.rs"]
+#[path = "../tests/search_tests.rs"]
 mod search_tests;
 
 #[cfg(test)]
-#[path = "first_tests.rs"]
+#[path = "../tests/first_tests.rs"]
 mod first_tests;

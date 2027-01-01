@@ -17,7 +17,7 @@
 //! Linear, and Adjoint Runge Kutta Methods in KPP-2.2 (2006); H. Zhang and A. Sandu, FATODE, SIAM Journal on Scientific Computing 36 (2014),
 //! C504.
 
-use super::*;
+use crate::*;
 
 /// dD/dy and dD/dp for one or more stages, one after another; see `Problem::curve`.
 #[derive(Clone, Default)]

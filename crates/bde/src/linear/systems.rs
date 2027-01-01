@@ -1,6 +1,6 @@
 //! The linear systems of implicit methods: `(c M - J) x = b`, with `J = df/dy`.
 
-use super::*;
+use crate::*;
 
 /// A Jacobian by differences that takes more evaluations than this is worth keeping.
 pub(crate) const COSTLY: usize = 10;
@@ -443,5 +443,5 @@ impl Linear {
 }
 
 #[cfg(test)]
-#[path = "plan_tests.rs"]
+#[path = "../tests/plan_tests.rs"]
 mod tests;

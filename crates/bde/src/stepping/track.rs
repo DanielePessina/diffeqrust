@@ -1,6 +1,6 @@
 //! What happens between and after steps: states at the times asked for, answers to events, and stops. `events` finds the events.
 
-use super::*;
+use crate::*;
 use std::mem::take;
 
 /// The states at the times `times`, which run in the direction of the solve. State `i` is
@@ -616,9 +616,9 @@ impl Track {
 }
 
 #[cfg(test)]
-#[path = "track_tests.rs"]
+#[path = "../tests/track_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "instant_tests.rs"]
+#[path = "../tests/instant_tests.rs"]
 mod instant_tests;

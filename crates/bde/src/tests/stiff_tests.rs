@@ -2,7 +2,7 @@
 //! solve; and if a solve has to give up, it says why.
 
 use super::*;
-use crate::radau::*;
+use crate::methods::radau::*;
 use crate::test_models::*;
 
 /// y0' = y1 y2 + sin(3 t) and so on: coupled, not linear, and with `t` in it. Solved with a tiny step as reference.

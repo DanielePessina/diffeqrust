@@ -8,7 +8,7 @@
 //!
 //! The columns come behind the state, in the same array. How they jump at events is explained in docs/sensitivities.md.
 
-use super::*;
+use crate::*;
 use std::array::from_fn;
 
 /// How many columns are side by side in `slopes` and `solve`.
@@ -630,5 +630,5 @@ impl Instant {
 }
 
 #[cfg(test)]
-#[path = "sens_tests.rs"]
+#[path = "../tests/sens_tests.rs"]
 mod tests;

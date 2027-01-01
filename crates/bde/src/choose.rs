@@ -1,6 +1,6 @@
 //! One call for all methods with events, saved states and derivatives, chosen while the program runs.
 
-use super::*;
+use crate::*;
 
 /// The last three are explicit: only for problems that are not stiff, and without a mass matrix.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,5 +86,5 @@ pub fn integrate<P: Problem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, 
 }
 
 #[cfg(test)]
-#[path = "stiff_tests.rs"]
+#[path = "tests/stiff_tests.rs"]
 mod tests;

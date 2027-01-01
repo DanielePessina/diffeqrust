@@ -1,6 +1,6 @@
 //! Many systems of one model at once: other parameters, other starting states, all cores.
 
-use super::*;
+use crate::*;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -144,5 +144,5 @@ fn share<T: Send>(count: usize, work: impl Fn(&AtomicUsize) -> Vec<(usize, T)> +
 }
 
 #[cfg(test)]
-#[path = "batch_tests.rs"]
+#[path = "tests/batch_tests.rs"]
 mod tests;

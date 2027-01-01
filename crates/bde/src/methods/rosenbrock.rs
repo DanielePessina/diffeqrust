@@ -1,7 +1,7 @@
 //! Rosenbrock methods: implicit, but each stage is one linear solve. All stages of a step share one
 //! factorisation. E. Hairer and G. Wanner, Solving Ordinary Differential Equations II, section IV.7.
 
-use super::*;
+use crate::*;
 
 /// Everything that a stiff solve needs to remember. Make it once per model and use it for many solves.
 #[derive(Clone)]

@@ -6,7 +6,7 @@
 //! The slope of a stage is taken from its state, `k = (Y - base) / (h gamma)`, and not from `f(Y)`. It then
 //! also exists where `M` is singular, and an error in a stiff state is not multiplied by its stiffness.
 
-use super::*;
+use crate::*;
 
 /// Room for one number for each stage: no method here has more.
 pub(crate) const MOST_STAGES: usize = 20;

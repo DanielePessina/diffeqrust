@@ -10,7 +10,7 @@
 //! for the change `B` of `base` and `K` of the slope. That is the equation that `Sens::correct` solves. The way back is its transpose.
 //! A. Sandu and P. Miehe, Forward, Tangent Linear, and Adjoint Runge Kutta Methods in KPP-2.2 (2006).
 
-use super::*;
+use crate::*;
 
 /// The columns of the stages of a step, for the one-step methods: all columns of the first stage, then those of the next one.
 #[derive(Clone)]

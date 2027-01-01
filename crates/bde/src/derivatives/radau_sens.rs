@@ -10,8 +10,8 @@
 //! system, those that the state uses. They are not quite equal, so each round solves with those factors, and corrects what they leave. The way back does
 //! the same with the transpose of `L`. A. Sandu and P. Miehe, Forward, Tangent Linear, and Adjoint Runge Kutta Methods in KPP-2.2 (2006).
 
-use super::*;
-use crate::radau::{RADAU_AT, RADAU_D, RADAU_E, RADAU_T, RADAU_TI, factor_both, weights, weights_ahead};
+use crate::methods::radau::{RADAU_AT, RADAU_D, RADAU_E, RADAU_T, RADAU_TI, factor_both, weights, weights_ahead};
+use crate::*;
 
 /// `1/A`, by rows.
 fn one_over_a() -> [f64; 9] {

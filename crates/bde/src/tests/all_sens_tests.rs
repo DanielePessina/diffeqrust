@@ -22,7 +22,7 @@ fn solve_tight<P: Problem>(
         Method::Kvaerno5 => dirk_with::<Kvaerno5, P>(newton, p, y, 0.0, t1, o, w, save),
         Method::KenCarp4 => dirk_with::<KenCarp4, P>(newton, p, y, 0.0, t1, o, w, save),
         Method::KenCarp5 => dirk_with::<KenCarp5, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::Radau5 => crate::radau::radau_with(Some(newton), p, y, 0.0, t1, o, w, save),
+        Method::Radau5 => crate::methods::radau::radau_with(Some(newton), p, y, 0.0, t1, o, w, save),
         _ => integrate(method, p, y, 0.0, t1, o, w, save),
     }
 }

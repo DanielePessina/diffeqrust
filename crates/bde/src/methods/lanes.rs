@@ -7,7 +7,7 @@
 //!
 //! BDF does not fit: its systems need new factors at different steps, and different numbers of Newton rounds.
 
-use super::*;
+use crate::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A system in a lane, between two attempts.
