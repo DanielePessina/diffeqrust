@@ -154,6 +154,57 @@ def test_derivatives_that_sensitivities_need():
     assert m.f.by_y.pattern[1].tolist() == [0] and m.f.by_y(*at).tolist() == [1] and m.f.by_y(1.0, *at[1:]).tolist() == [0]
 
 
+def timed(conditions, change=lambda name, t, y: y, **start):
+    """`x` is the time since 0, also back in time, where `way` is -1. It never limits a step, so many of the `conditions` on it are met in the same one."""
+    events = {name: Event(lambda t, y, p, name=name: change(name, t, y), when=lambda t, y, p, when=when: when(y.x)) for name, when in conditions.items()}
+    return Model(lambda t, y, p: {"x": p.way, **{name: 0.0 for name in start}}, {"x": 0.0, **start}, {"way": 1.0}, events=events)
+
+
+@each(ALL)
+def test_many_events_in_a_step_are_answered_in_their_order(method):
+    # Three at the same instant, or within rounding of it: in the order of their numbers. Each answer depends on those before it.
+    after = [0.0, 3e-3, 1e-3, 0.0, 2e-3, 1e-16, 0.5]
+    m = timed({f"e{i}": lambda x, c=c: x - 0.4 - c for i, c in enumerate(after)}, lambda name, t, y: {"z": 2 * y.z + int(name[1:])}, z=1.0)
+    z = 1
+    for i in (0, 3, 5, 2, 4, 1, 6):
+        z = 2 * z + i
+    for way in (1.0, -1.0):
+        r = m.solve([0, way], {"way": way}, solver=method(), record=True)
+        assert r.y_end.z == z
+        np.testing.assert_allclose([r.event_times[f"e{i}"] for i in range(7)], way * (0.4 + np.reshape(after, (7, 1))), atol=1e-12)
+        # In a batch, and the derivatives, backwards and forwards.
+        np.testing.assert_array_equal(m.solve_many([0, way], {"way": way}, start={"z": [1.0, 2.0]}, solver=method()).y_end.z, [z, z + 2**7])
+        np.testing.assert_allclose(r.backward({"z": [0.0, 1.0]}).start["z"], 2**7)
+        slopes = m.solve([0, way], {"way": way}, solver=method(), sensitivities=True).sensitivities.y
+        np.testing.assert_allclose([slopes.x.way[-1], slopes.z.way[-1]], [way, 0], atol=1e-12)
+
+
+@each(ALL)
+def test_an_event_can_cause_the_next_in_a_step_or_prevent_it(method):
+    # The first lifts `x` over the threshold of the second, which is no event, and lets `w` grow to that of the third.
+    of = lambda state, c: lambda t, y, p: y[state] - c
+    m = Model(lambda t, y, p: {"x": 1.0, "v": 0.0, "w": y.v}, {"x": 0.0, "v": 0.0, "w": 0.0}, events={
+        "fourth": Event(when=of("x", 0.42)), "third": Event(when=of("w", 0.5)), "second": Event(when=of("x", 0.405)),
+        "first": Event(lambda t, y, p: {"x": y.x + 0.01, "v": 100.0}, when=of("x", 0.4))})
+    r = m.solve([0, 1], solver=method())
+    for name, times in {"first": [0.4], "second": [], "third": [0.405], "fourth": [0.41]}.items():
+        np.testing.assert_allclose(r.event_times[name], times, atol=1e-12)
+
+
+@each(ALL)
+def test_events_in_a_step_whose_functions_are_curved(method):
+    conditions = {
+        # A straight line through the ends of the step puts the first of these too early, and the second, which comes before it, too late.
+        "looks early": (lambda x: np.expm1(20 * (x - 0.2)), [0.2]), "looks late": (lambda x: -np.expm1(-20 * (x - 0.1)), [0.1]),
+        # There and back again, with others in between. And one that comes very close to zero.
+        "twice": (lambda x: (x - 0.4) * (x - 0.45), [0.4, 0.45]), "between": (lambda x: x - 0.42, [0.42]), "close": (lambda x: (x - 0.43) ** 2 + 1e-12, []),
+        "flat": (lambda x: (x - 0.44) ** 3, [0.44]), "after": (lambda x: 0.46 - x, [0.46])}
+    for way in (1.0, -1.0):
+        r = timed({name: when for name, (when, _) in conditions.items()}).solve([0, way], {"way": way}, solver=method())
+        for name, (_, times) in conditions.items():
+            np.testing.assert_allclose(r.event_times[name], way * np.array(times), atol=1e-4 if name == "flat" else 1e-12, err_msg=name)
+
+
 def test_many_threads_with_events():
     one = lambda k: table(DRUG.solve([0, 7, 20], {"stop": 1 + k % 5}, schedule={"dose": DOSES[:k % 4]}, solver=(BDF(), Rodas5P())[k % 2]))
     alone = [one(k) for k in range(20)]
