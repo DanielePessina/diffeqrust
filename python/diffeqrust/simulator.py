@@ -86,7 +86,7 @@ class Simulator:
     def values(self, x):
         """All simulated values in one row, one experiment after another, and in each one time after another. See `index`."""
         raw, task = self._solved(x)
-        return self._row(self._table(raw, task)[0])
+        return self._observed_rows(raw, task)[0].ravel()
 
     def jacobian(self, x):
         """How the values change with each number in `x`: values x unknowns."""
@@ -98,7 +98,7 @@ class Simulator:
         solve, place, number = self._entries
         speeds[solve, place] = (self._slopes(x) * self._checked(v, "v"))[number]
         raw, task = self._solved(x, wanted := self._model._columns(Directions([speeds]), len(speeds)))
-        return self._row(self._table(raw, task, wanted)[1][..., 0])
+        return self._observed_rows(raw, task, wanted)[1].ravel()
 
     def backward(self, x, w):
         """The gradient of `w · values`: the Jacobian from the left, without the Jacobian. Goes back through the steps."""
@@ -110,11 +110,11 @@ class Simulator:
         of them."""
         if self._gradient == "backward":
             raw, task = self._solved(x, record=True)
-            value, w = loss(self._row(self._table(raw, task)[0]))
+            value, w = loss(self._observed_rows(raw, task)[0].ravel())
             return value, self._back(raw, x, w)
-        values, jacobian = self._values_and_jacobian(x)
-        value, w = loss(values)
-        return value, self._weights(w) @ jacobian
+        values, columns = self._values_and_columns(x)
+        value, w = loss(values.ravel())
+        return value, self._gradient_of(self._weights(w).reshape(values.shape), columns)
 
     # What `x` means.
 
@@ -196,13 +196,30 @@ class Simulator:
         self._last.errors = raw.errors
         return raw, task
 
-    def _values_and_jacobian(self, x):
+    def _values_and_columns(self, x):
+        """What was observed, and how it changes along each column. Unknown numbers can share a column: see `_share_columns`."""
         speeds, (solve, place, number) = np.zeros((self._columns, *self._fixed.shape)), self._entries
         speeds[self._column[number], solve, place] = self._slopes(x)[number]
         raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), len(self._fixed)))
-        values, columns = self._table(raw, task, wanted)
-        jacobian = np.where(self._active[self._solve_of][:, None], columns[self._filled][..., self._column], 0.0)
-        return self._row(values), jacobian.reshape(-1, len(self.names))
+        return self._observed_rows(raw, task, wanted)
+
+    def _values_and_jacobian(self, x):
+        values, columns = self._values_and_columns(x)
+        if self._active.all():
+            jacobian = columns[..., self._column]
+        else:
+            jacobian = np.zeros((*values.shape, len(self.names)))
+            row, number = np.nonzero(self._active[self._solve_of])
+            jacobian[row, :, number] = columns[row, :, self._column[number]]
+        return values.ravel(), jacobian.reshape(-1, len(self.names))
+
+    def _gradient_of(self, w, columns):
+        """`w` times the Jacobian, without the Jacobian, which is mostly zeros if experiments have unknown numbers of their own. Each solve adds up its
+        rows. Then each unknown number adds up its solves."""
+        first = np.searchsorted(self._solve_of, np.arange(len(self._filled)))
+        by_column = np.add.reduceat(np.einsum("rn,rnk->rk", w, columns), first)
+        solve, number = np.nonzero(self._active)
+        return np.bincount(number, by_column[solve, self._column[number]], len(self.names))
 
     def _back(self, raw, x, w):
         w = self._weights(w).reshape(-1, len(self._observed))
@@ -235,20 +252,19 @@ class Simulator:
             raise ValueError("observe has no names")
         self._observed, self._places = list(found), np.array(list(found.values()))
 
-    def _table(self, raw, task, wanted=None):
-        """What was observed, solves x times x names, and how it changes along each column of `wanted`."""
+    def _observed_rows(self, raw, task, wanted=None):
+        """What was observed, rows x names, and how it changes along each column of `wanted`. There is a row for each time of each experiment, and none for
+        the empty places behind a shorter one: a single long experiment would make many."""
         n, wanted = self._model.shape.size, wanted or self._model._columns(None, len(task.p))
-        every = len(self._model._y)
-        y, columns = raw.saved[..., :every], raw.columns(every, wanted.count)
+        every, saved, filled = len(self._model._y), raw.saved, ~np.isnan(task.at)
+        raw = raw._replace(saved=saved.reshape(1, -1, saved.shape[2]) if filled.all() else saved[filled][None])
+        y, columns = raw.saved[0, :, :every], raw.columns(every, wanted.count)[0]
         inside, outside = self._places[self._places < n], self._places[self._places >= n] - n
         order = np.argsort(np.argsort(self._places >= n, kind="stable"))
         if not outside.size:
-            return y[:, :, inside], columns[:, :, inside]
-        outputs, changes = self._model._outputs_at(task, y, columns, wanted)
-        return tuple(np.concatenate([a[:, :, inside], b[:, :, outside]], axis=2)[:, :, order] for a, b in ((y, outputs), (columns, changes)))
-
-    def _row(self, table):
-        return table[self._filled].ravel()
+            return y[:, inside], columns[:, inside]
+        outputs, changes = self._model._outputs_of(np.nonzero(filled)[0], task.p, task.at[filled], y, columns, wanted)
+        return tuple(np.concatenate([a[:, inside], b[:, outside]], axis=1)[:, order] for a, b in ((y, outputs), (columns, changes)))
 
     def _weights(self, w):
         w = np.asarray(w, dtype=np.float64)

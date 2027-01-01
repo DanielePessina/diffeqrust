@@ -106,9 +106,9 @@ class _Columns:
         """The columns by the times of events."""
         return [j for (_, what), own in self._planned.items() if what == "time" for j in own]
 
-    def add(self, by_p, x, out):
-        """Adds derivatives by the parameters to `out`: inputs x formulas x columns."""
-        weights = np.repeat(self.arrays[2], len(x) // len(self.arrays[2]), axis=0)
+    def add(self, by_p, x, out, solve=slice(None)):
+        """Adds derivatives by the parameters to `out`: inputs x formulas x columns. `solve` is the one of each input, if there is not just one for each."""
+        weights = self.arrays[2][solve]
         for row, parameter, values in by_p.entries(x):
             for j, e in self._used.get(parameter, ()):
                 out[:, row, j] += weights[:, e] * values
@@ -412,19 +412,25 @@ class Model:
         return x
 
     def _outputs_at(self, task, y, columns, wanted):
-        """The outputs at all states `y` of the solver, solves x times x outputs, and with another axis for the columns: their derivatives by the states times
-        those of the states, and those by the parameters."""
-        x, n, k = self._inputs_at(task, y), y.shape[-1], wanted.count
+        """The outputs at all states `y` of the solver, solves x times x outputs, and with another axis for the columns."""
+        (solves, times, n), k = y.shape, wanted.count
+        values, changes = self._outputs_of(np.repeat(np.arange(solves), times), task.p, task.at.ravel(), y.reshape(-1, n), columns.reshape(solves * times, n, k), wanted)
+        return values.reshape(solves, times, -1), changes.reshape(solves, times, values.shape[1], k)
+
+    def _outputs_of(self, solve, p, at, y, columns, wanted):
+        """The outputs in rows: each belongs to a `solve`, and has a time and the states `y`. Their derivatives are those by the states times those of
+        the states, and those by the parameters."""
+        x = self._inputs_for(p[solve])
+        x[:, 0], x[:, 1:1 + y.shape[1]] = at, y
         values = self.outputs.code(x)
-        changes = np.zeros((*values.shape, k))
-        if k:
-            of_states = columns.reshape(-1, n, k)
+        changes = np.zeros((*values.shape, wanted.count))
+        if wanted.count:
             for row, state, by in self.outputs.by_y.entries(x):
-                changes[:, row] += by[:, None] * of_states[:, state]
-            wanted.add(self.outputs.by_p, x, changes)
-        unknown = np.isnan(x[:, 1:1 + n]).any(axis=1)  # After a solve has ended. A comparison would turn NaN into a number.
+                changes[:, row] += by[:, None] * columns[:, state]
+            wanted.add(self.outputs.by_p, x, changes, solve)
+        unknown = np.isnan(y).any(axis=1)  # After a solve has ended. A comparison would turn NaN into a number.
         values[unknown] = changes[unknown] = np.nan
-        return values.reshape(*y.shape[:2], -1), changes.reshape(*y.shape[:2], values.shape[1], k)
+        return values, changes
 
     def _expand(self, names, known, what):
         """The positions of the numbers that these names stand for: `bins` is all of `bins[0]`, `bins[1]` and so on."""
