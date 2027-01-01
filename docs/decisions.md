@@ -15,7 +15,7 @@ Agreed with mock-ups before it was written.
 | The site has JavaScript of its own, without a library, and needs a server on the own computer | | for the plots, the search, copying, and choices that stay. It was "no server and no JavaScript". The text can be read without it |
 | The search comes from [blood-web](https://github.com/anomalyco/blood-web), at a fixed commit | | it runs in the browser with an index made from our pages, so no service gets what people search for |
 | The times have a page of their own, drawn from a table in Markdown | | the same numbers can be read on GitHub, and compared at a glance on the web |
-| `docs/timings.md` compares only methods of this package until the comparison with others is measured | | no number without a measurement |
+| `docs/timings.md` compares each method with the same method of six other packages, at equal error, and lists every model where another package was faster | | a ratio between different methods says nothing about the packages |
 | The guides use two water tanks, and call an event or a switch a discontinuity. One example has doses of a drug | | the solver is for every field. Drug models were on nearly all pages |
 
 ## 1 January 2027: a model is read with fewer calls

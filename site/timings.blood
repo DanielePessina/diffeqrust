@@ -3,11 +3,11 @@ namespace site
 
 /// The left and right end of the axis, in milliseconds.
 priv const LEFT: f64 = 0.1
-priv const RIGHT: f64 = 20000.0
-priv const TICKS: [(f64, str); 6] = [(0.1, "0.1 ms"), (1.0, "1 ms"), (10.0, "10 ms"), (100.0, "100 ms"), (1000.0, "1 s"), (10000.0, "10 s")]
+priv const RIGHT: f64 = 200000.0
+priv const TICKS: [(f64, str); 7] = [(0.1, "0.1 ms"), (1.0, "1 ms"), (10.0, "10 ms"), (100.0, "100 ms"), (1000.0, "1 s"), (10000.0, "10 s"), (100000.0, "100 s")]
 
 /// A table whose first column is "Kind" becomes a chart. The bold line before it names it.
-/// Its columns: the kind, the model with what it is, its states, the error, and then one for each method.
+/// Its columns: the kind, the model with what it is, its states, the error, and then one for each method or package.
 fn draw_timings(body: str) -> str {
     let parts = body.split("<table>")
     let out = parts[0].clone()
@@ -50,7 +50,7 @@ priv fn chart(title: str, table: [Vec<str>]) -> str {
                     marks.push("<i class=\"${method.lower()}\" style=\"left:${place(ms)}%\"></i>")
                     "$number ms</td><td>${if text.contains("*") { "more accurate than this row asks" } else { "" }}"
                 }
-                .None => if text == "–" { "not timed</td><td>" } else { "does not reach this error</td><td>" }
+                .None => if text == "–" { "no time at this error</td><td>" } else { "does not reach this error</td><td>" }
             }
             numbers.push("<tr><th>$method</th><td>$said</td></tr>\n")
         }
@@ -85,12 +85,12 @@ priv fn place(ms: f64) -> f64 { (std.f64.ln(ms / LEFT) / std.f64.ln(RIGHT / LEFT
 
 test "a time is placed on a logarithmic axis" {
     assert place(LEFT) == 0.0 && place(RIGHT) == 100.0
-    assert place(1.0) == 18.9
+    assert place(1.0) == 15.9
 }
 
 test "a table of times becomes a chart, and another stays" {
     let source = "**Loose**\n\n| Kind | Model | States | Error | `BDF` | `Tsit5` |\n|---|---|---:|---:|---:|---:|\n| Small | `a`, a thing | 3 | 1e-5 | **1,000** | 2\\* |\n\n| x |\n|---|\n| y |\n"
     let html = draw_timings(md.to_html_with(source, md.Options.plain()))
-    assert html.contains("data-tab=\"Loose\"") && html.contains("class=\"bdf\" style=\"left:75.5%\"") && html.contains("1000 ms")
+    assert html.contains("data-tab=\"Loose\"") && html.contains("class=\"bdf\" style=\"left:63.5%\"") && html.contains("1000 ms")
     assert html.contains("more accurate") && html.contains("<small>a thing, 3 states</small>") && html.contains(">y</td>") && !html.contains("<strong>Loose") && !html.contains("<i class=\"\">")
 }

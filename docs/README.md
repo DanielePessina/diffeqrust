@@ -34,7 +34,7 @@ What it needs: [Install](getting-started.md#install).
 
 | | |
 |---|---|
-| [Timings](timings.md) | How long a solve takes, for 17 models and five methods |
+| [Timings](timings.md) | How long a solve takes, next to other packages and for each method |
 
 ## Reference
 
