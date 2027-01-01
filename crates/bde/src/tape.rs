@@ -63,7 +63,7 @@ pub(crate) struct Table {
 /// Not the number of any note or Jacobian.
 pub(crate) const NOTHING: usize = usize::MAX;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Tape {
     /// A recorded solve can take one column along behind its state, so that its steps suit the derivatives too: that in the direction with these numbers, one for
     /// each parameter. The column starts as dy0/dp in this direction; see `along.rs`. Without a column the steps suit only the state.
@@ -115,37 +115,7 @@ pub struct Tape {
 
 impl Tape {
     pub fn new(on: bool) -> Tape {
-        Tape {
-            along: vec![],
-            on,
-            limit: None,
-            full: false,
-            n: 0,
-            m: 0,
-            table: Table { stages: 1, ..Table::default() },
-            mass: vec![],
-            notes: vec![],
-            slopes: 0,
-            again: true,
-            when: vec![],
-            points: vec![],
-            which: vec![],
-            memory: vec![],
-            size: 0,
-            jac: vec![],
-            by_p: vec![],
-            curves: Curves::default(),
-            around: vec![],
-            moves: vec![],
-            late: vec![],
-            late_ends: vec![],
-            instants: 0,
-            stops: 0,
-            place: vec![],
-            bound: vec![],
-            end: 0.0,
-            rtol: 0.0,
-        }
+        Tape { on, again: true, table: Table { stages: 1, ..Table::default() }, ..Tape::default() }
     }
 
     /// How many numbers it holds.
@@ -412,40 +382,41 @@ pub(crate) struct Back {
     pub(crate) worth: f64,
     pub(crate) c: f64,
     pub(crate) mass: Vec<f64>,
+    /// See `Tape::exact`.
+    pub(crate) exact: f64,
 }
 
 /// J and df/dp at the few points that one step of the way back needs: `at` says which.
 #[derive(Clone)]
 pub(crate) struct Slopes {
-    pub(crate) at: Vec<usize>,
+    at: Vec<usize>,
     pub(crate) count: usize,
-    pub(crate) nz: usize,
-    pub(crate) nzp: usize,
+    nz: usize,
+    nzp: usize,
+    /// Where df/dp has entries.
+    pattern: Pattern,
     pub(crate) jac: Vec<f64>,
     pub(crate) by_p: Vec<f64>,
     pub(crate) remembers: usize,
 }
 
 impl Slopes {
-    pub(crate) fn new(most: usize, nz: usize, nzp: usize) -> Slopes {
-        Slopes { at: vec![0; most], count: 0, nz, nzp, jac: vec![0.0; most * nz], by_p: vec![0.0; most * nzp], remembers: NOTHING }
+    fn new(most: usize, nz: usize, pattern: Pattern) -> Slopes {
+        let nzp = pattern.rows.len();
+        Slopes { at: vec![0; most], count: 0, nz, nzp, pattern, jac: vec![0.0; most * nz], by_p: vec![0.0; most * nzp], remembers: NOTHING }
     }
 
-    pub(crate) fn place(&self, at: usize) -> usize {
+    fn place(&self, at: usize) -> usize {
         self.at.iter().position(|&a| a == at).expect("this point was fetched")
     }
 
-    /// Where J of a point begins and ends in `jac`, and where its df/dp begins in `by_p`.
-    pub(crate) fn first_j(&self, at: usize) -> usize {
-        self.place(at) * self.nz
+    pub(crate) fn jac_at(&self, at: usize) -> &[f64] {
+        &self.jac[self.place(at) * self.nz..][..self.nz]
     }
 
-    pub(crate) fn last_j(&self, at: usize) -> usize {
-        (self.place(at) + 1) * self.nz
-    }
-
-    pub(crate) fn first_p(&self, at: usize) -> usize {
-        self.place(at) * self.nzp
+    /// `gradient += (df/dp)' x` at this point.
+    pub(crate) fn through_parameters(&self, at: usize, x: &[f64], gradient: &mut [f64]) {
+        add_transposed(&self.pattern, &self.by_p[self.place(at) * self.nzp..][..self.nzp], x, gradient);
     }
 }
 
@@ -535,9 +506,9 @@ impl Tape {
             worth: rounds_for_factors(l),
             c: 0.0,
             mass: self.mass.clone(),
+            exact,
         };
-        let pattern = p.parameter_pattern();
-        let mut q = Slopes::new(self.table.stages + 2, l.model.rows.len(), pattern.rows.len());
+        let mut q = Slopes::new(self.table.stages + 2, l.model.rows.len(), p.parameter_pattern());
         let mut curves = Curves { y: self.curves.y.clone(), p: self.curves.p.clone(), ..Curves::default() };
         gradient.fill(0.0);
         // Saved states after the last note.
@@ -555,7 +526,7 @@ impl Tape {
                     // A saved state at an event inside a step.
                     self.add_saved(i, weights, &mut saved, &mut b.state);
                     q.count = 0;
-                    if !self.fetch(&mut q, p, note.at) || !self.back_settle(&mut b, l, &q, note.at, &pattern, gradient) {
+                    if !self.fetch(&mut q, p, note.at) || !self.back_settle(&mut b, l, &q, note.at, gradient) {
                         return false;
                     }
                     t = note.t;
@@ -572,7 +543,7 @@ impl Tape {
                         copy(&mut b.state, &weights[saved * n..(saved + 1) * n]);
                         let bound = self.bound[saved];
                         q.count = 0;
-                        if bound != NOTHING && !(self.fetch(&mut q, p, bound) && self.back_settle(&mut b, l, &q, bound, &pattern, gradient)) {
+                        if bound != NOTHING && !(self.fetch(&mut q, p, bound) && self.back_settle(&mut b, l, &q, bound, gradient)) {
                             return false;
                         }
                         self.spread(&mut b, note, times[saved]);
@@ -589,12 +560,10 @@ impl Tape {
                         return false;
                     }
                     let good = match self.table.kind {
-                        Kind::Bdf => self.back_bdf(&mut b, l, &q, note, old, &pattern, exact, gradient),
-                        Kind::Dirk => self.back_dirk(&mut b, l, &q, note, old, &pattern, exact, gradient),
-                        Kind::Radau => self.back_radau(&mut b, l, &q, note, &pattern, exact, gradient),
-                        Kind::Rosenbrock => {
-                            self.fetch_curves(&mut curves, p, note) && self.back_rosenbrock(&mut b, l, &q, &curves, note, &pattern, exact, gradient)
-                        }
+                        Kind::Bdf => self.back_bdf(&mut b, l, &q, note, old, gradient),
+                        Kind::Dirk => self.back_dirk(&mut b, l, &q, note, old, gradient),
+                        Kind::Radau => self.back_radau(&mut b, l, &q, note, gradient),
+                        Kind::Rosenbrock => self.fetch_curves(&mut curves, p, note) && self.back_rosenbrock(&mut b, l, &q, &curves, note, gradient),
                     };
                     if !good {
                         return false;
@@ -649,18 +618,8 @@ impl Back {
 }
 
 impl Tape {
-    pub(crate) fn back_bdf(
-        &self,
-        b: &mut Back,
-        l: &mut Linear,
-        q: &Slopes,
-        s: Note,
-        old: Note,
-        pattern: &Pattern,
-        exact: f64,
-        gradient: &mut [f64],
-    ) -> bool {
-        if !self.back_differences(b, l, q, s, pattern, exact, gradient) {
+    pub(crate) fn back_bdf(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, old: Note, gradient: &mut [f64]) -> bool {
+        if !self.back_differences(b, l, q, s, gradient) {
             return false;
         }
         let n = self.n;
@@ -668,7 +627,7 @@ impl Tape {
         if old.what == What::Start {
             // The differences before the first step are the state and `h y'`.
             copy(&mut b.state, &b.before[..n]);
-            self.back_slope(&mut b.state, &l.model, q, old, s.h, &b.before[n..2 * n], pattern, gradient);
+            self.back_slope(&mut b.state, &l.model, q, old, s.h, &b.before[n..2 * n], gradient);
             b.after.fill(0.0);
         } else {
             b.rescale_back(s.k, s.h / old.h, n);
@@ -677,16 +636,7 @@ impl Tape {
     }
 
     /// From the differences after a step, in `after`, to those before it, in `before`.
-    pub(crate) fn back_differences(
-        &self,
-        b: &mut Back,
-        l: &mut Linear,
-        q: &Slopes,
-        s: Note,
-        pattern: &Pattern,
-        exact: f64,
-        gradient: &mut [f64],
-    ) -> bool {
+    pub(crate) fn back_differences(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, gradient: &mut [f64]) -> bool {
         let n = self.n;
         // Difference `j` after the step is the new state minus the first `j` differences before it.
         b.side.fill(0.0);
@@ -702,7 +652,7 @@ impl Tape {
         }
         // The new state solves `M (psi + y - guess) / c = f(y)`. So `x` solves the transposed system.
         let c = s.h / alpha(s.k);
-        if !b.solve(l, &q.jac[q.first_j(s.at)..q.last_j(s.at)], c, exact) {
+        if !b.solve(l, q.jac_at(s.at), c) {
             return false;
         }
         // `guess` is the sum of the differences, and `psi` a sum with other weights.
@@ -712,28 +662,23 @@ impl Tape {
                 b.before[j * n + i] = (by * b.mass[i]).mul_add(b.x[i], b.before[j * n + i]);
             }
         }
-        times_by_p(pattern, &q.by_p[q.first_p(s.at)..], 1.0, &b.x, gradient);
+        q.through_parameters(s.at, &b.x, gradient);
         true
     }
 }
 
-/// `gradient += by (df/dp)' x`.
-pub(crate) fn times_by_p(pattern: &Pattern, by_p: &[f64], by: f64, x: &[f64], gradient: &mut [f64]) {
-    times_jac(pattern, by_p, by, x, &mut gradient[..pattern.filled()]);
-}
-
-/// `out += by J' x`.
-pub(crate) fn times_jac(model: &Pattern, jac: &[f64], by: f64, x: &[f64], out: &mut [f64]) {
-    for (j, out) in out.iter_mut().enumerate() {
-        let entries = model.column(j);
-        *out += by * column_times(&model.rows[entries.clone()], &jac[entries], x);
+/// `out += A' x`, where `A` has these values.
+pub(crate) fn add_transposed(pattern: &Pattern, values: &[f64], x: &[f64], out: &mut [f64]) {
+    for (j, out) in out[..pattern.filled()].iter_mut().enumerate() {
+        let entries = pattern.column(j);
+        *out += column_times(&pattern.rows[entries.clone()], &values[entries], x);
     }
 }
 
 impl Back {
     /// Solves `(M / c - J)' x = side`. The factors of a later step help: each round corrects what they leave, until the last correction is
-    /// smaller than `exact` times the solution. New factors only if that is slow, or if more rounds than usual have cost as much by now.
-    pub(crate) fn solve(&mut self, l: &mut Linear, jac: &[f64], c: f64, exact: f64) -> bool {
+    /// smaller than `self.exact` times the solution. New factors only if that is slow, or if more rounds than usual have cost as much by now.
+    pub(crate) fn solve(&mut self, l: &mut Linear, jac: &[f64], c: f64) -> bool {
         copy(&mut l.jac, jac);
         let n = l.n;
         for attempt in 0..2 {
@@ -758,7 +703,7 @@ impl Back {
                     change = change.max(v.abs());
                     size = size.max(self.x[i].abs());
                 }
-                if change <= exact * size {
+                if change <= self.exact * size {
                     self.more += round.saturating_sub(ROUNDS) as f64;
                     self.have = self.more <= self.worth;
                     return true;
@@ -770,10 +715,9 @@ impl Back {
                 previous = change;
                 // What is left of the side: `side - M x / c + J' x`.
                 for j in 0..n {
-                    let entries = l.model.column(j);
-                    let by_jac = column_times(&l.model.rows[entries.clone()], &jac[entries], &self.x);
-                    self.r[j] = self.side[j] - self.mass[j] * self.x[j] / c + by_jac;
+                    self.r[j] = self.side[j] - self.mass[j] * self.x[j] / c;
                 }
+                add_transposed(&l.model, jac, &self.x, &mut self.r);
             }
         }
         // With factors of this very step, rounding is all that is left.
@@ -784,8 +728,8 @@ impl Back {
 impl Tape {
     /// The states without a rate were found from the constraints. So their weights go to the others and to the parameters. The rows
     /// of the identity in the matrix leave the weights of the others, plus what comes to them.
-    pub(crate) fn back_settle(&self, b: &mut Back, l: &mut Linear, q: &Slopes, at: usize, pattern: &Pattern, gradient: &mut [f64]) -> bool {
-        copy(&mut l.jac, &q.jac[q.first_j(at)..q.last_j(at)]);
+    pub(crate) fn back_settle(&self, b: &mut Back, l: &mut Linear, q: &Slopes, at: usize, gradient: &mut [f64]) -> bool {
+        copy(&mut l.jac, q.jac_at(at));
         b.have = false;
         if !l.factor_constraints() {
             return false;
@@ -795,7 +739,7 @@ impl Tape {
         for i in 0..self.n {
             b.r[i] = if b.mass[i] == 0.0 { b.state[i] } else { 0.0 };
         }
-        times_by_p(pattern, &q.by_p[q.first_p(at)..], 1.0, &b.r, gradient);
+        q.through_parameters(at, &b.r, gradient);
         for i in 0..self.n {
             if b.mass[i] == 0.0 {
                 b.state[i] = 0.0;
@@ -806,20 +750,10 @@ impl Tape {
 
     /// `slope` is the derivative by `h y'` at the start `s`, where `M y' = f`. Adds what follows for the state there. The slope of a state without a
     /// rate only served as a guess, and has no influence on where the step ends.
-    pub(crate) fn back_slope(
-        &self,
-        state: &mut [f64],
-        model: &Pattern,
-        q: &Slopes,
-        s: Note,
-        h: f64,
-        slope: &[f64],
-        pattern: &Pattern,
-        gradient: &mut [f64],
-    ) {
-        let v: Vec<f64> = slope.iter().zip(&self.mass).map(|(v, m)| if *m == 0.0 { 0.0 } else { v / m }).collect();
-        times_jac(model, &q.jac[q.first_j(s.at)..], h, &v, state);
-        times_by_p(pattern, &q.by_p[q.first_p(s.at)..], h, &v, gradient);
+    pub(crate) fn back_slope(&self, state: &mut [f64], model: &Pattern, q: &Slopes, s: Note, h: f64, slope: &[f64], gradient: &mut [f64]) {
+        let v: Vec<f64> = slope.iter().zip(&self.mass).map(|(v, m)| if *m == 0.0 { 0.0 } else { h * v / m }).collect();
+        add_transposed(model, q.jac_at(s.at), &v, state);
+        q.through_parameters(s.at, &v, gradient);
     }
 }
 

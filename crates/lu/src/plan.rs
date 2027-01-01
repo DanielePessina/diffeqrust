@@ -262,21 +262,8 @@ fn free(gaps: &mut Vec<(usize, usize)>, begin: usize, end: usize) {
     }
 }
 
-/// Plans the factorisation of an `n` by `n` matrix whose column `j` has the rows
-/// `rows[starts[j]..starts[j + 1]]`. `order[k]` is the column to eliminate `k`-th.
-pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan {
-    assert!(starts.len() == n + 1 && order.len() == n && rows.len() == starts[n]);
-    // Once to find the tree, and once more after renumbering the columns by it.
-    let a = upper(n, starts, rows, &inverse(order));
-    let parent = tree(n, &a);
-    let count = counts(n, &a, &parent);
-    let perm: Vec<usize> = postorder(n, &parent, &count).into_iter().map(|k| order[k]).collect();
-    let place = inverse(&perm);
-    let a = upper(n, starts, rows, &place);
-    let parent = tree(n, &a);
-    let count = counts(n, &a, &parent);
-
-    // Blocks, as a stack.
+/// The blocks from the first column to the last: columns with the same rows below them, joined with their children where that pays.
+fn find_blocks(n: usize, parent: &[usize], count: &[usize]) -> Vec<Block> {
     let mut stack: Vec<Block> = Vec::new();
     // A tiny matrix is one block, without a search.
     let from = if (1..=TINY).contains(&n) {
@@ -312,16 +299,12 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
             stack.pop();
         }
     }
-    // Where each block starts, and which block each column is in.
-    let blocks = stack.len();
-    let mut first: Vec<usize> = stack.iter().map(|block| block.begin).collect();
-    first.push(n);
-    let mut of = vec![0; n];
-    for b in 0..blocks {
-        of[first[b]..first[b + 1]].fill(b);
-    }
+    stack
+}
 
-    // The entries by the block that takes them: the one that eliminates the smaller of row and column.
+/// The entries by the block that takes them, the one that eliminates the smaller of row and column: where those of each block begin, their places in `rows`,
+/// and the new numbers of their columns. `of` tells which block each column is in.
+fn sort_entries(n: usize, starts: &[usize], rows: &[usize], place: &[usize], of: &[usize], blocks: usize) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
     let mut entry_at = vec![0; blocks + 1];
     for j in 0..n {
         for &row in &rows[starts[j]..starts[j + 1]] {
@@ -342,6 +325,34 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
             next[b] += 1;
         }
     }
+    (entry_at, from, column)
+}
+
+/// Plans the factorisation of an `n` by `n` matrix whose column `j` has the rows
+/// `rows[starts[j]..starts[j + 1]]`. `order[k]` is the column to eliminate `k`-th.
+pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan {
+    assert!(starts.len() == n + 1 && order.len() == n && rows.len() == starts[n]);
+    // Once to find the tree, and once more after renumbering the columns by it.
+    let a = upper(n, starts, rows, &inverse(order));
+    let parent = tree(n, &a);
+    let count = counts(n, &a, &parent);
+    let perm: Vec<usize> = postorder(n, &parent, &count).into_iter().map(|k| order[k]).collect();
+    let place = inverse(&perm);
+    let a = upper(n, starts, rows, &place);
+    let parent = tree(n, &a);
+    let count = counts(n, &a, &parent);
+
+    let stack = find_blocks(n, &parent, &count);
+    // Where each block starts, and which block each column is in.
+    let blocks = stack.len();
+    let mut first: Vec<usize> = stack.iter().map(|block| block.begin).collect();
+    first.push(n);
+    let mut of = vec![0; n];
+    for b in 0..blocks {
+        of[first[b]..first[b + 1]].fill(b);
+    }
+
+    let (entry_at, from, column) = sort_entries(n, starts, rows, &place, &of, blocks);
 
     // Rows below each block: from its entries and from its children.
     let mut rows_at = vec![0];

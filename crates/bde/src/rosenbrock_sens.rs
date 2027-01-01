@@ -81,7 +81,7 @@ impl Stiff {
 }
 
 /// What the columns need in a step.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Bends {
     pub(crate) sens: Sens,
     /// For one stage: the columns of its state, its right sides, and what a solve left of them.
@@ -98,7 +98,7 @@ pub(crate) struct Bends {
 
 impl Bends {
     pub(crate) fn none(sens: Sens) -> Bends {
-        Bends { sens, base: vec![], side: vec![], rest: vec![], zero: vec![], per: vec![], jac: vec![], curves: Curves::default() }
+        Bends { sens, ..Bends::default() }
     }
 
     /// Empty, if there are no columns.
@@ -264,17 +264,7 @@ impl Tape {
     }
 
     /// Back through a step. Takes the shares in `b.after`, and leaves in `b.state` the derivatives by the state at the start.
-    pub(crate) fn back_rosenbrock(
-        &self,
-        b: &mut Back,
-        l: &mut Linear,
-        q: &Slopes,
-        curves: &Curves,
-        s: Note,
-        pattern: &Pattern,
-        exact: f64,
-        gradient: &mut [f64],
-    ) -> bool {
+    pub(crate) fn back_rosenbrock(&self, b: &mut Back, l: &mut Linear, q: &Slopes, curves: &Curves, s: Note, gradient: &mut [f64]) -> bool {
         let (n, stages) = (self.n, self.table.stages);
         let (cy, cp) = (curves.y.rows.len(), curves.p.rows.len());
         // The new state is the old one plus the stages.
@@ -293,14 +283,14 @@ impl Tape {
         let mut own = vec![0.0; n];
         for i in (0..stages).rev() {
             copy(&mut b.side, &b.after[i * n..(i + 1) * n]);
-            if !b.solve(l, &q.jac[q.first_j(s.at)..q.last_j(s.at)], s.h * self.table.gamma, exact) {
+            if !b.solve(l, q.jac_at(s.at), s.h * self.table.gamma) {
                 return false;
             }
             // Through f at this stage: to the state at the start, and to the stages before.
             own.fill(0.0);
             let at = s.at + i;
-            times_jac(&l.model, &q.jac[q.first_j(at)..q.last_j(at)], 1.0, &b.x, &mut own);
-            times_by_p(pattern, &q.by_p[q.first_p(at)..], 1.0, &b.x, gradient);
+            add_transposed(&l.model, q.jac_at(at), &b.x, &mut own);
+            q.through_parameters(at, &b.x, gradient);
             for x in 0..n {
                 b.state[x] += own[x];
             }
@@ -311,8 +301,8 @@ impl Tape {
                 }
             }
             // Through `W` and df/dt.
-            times_jac(&curves.y, &curves.by_y[i * cy..(i + 1) * cy], 1.0, &b.x, &mut b.state);
-            times_by_p(&curves.p, &curves.by_p[i * cp..(i + 1) * cp], 1.0, &b.x, gradient);
+            add_transposed(&curves.y, &curves.by_y[i * cy..(i + 1) * cy], &b.x, &mut b.state);
+            add_transposed(&curves.p, &curves.by_p[i * cp..(i + 1) * cp], &b.x, gradient);
         }
         b.after.fill(0.0);
         true

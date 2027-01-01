@@ -14,7 +14,7 @@ use std::array::from_fn;
 /// How many columns are side by side in `slopes` and `solve`.
 const SIDES: usize = 8;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Sens {
     pub(crate) n: usize,
     /// How many parameters.
@@ -81,21 +81,7 @@ impl Sens {
     }
 
     pub(crate) fn none(n: usize, enough: f64) -> Sens {
-        Sens {
-            n,
-            m: 0,
-            pattern: Pattern::default(),
-            by_p: vec![],
-            mass: vec![],
-            size: vec![],
-            wide: vec![],
-            turned: vec![],
-            jac: ByRows::default(),
-            step: vec![],
-            rate: 1.0,
-            enough,
-            along: Along::default(),
-        }
+        Sens { n, rate: 1.0, enough, ..Sens::default() }
     }
 
     /// The start of every solve: `y` has `all` numbers, so are there columns, and can the model have derivatives? If not,

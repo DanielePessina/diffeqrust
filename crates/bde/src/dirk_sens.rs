@@ -44,11 +44,7 @@ impl Table {
 
     /// The coefficients of `sum_j<i` for stage `i`, each times `by`. Zeros from `i` on.
     pub(crate) fn before_stage(&self, i: usize, by: f64) -> [f64; MOST_STAGES] {
-        let mut c = [0.0; MOST_STAGES];
-        for (c, a) in c.iter_mut().zip(&self.a[i * self.stages..i * self.stages + i]) {
-            *c = by * a;
-        }
-        c
+        earlier(|e| self.a[e], i, self.stages, by)
     }
 }
 
@@ -193,17 +189,7 @@ impl Back {
 impl Tape {
     /// Back through a step. Takes the shares in `b.after`, and leaves in `b.state` the derivatives by the state at the start.
     /// For an explicit method `gamma` is 0. Then a stage only has the share of its slope, `k = f(base)`, and there is nothing to solve.
-    pub(crate) fn back_dirk(
-        &self,
-        b: &mut Back,
-        l: &mut Linear,
-        q: &Slopes,
-        s: Note,
-        old: Note,
-        pattern: &Pattern,
-        exact: f64,
-        gradient: &mut [f64],
-    ) -> bool {
+    pub(crate) fn back_dirk(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, old: Note, gradient: &mut [f64]) -> bool {
         let n = self.n;
         let stages = self.table.stages;
         let c = s.h * self.table.gamma;
@@ -217,20 +203,20 @@ impl Tape {
             } else {
                 own.fill(0.0);
             }
-            let jac = &q.jac[q.first_j(at)..q.last_j(at)];
+            let jac = q.jac_at(at);
             if c == 0.0 {
                 copy(&mut b.x, &b.after[i * n..(i + 1) * n]);
             } else {
                 for x in 0..n {
                     b.side[x] = own[x] + b.after[i * n + x] / c;
                 }
-                if !b.solve(l, jac, c, exact) {
+                if !b.solve(l, jac, c) {
                     return false;
                 }
             }
-            times_by_p(pattern, &q.by_p[q.first_p(at)..], 1.0, &b.x, gradient);
+            q.through_parameters(at, &b.x, gradient);
             // By `base`: that of the state plus `J' x`. A state without a rate does not depend on it.
-            times_jac(&l.model, jac, 1.0, &b.x, &mut own);
+            add_transposed(&l.model, jac, &b.x, &mut own);
             for x in 0..n {
                 if b.mass[x] == 0.0 {
                     own[x] = 0.0;
@@ -251,7 +237,7 @@ impl Tape {
         }
         // The first slope is the last one of the step before, or belongs to the state where the solve started.
         if old.what == What::Start {
-            self.back_slope(&mut b.state, &l.model, q, old, 1.0, &b.after[..n], pattern, gradient);
+            self.back_slope(&mut b.state, &l.model, q, old, 1.0, &b.after[..n], gradient);
             b.after.fill(0.0);
         } else {
             b.after.copy_within(..n, (stages - 1) * n);

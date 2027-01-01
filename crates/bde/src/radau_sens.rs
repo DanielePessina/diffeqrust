@@ -51,6 +51,16 @@ pub(crate) struct Trio {
     pub(crate) renewed: bool,
 }
 
+impl Stiff {
+    /// Puts the state of stage `i` in `r`.
+    fn radau_stage(&mut self, i: usize, y: &[f64], z: &[f64]) {
+        let n = self.linear.n;
+        for (j, v) in self.r.iter_mut().enumerate() {
+            *v = y[j] + z[i * n + j];
+        }
+    }
+}
+
 impl Trio {
     /// Empty, if there are no columns.
     pub(crate) fn new(l: &Linear, s: &Sens) -> Trio {
@@ -110,9 +120,7 @@ impl Trio {
         let (nz, nzp) = (w.linear.jac.len(), s.by_p.len());
         self.renewed = false;
         for i in 0..3 {
-            for j in 0..n {
-                w.r[j] = y[j] + z[i * n + j];
-            }
+            w.radau_stage(i, y, z);
             w.linear.jacobians += 1;
             let at = t + RADAU_AT[i] * h;
             if !p.jacobian(at, &w.r, &mut self.jac[(i + 1) * nz..(i + 2) * nz])
@@ -268,12 +276,9 @@ impl Tape {
 
     /// Notes a step from `t` to `t_new` that began at `y`, with `J` and df/dp at its stages `z`.
     pub(crate) fn radau_step<P: Problem>(&mut self, p: &mut P, w: &mut Stiff, t: f64, t_new: f64, h: f64, y: &[f64], z: &[f64]) -> bool {
-        let n = w.linear.n;
         self.note_step(t_new, h, 0);
         for i in 0..3 {
-            for j in 0..n {
-                w.r[j] = y[j] + z[i * n + j];
-            }
+            w.radau_stage(i, y, z);
             if !self.keep_slopes(p, &mut w.linear, t + RADAU_AT[i] * h, &w.r) {
                 return false;
             }
@@ -282,18 +287,16 @@ impl Tape {
     }
 
     /// Back through a step. Takes the shares in `b.after`, and leaves in `b.state` the derivatives by the state at the start.
-    pub(crate) fn back_radau(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, pattern: &Pattern, exact: f64, gradient: &mut [f64]) -> bool {
+    pub(crate) fn back_radau(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, gradient: &mut [f64]) -> bool {
         let n = self.n;
-        let nz = l.jac.len();
-        let jac = &q.jac[q.first_j(s.at)..q.last_j(s.at + 2)];
         let mut x = vec![0.0; 3 * n];
-        if !self.solve_radau(b, l, jac, s.h, exact, &mut x) {
+        if !self.solve_radau(b, l, q, s, &mut x) {
             return false;
         }
         copy(&mut b.state, &b.after[4 * n..5 * n]);
         for (i, x) in x.chunks_exact(n).enumerate() {
-            times_jac(&l.model, &jac[i * nz..(i + 1) * nz], 1.0, x, &mut b.state);
-            times_by_p(pattern, &q.by_p[q.first_p(s.at + i)..], 1.0, x, gradient);
+            add_transposed(&l.model, q.jac_at(s.at + i), x, &mut b.state);
+            q.through_parameters(s.at + i, x, gradient);
         }
         b.after.fill(0.0);
         true
@@ -301,19 +304,18 @@ impl Tape {
 
     /// Solves `L' x` = the shares of the stages. Factors of a later step help, as in `Back::solve`. If they are too slow, new ones come from the Jacobian at one
     /// of the stages, the middle one first.
-    fn solve_radau(&self, b: &mut Back, l: &mut Linear, jac: &[f64], h: f64, exact: f64, x: &mut [f64]) -> bool {
-        if b.have && (h / b.c - 1.0).abs() <= DRIFT && self.rounds_radau(b, l, jac, h, exact, SLOW, x) {
+    fn solve_radau(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, x: &mut [f64]) -> bool {
+        if b.have && (s.h / b.c - 1.0).abs() <= DRIFT && self.rounds_radau(b, l, q, s, SLOW, x) {
             return true;
         }
-        let nz = l.jac.len();
         for i in [1, 2, 0] {
-            copy(&mut l.jac, &jac[i * nz..(i + 1) * nz]);
-            b.have = factor_both(l, h);
+            copy(&mut l.jac, q.jac_at(s.at + i));
+            b.have = factor_both(l, s.h);
             if !b.have {
                 continue;
             }
-            b.c = h;
-            if self.rounds_radau(b, l, jac, h, exact, 0.9, x) {
+            b.c = s.h;
+            if self.rounds_radau(b, l, q, s, 0.9, x) {
                 return true;
             }
         }
@@ -321,9 +323,8 @@ impl Tape {
     }
 
     /// Rounds of correction, each of which has to leave less than `slow` of the last one.
-    fn rounds_radau(&self, b: &mut Back, l: &mut Linear, jac: &[f64], h: f64, exact: f64, slow: f64, x: &mut [f64]) -> bool {
+    fn rounds_radau(&self, b: &mut Back, l: &mut Linear, q: &Slopes, s: Note, slow: f64, x: &mut [f64]) -> bool {
         let n = self.n;
-        let nz = l.jac.len();
         let a = &self.table.a;
         x.fill(0.0);
         let mut side = b.after[..3 * n].to_vec();
@@ -354,7 +355,7 @@ impl Tape {
                     size = size.max(x.abs());
                 }
             }
-            if change <= exact * size {
+            if change <= b.exact * size {
                 return all_finite(x);
             }
             // As good as rounding allows, or too slow.
@@ -366,9 +367,9 @@ impl Tape {
             copy(&mut side, &b.after[..3 * n]);
             for (i, side) in side.chunks_exact_mut(n).enumerate() {
                 for j in 0..n {
-                    side[j] -= b.mass[j] / h * (a[i] * x[j] + a[3 + i] * x[n + j] + a[6 + i] * x[2 * n + j]);
+                    side[j] -= b.mass[j] / s.h * (a[i] * x[j] + a[3 + i] * x[n + j] + a[6 + i] * x[2 * n + j]);
                 }
-                times_jac(&l.model, &jac[i * nz..(i + 1) * nz], 1.0, &x[i * n..(i + 1) * n], side);
+                add_transposed(&l.model, q.jac_at(s.at + i), &x[i * n..(i + 1) * n], side);
             }
         }
         false
