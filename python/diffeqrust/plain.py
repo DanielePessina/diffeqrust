@@ -98,7 +98,7 @@ class PlainModel(Model):
                     return int(change(caused[k][0], t, u))
                 k -= len(caused)
                 return int(change(int(which[k]), t, u, amounts[k]))
-            except BaseException as e:
+            except BaseException as e:  # noqa: BLE001  As below.
                 raised.append(e)
                 return 0
 
@@ -134,7 +134,7 @@ def _fill(f, see, convert, raised):
         try:
             # A copy, so that keeping `y` cannot outlive the solver's memory.
             out[:] = np.nan if raised else convert(f(t, see(np.ctypeslib.as_array(y_p, (n,)).copy())))
-        except BaseException as e:  # An exception cannot cross the C frame: stop, then re-raise.
+        except BaseException as e:  # noqa: BLE001  An exception cannot cross the C frame: stop, then re-raise.
             raised.append(e)
             out[:] = np.nan
 

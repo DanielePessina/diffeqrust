@@ -156,7 +156,6 @@ def test_start_and_schedule_by_small_changes():
         loss = lambda start, plan: (table(one := solve(start, plan)) * y).sum() + (table(one, "outputs") * outputs).sum()
         g = back(m, r, y, outputs)
         np.testing.assert_allclose(numbers(g.start), by_changes(lambda s: loss(s, plan), start), rtol=1e-5, atol=1e-5)
-        inside = lambda moved: loss(start, np.concatenate([plan[:1], [[moved[0], plan[1, 1]]], [[plan[2, 0], moved[1]]], plan[3:]]))
         # The dose at the start can only come later, so there only its amount is tried.
         first = by_changes(lambda a: loss(start, np.concatenate([plan[:1], [[0.0, a[0]]], plan[2:]])), plan[1, 1:])
         assert g.schedule.dose.shape == (4, 2) and not g.schedule.dose[3].any()

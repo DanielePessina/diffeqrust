@@ -11,9 +11,9 @@ jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 from jax.test_util import check_grads
 
-from diffeqrust import BDF, Event, Model, Radau5, add, integral
+from diffeqrust import Event, Model, Radau5, add, integral
 from diffeqrust.solvers import ALL
-from tables import TIGHT, by_p, each, table, tight
+from tables import TIGHT, each, table, tight
 from test_backward import turning
 from test_balance import DRUG as DAE, P as P_DAE, free
 from test_events import DOSES, GIVEN

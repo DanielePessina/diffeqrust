@@ -1,5 +1,4 @@
 """Models and tables from PEtab files. `workflows/test_fit_petab.py` compares the likelihoods with the published ones."""
-import csv
 import shutil
 import sys
 from pathlib import Path

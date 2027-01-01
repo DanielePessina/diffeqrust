@@ -3,17 +3,8 @@ use super::*;
 #[test]
 fn results_come_in_the_order_of_their_numbers() {
     for count in [0, 1, 1000] {
-        // Each thread counts how many it did in memory of its own.
-        let all = on_all_cores(
-            count,
-            || 0,
-            |i, mine| {
-                *mine += 1;
-                (i * i, *mine)
-            },
-        );
-        assert_eq!(all.len(), count);
-        assert!(all.iter().enumerate().all(|(i, one)| one.0 == i * i && one.1 >= 1));
+        let all = on_all_cores(count, || (), |i, _| i * i);
+        assert_eq!(all, (0..count).map(|i| i * i).collect::<Vec<_>>());
     }
 }
 
@@ -21,7 +12,6 @@ fn results_come_in_the_order_of_their_numbers() {
 #[derive(Clone, Copy)]
 struct Kicked {
     mu: f64,
-    crossings: usize,
 }
 impl Problem for Kicked {
     fn size(&self) -> usize {
@@ -37,10 +27,6 @@ impl Problem for Kicked {
     fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0];
     }
-    fn on_event(&mut self, _: usize, _: f64, _: &mut [f64]) -> bool {
-        self.crossings += 1;
-        true
-    }
     fn next_stop(&self, t: f64) -> f64 {
         t.floor() + 1.0
     }
@@ -52,7 +38,7 @@ impl Problem for Kicked {
 fn kicked(i: usize) -> (Kicked, Vec<f64>) {
     // One of them cannot start.
     let start = if i == 5 { f64::NAN } else { 2.0 };
-    (Kicked { mu: 1.0 + i as f64, crossings: 0 }, vec![start, 0.0])
+    (Kicked { mu: 1.0 + i as f64 }, vec![start, 0.0])
 }
 
 #[test]
@@ -106,4 +92,11 @@ fn lanes_are_for_many_solves_with_small_blocks() {
     assert!(!takes(101, 64, Method::Rodas5P));
     assert!(!takes(100, 63, Method::Rodas5P));
     assert!(!takes(100, 64, Method::Bdf));
+}
+
+#[test]
+fn lanes_solve_with_rodas5p_whatever_method_they_are_given() {
+    let solve = |method| solve_batch_with(true, method, 4, &kicked, 0.0, 1.0, Options::default(), &mut Stiff::new(&kicked(0).0), &[]);
+    let (all, same) = (solve(Method::Tsit5), solve(Method::Rodas5P));
+    assert!(all.iter().zip(&same).all(|(a, b)| a.report.status == Status::Success && a.y == b.y));
 }

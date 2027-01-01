@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from diffeqrust import BDF, Event, Model, Rodas5P, Tsit5, add, cache, functions, ways
-from diffeqrust.loops import Trace, values
+from diffeqrust.loops import values
 from diffeqrust.machine import Machine
 from diffeqrust.reading import Reading
 from diffeqrust.shape import Shape

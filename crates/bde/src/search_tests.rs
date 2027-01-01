@@ -150,7 +150,7 @@ fn many_functions_searched_at_once_give_the_events_of_a_plain_search() {
         }
         let mut y = vec![0.0; n];
         inside(0.0, &mut y);
-        let mut s = Track::new(&mut p, 2.0, &y);
+        let mut s = Track::new(&mut p, 2.0, &y, Speeds::new(false, 1.0, Options::default()));
         // For some it is not known on which side they started.
         for i in (0..m).filter(|i| i % 5 == 0) {
             (s.g0[i], s.doubt[i]) = (0.0, 0.05 * dice.roll());

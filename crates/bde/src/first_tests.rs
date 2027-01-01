@@ -41,7 +41,7 @@ struct First {
 fn first(functions: Vec<Box<dyn Fn(f64) -> f64>>, way: Crossing, t0: f64, t1: f64, plain: bool) -> First {
     let mut p = Clocks { functions, way, calls: 0 };
     let inside = |_: f64, _: &mut [f64]| {};
-    let mut s = Track::new(&mut p, t0, &[0.0]);
+    let mut s = Track::new(&mut p, t0, &[0.0], Speeds::new(false, t1 - t0, Options::default()));
     for (i, f) in p.functions.iter().enumerate() {
         s.found[i] = bracket(|x| f(t0 + x * (t1 - t0)), way);
     }

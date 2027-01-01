@@ -136,7 +136,7 @@ impl Reader<'_> {
             exponent = matches!(c, b'e' | b'E');
             self.at += 1;
         }
-        self.text[from..self.at].parse().map_err(|_| self.bad())
+        self.text[from..self.at].parse().ok().ok_or_else(|| self.bad())
     }
 
     /// The name of a function, if a bracket follows. Otherwise it has a known value.

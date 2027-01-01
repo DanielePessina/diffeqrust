@@ -49,8 +49,8 @@ pub use explicit::explicit;
 pub use radau::radau;
 pub use rosenbrock::rosenbrock;
 pub use rosenbrock_tableaus::{Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P, Rosenbrock, Rosenbrock23};
-pub use solve::{Work, solve, solve_fixed};
-pub use tableaus::{Bs3, Dopri5, Euler, Heun, Rk4, Tableau, Tsit5};
+pub use solve::{Work, solve};
+pub use tableaus::{Bs3, Dopri5, Tableau, Tsit5};
 
 // The files of the solver see all of each other.
 pub(crate) use along::*;

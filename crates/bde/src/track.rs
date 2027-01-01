@@ -112,7 +112,7 @@ pub(crate) struct Track {
 }
 
 impl Track {
-    pub(crate) fn new<P: Problem>(p: &mut P, t0: f64, y: &[f64]) -> Track {
+    pub(crate) fn new<P: Problem>(p: &mut P, t0: f64, y: &[f64], speeds: Speeds) -> Track {
         let m = p.events();
         let n = p.size();
         // The event functions at the start.
@@ -137,7 +137,7 @@ impl Track {
             z: vec![0.0; y.len()],
             y: y.to_vec(),
             d: vec![0.0; n],
-            speeds: Speeds { massed: false, own: vec![], span: 0.0, rtol: 0.0, atol: 0.0, atols: vec![], along: Along::default() },
+            speeds,
             moves: f64::NAN,
             settles: false,
             lost: false,
@@ -179,8 +179,8 @@ impl Track {
         false
     }
 
-    /// The model switched its equations right after the last event or stop, at `t`, so the slope that was used there is wrong, and the
-    /// derivatives with it. A recorded solve can go on if it was a stop: only the derivative by its time is lost, and the tape says so.
+    /// The model switched its equations right after the last event or stop, at `t`, so the slope that was used there is wrong. True: the
+    /// derivatives are lost with it. A recorded solve can go on if it was a stop: only the derivative by its time is lost, and the tape says so.
     #[inline(never)]
     pub(crate) fn spoiled(&mut self, tape: &mut Tape, t: f64) -> bool {
         if self.moves != f64::INFINITY {
@@ -193,7 +193,7 @@ impl Track {
         false
     }
 
-    /// The same at the end of a solve, where the model may have answered an event with a state that breaks a constraint.
+    /// As `settle`, at the end of a solve, where the model may have answered an event with a state that breaks a constraint.
     pub(crate) fn settle_end<P: Problem>(
         &mut self,
         w: &mut Stiff,
@@ -356,9 +356,9 @@ impl Track {
         }
     }
 
-    /// The solve came to a point where the event functions are `g`.
-    pub(crate) fn reached(&mut self, g: &[f64]) {
-        for (i, &new) in g.iter().enumerate() {
+    /// The solve came to a point where the event functions are those in `gm`.
+    pub(crate) fn reached(&mut self) {
+        for (i, &new) in self.gm.iter().enumerate() {
             if self.g0[i] != 0.0 || new.abs() > self.doubt[i] {
                 self.g0[i] = new;
             }
@@ -603,23 +603,6 @@ impl Track {
         }
     }
 
-    /// As `go_on`, and always leaves in `self.y` the state to go on from.
-    pub(crate) fn step<P: Problem>(
-        &mut self,
-        p: &mut P,
-        s: &mut Saves,
-        dir: f64,
-        t0: f64,
-        t1: f64,
-        y1: &[f64],
-        inside: &impl Fn(f64, &mut [f64]),
-    ) -> (After, f64) {
-        if self.g0.is_empty() {
-            self.y.copy_from_slice(y1);
-        }
-        self.go_on(p, s, dir, t0, t1, y1, inside)
-    }
-
     /// The state after `go_on`, whose step ended with `y1`.
     pub(crate) fn state<'a>(&'a self, y1: &'a [f64]) -> &'a [f64] {
         if self.g0.is_empty() { y1 } else { &self.y }
@@ -654,14 +637,47 @@ impl Track {
             if end <= 1.0 {
                 return self.answer(p, s, dir, end, t0, t1, y1, inside);
             }
-            let seen = take(&mut self.seen);
-            self.reached(&seen[PARTS * m..]);
-            self.seen = seen;
+            self.gm.copy_from_slice(&self.seen[PARTS * m..]);
+            self.reached();
             self.y.copy_from_slice(y1);
         }
         // No event: go to the end of the step.
         self.save(p, s, dir, t0, t1, y1, inside);
         (After::Go, t1)
+    }
+
+    /// What every loop does after a good step to `t`, where `go_on` said `after`: starts afresh from an event or a stop, such as a dose, and ends the
+    /// solve at the end or if an event asks for it. Returns whether it is over.
+    pub(crate) fn arrive<P: Problem>(
+        &mut self,
+        p: &mut P,
+        s: &mut Saves,
+        after: After,
+        t: f64,
+        goal: f64,
+        t1: f64,
+        y: &mut [f64],
+        r: &mut Report,
+        restart: &mut bool,
+    ) -> bool {
+        r.t = t;
+        if after != After::Go {
+            r.events += self.count;
+            *restart = true;
+        }
+        if after == After::Stop {
+            r.status = Status::Stopped;
+            return true;
+        }
+        // At a stop the model may change the state.
+        if t == goal && goal != t1 {
+            self.stop(p, s, t, y);
+            *restart = true;
+        }
+        if t == t1 {
+            r.status = Status::Success;
+        }
+        t == t1
     }
 
     /// Tells the model on which side of zero the functions went that were zero at `t0`. Returns the point of the step to
@@ -835,9 +851,7 @@ impl Track {
         self.y = y;
         // The event functions there.
         p.event(te, &self.y[..n], &mut self.gm);
-        let gm = take(&mut self.gm);
-        self.reached(&gm);
-        self.gm = gm;
+        self.reached();
         self.count = 0;
         // These functions are at zero now; their next side is not known yet.
         for i in 0..self.g0.len() {

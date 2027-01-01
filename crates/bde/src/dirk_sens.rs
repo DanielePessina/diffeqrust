@@ -139,10 +139,7 @@ pub(crate) fn dirk_table<M: Dirk>(dae: bool) -> Table {
         at: (0..stages).map(M::at).collect(),
         first: if dae { stages } else { 0 },
         last: if dae { stages + 1 } else { stages - 1 },
-        b: vec![],
-        c: vec![],
-        d: vec![],
-        dense: vec![],
+        ..Table::default()
     };
     table.trim();
     table
@@ -169,16 +166,13 @@ impl Tape {
             b.give(end, 1.0);
             return;
         }
-        let x = 1.0 + (t - s.t) / s.h;
-        let bend = x * (x - 1.0);
-        // The part of the way from the old state to the new one.
-        let way = x + bend * (1.0 - 2.0 * x);
+        let [way, first, slope, others] = parts(1.0 + (t - s.t) / s.h);
         b.give(start, 1.0 - way);
         b.give(end, way);
-        b.give(0, bend * s.h * (x - 1.0));
-        b.give(last, bend * s.h * x);
+        b.give(0, first * s.h);
+        b.give(last, slope * s.h);
         for (j, middle) in self.table.middle.iter().enumerate() {
-            b.give(j, bend * bend * s.h * middle);
+            b.give(j, others * s.h * middle);
         }
     }
 }

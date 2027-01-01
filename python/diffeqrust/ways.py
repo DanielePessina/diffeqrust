@@ -47,7 +47,7 @@ def read(compile, rhs, start, p_shape, events, outputs):
             found.way.tape.forget()
             return found
         why = T.NoLoops("few of its formulas are equal")
-    except Exception as e:  # Also a mistake in the user's function: then the other way finds it too, and explains it.
+    except Exception as e:  # noqa: BLE001  Also a mistake in the user's function: then the other way finds it too, and explains it.
         why = e
     found = by_symbols(QUICK)
     large = len(found.states) >= MANY_STATES
@@ -263,9 +263,9 @@ class ByLoops:
                 return None
         return [found[i] for i in t.out.tolist()]
 
-    def warn(self, why, states=MANY_STATES):
+    def warn(self, why):
         """Says that something is done without loops, and which line of the user's code is the reason."""
-        if min(states, self._count["y"]) < MANY_STATES and not isinstance(why, T.TooMuch):
+        if self._count["y"] < MANY_STATES and not isinstance(why, T.TooMuch):
             return
         line = self.again().tape.line_of(why.rows) if self.again and len(why.rows) else None
         _warn(why, line)

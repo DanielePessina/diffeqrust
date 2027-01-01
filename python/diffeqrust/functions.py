@@ -9,7 +9,7 @@ import symengine as se
 from . import cache
 from . import tape as T
 from .formulas import Derivatives, Numbers, code
-from .loops import Slopes, Trace, values, written_out
+from .loops import Slopes, values, written_out
 from .machine import Loaded, Machine
 from .together import share_sums
 from .written import Written, irregular, short

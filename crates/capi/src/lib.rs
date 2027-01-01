@@ -1,4 +1,4 @@
-//! The C interface: `bde_solve` integrates a model whose functions are C function pointers. For those that SymEngine compiled, see `prepared.rs`.
+//! The C interface: `bde_solve` integrates a model whose functions are C function pointers. For those whose functions have the form of SymEngine's, see `prepared.rs`.
 //!
 //! An array is a pointer and its length, and the pointer may be anything if the length is 0. Each function that is `unsafe` here trusts its
 //! caller that the arrays are as long as given, that nobody else uses those for results during the call, and that every function is what it should be.
@@ -12,7 +12,7 @@ mod prepared;
 mod tests;
 
 use border::{Answer, Fill, guard, slice, slice_mut};
-use solver::{Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Status, Stiff, integrate};
+use solver::{Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Stiff, integrate};
 use std::ffi::c_void;
 
 /// 1 if this library was built for x86-64 processors with fused multiply-add and four numbers at once, and runs on no others. See `build.sh`.
@@ -131,8 +131,8 @@ fn linear_of(which: i32) -> LinearSolver {
     }
 }
 
-fn method_of(name: &[u8]) -> Option<Method> {
-    Method::named(std::str::from_utf8(name).ok()?)
+fn method_of(name: &[u8]) -> Method {
+    std::str::from_utf8(name).ok().and_then(Method::named).expect("no such method")
 }
 
 /// Integrates `y` in place from `t0` to `t1`. Returns 0 on success, or the code of the `Status`, see `tell`. After a 0,
@@ -216,20 +216,7 @@ pub unsafe extern "C" fn bde_solve(
                 slice_mut(counters, counters_len),
             )
         };
-        let Some(method) = method_of(method) else {
-            let nothing = Report {
-                status: Status::BadInput,
-                t: t0,
-                evals: 0,
-                accepted: 0,
-                rejected: 0,
-                jacobians: 0,
-                factorisations: 0,
-                products: 0,
-                events: 0,
-            };
-            return tell(&nothing, &mut end[0], counters);
-        };
+        let method = method_of(method);
         let n = y.len();
         // An explicit method needs no Jacobian here, so no pattern either.
         let pattern = if method.is_explicit() && mass.is_empty() {
@@ -268,19 +255,5 @@ fn tell(r: &Report, end: &mut f64, counters: &mut [usize]) -> i32 {
     *end = r.t;
     counters[..5].copy_from_slice(&[r.evals, r.accepted, r.rejected, r.jacobians, r.factorisations]);
     counters[8] = r.products;
-    match r.status {
-        Status::Success => 0,
-        Status::MaxSteps => 2,
-        Status::StepTooSmall => 3,
-        Status::NonFinite => 4,
-        Status::BadInput => 5,
-        Status::NoErrorEstimate => 6,
-        Status::Singular => 7,
-        Status::Stopped => 8,
-        Status::NotForDaes => 9,
-        Status::Inconsistent => 10,
-        Status::NoSensitivities => 11,
-        Status::NoDerivative => 12,
-        Status::TapeFull => 13,
-    }
+    r.status as i32
 }

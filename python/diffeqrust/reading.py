@@ -1,5 +1,4 @@
 """The functions that a user wrote for a model, run once with symbols: what they say about the equations, events and outputs."""
-import numpy as np
 
 from .events import add, of
 from .shape import Shape

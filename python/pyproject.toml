@@ -32,3 +32,10 @@ artifacts = ["*.dylib", "*.so"]
 [tool.hatch.build.targets.wheel.force-include]
 "../LICENSE" = "diffeqrust/licenses/LICENSE"
 "../licenses" = "diffeqrust/licenses"
+
+# `uvx ruff check python workflows`: names that nobody uses, code in comments, and exceptions that are caught without a word.
+[tool.ruff.lint]
+select = ["F401", "F841", "BLE001", "ERA001", "PGH003"]
+
+[tool.ruff.lint.per-file-ignores]
+"diffeqrust/__init__.py" = ["F401"]  # It only hands names on.

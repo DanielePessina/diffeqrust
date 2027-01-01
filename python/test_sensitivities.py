@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from diffeqrust import BDF, Event, Model, Radau5, Rodas5P, SolveError, Tsit5, add
+from diffeqrust import Event, Model, Radau5, Rodas5P, SolveError, Tsit5, add
 from diffeqrust.solvers import ALL
 from tables import TIGHT, by_p, each, end, table
 from test_events import DOSES, DRUG, GIVEN, drug_by_hand

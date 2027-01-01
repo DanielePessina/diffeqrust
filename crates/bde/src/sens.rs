@@ -129,6 +129,30 @@ impl Sens {
         None
     }
 
+    /// The end of every solve, at `t` with `status`. If the state was `changed` there by an event or a stop, a DAE is moved onto its constraints, its
+    /// derivatives follow, and what was saved at this instant becomes the new state. Returns the status of the whole.
+    pub(crate) fn end<P: Problem>(
+        &mut self,
+        p: &mut P,
+        w: &mut Stiff,
+        save: &mut Saves,
+        status: Status,
+        changed: bool,
+        track: &mut Track,
+        t: f64,
+        span: f64,
+        y: &mut [f64],
+        o: Options<'_>,
+    ) -> Status {
+        let fits = !changed || track.settle_end(w, p, status, t, span, &mut y[..self.n], o);
+        let status = if fits { status } else { Status::Inconsistent };
+        let status = self.finish(p, &mut w.linear, &mut save.tape, status, changed, track, t, y);
+        if changed {
+            track.save_after(save, t, y, o);
+        }
+        status
+    }
+
     /// The solve ended at `t` with `status`. If it `moved` the state of a DAE onto the constraints there, the derivatives follow. `track`
     /// knows whether they were lost on the way. Returns the status of the whole.
     pub(crate) fn finish<P: Problem>(

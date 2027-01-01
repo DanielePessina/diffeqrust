@@ -1,9 +1,6 @@
 //! Rosenbrock methods: implicit, but each stage is one linear solve. All stages of a step share one
 //! factorisation. E. Hairer and G. Wanner, Solving Ordinary Differential Equations II, section IV.7.
 
-// `!(a <= b)` also holds if one of them is not a number.
-#![allow(clippy::neg_cmp_op_on_partial_ord)]
-
 use super::*;
 
 /// Everything that a stiff solve needs to remember. Make it once per model and use it for many solves.
@@ -51,11 +48,14 @@ impl Stiff {
         self.linear.library = library;
     }
 
-    /// Makes room for a state with `all` values. Sensitivities make it longer, and the solve before may have had them.
-    pub(crate) fn fit(&mut self, all: usize) {
+    /// Makes room for a state with `all` values, and for `stages` numbers in `k`. Sensitivities make both longer, and the solve before may have had them.
+    pub(crate) fn fit(&mut self, all: usize, stages: usize) {
         if self.y1.len() != all {
             self.y1 = vec![0.0; all];
             self.zero = vec![0.0; all];
+        }
+        if self.k.len() < stages {
+            self.k = vec![0.0; stages];
         }
     }
 }
@@ -192,7 +192,7 @@ pub(crate) fn between_wide<M: Rosenbrock>(x: f64, n: usize, y0: &[f64], y1: &[f6
 
 /// Why this solve cannot start, if so.
 pub(crate) fn refusal<M: Rosenbrock>(l: &Linear, y: &[f64], t0: f64, t1: f64, o: Options<'_>) -> Option<Status> {
-    if l.n == 0 || !valid(o, l.n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) {
+    if !valid(o, l.n, y, t0, t1) {
         return Some(Status::BadInput);
     }
     (l.singular && !M::for_daes()).then_some(Status::NotForDaes)
@@ -216,19 +216,18 @@ pub(crate) struct Progress {
     pub(crate) h_max: f64,
     pub(crate) t: f64,
     pub(crate) h: f64,
-    pub(crate) err_prev: f64,
+    pub(crate) control: Control,
     /// What is ready at `(t, y)`: the derivative `f0`, and the Jacobian with df/dt.
     pub(crate) have_f: bool,
     pub(crate) have_j: bool,
     pub(crate) f0: Vec<f64>,
     pub(crate) restart: bool,
-    pub(crate) rejected: bool,
     /// Why the last attempt failed.
     pub(crate) trouble: Status,
-    /// This attempt: its step size with a sign, where it ends, and whether that is as far as steps may go now.
+    /// This attempt: its step size with a sign, where it ends, and how far steps may go now.
     pub(crate) step: f64,
     pub(crate) t_new: f64,
-    pub(crate) last: bool,
+    pub(crate) goal: f64,
     pub(crate) track: Track,
     /// Derivatives are wanted: forward in columns, or back over a tape. The columns are not in here: next to their arrays, which come from
     /// the model, the compiler checks at each change of `track` who owns it. That costs small models with events 4% more instructions.
@@ -250,19 +249,14 @@ impl Progress {
     ) -> Progress {
         let (n, all) = (w.linear.n, y.len());
         // Room for the state and the stages.
-        w.fit(all);
-        let room = M::stages().max(2) * all;
-        if w.k.len() < room {
-            w.k = vec![0.0; room];
-        }
+        w.fit(all, M::stages().max(2) * all);
         // Direction and length of the solve.
         let dir = if t1 >= t0 { 1.0 } else { -1.0 };
         let span = (t1 - t0).abs();
         // What watches events and saved times.
-        let mut track = Track::new(p, t0, y);
+        let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
         // Derivatives: forward in columns, if `y` has them, or back over a tape.
         let wanted = save.tape.on || all > n;
-        track.speeds = Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o);
         save.tape.clear(p, &w.linear, t0, o.rtol);
         if save.tape.on {
             save.tape.for_rosenbrock::<M, P>(p);
@@ -280,16 +274,15 @@ impl Progress {
             h_max: if o.h_max > 0.0 { o.h_max.min(span) } else { span },
             t: t0,
             h: 0.0,
-            err_prev: 1e-4,
+            control: Control::new(M::embedded_order()),
             have_f: false,
             have_j: false,
             f0: vec![0.0; n],
             restart: t0 != t1,
-            rejected: false,
             trouble: Status::StepTooSmall,
             step: 0.0,
             t_new: t0,
-            last: false,
+            goal: t1,
             track,
             wanted,
             before: (w.linear.evals, w.linear.jacobians, w.linear.factorisations),
@@ -303,15 +296,9 @@ impl Progress {
 
     /// After the last attempt: a DAE gets a consistent state also there. The report has the work that `Linear` counted.
     pub(crate) fn finish<P: Problem>(&mut self, x: &mut Bends, p: &mut P, y: &mut [f64], o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
-        let n = w.linear.n;
-        if self.restart && !self.track.settle_end(w, p, self.r.status, self.t, self.t1 - self.t0, &mut y[..n], o) {
-            self.r.status = Status::Inconsistent;
-        }
-        self.r.status = x.sens.finish(p, &mut w.linear, &mut save.tape, self.r.status, self.restart, &mut self.track, self.t, y);
-        if self.restart {
-            self.track.save_after(save, self.t, y, o);
-        }
+        let status = x.sens.end(p, w, save, self.r.status, self.restart, &mut self.track, self.t, self.t1 - self.t0, y, o);
         Report {
+            status,
             evals: self.r.evals + w.linear.evals - self.before.0,
             jacobians: w.linear.jacobians - self.before.1,
             factorisations: w.linear.factorisations - self.before.2,
@@ -334,9 +321,8 @@ impl Progress {
         }
         let (t, n) = (self.t, w.linear.n);
         // Go to the next stop, such as a dose, or to the end.
-        let stop = p.next_stop(t);
-        let goal = if self.dir * (stop - self.t1) < 0.0 && self.dir * (stop - t) > 0.0 { stop } else { self.t1 };
-        let left = (goal - t).abs();
+        let (goal, left) = next_goal(p, t, self.t1, self.dir);
+        self.goal = goal;
         // With a mass matrix: first move `y` onto the constraints.
         if self.restart && !w.linear.mass.is_empty() {
             if !self.track.settle(w, p, t, self.dir * left, &mut y[..n], o) {
@@ -363,12 +349,10 @@ impl Progress {
         if self.restart {
             self.restart = false;
             // The derivatives of the states without a rate. Only for them the tape needs the slopes here.
-            if self.wanted {
-                let slopes = w.linear.singular;
-                if let Some(status) = x.sens.begin(p, &mut w.linear, &mut save.tape, slopes, t, y) {
-                    self.end(status);
-                    return false;
-                }
+            let slopes = w.linear.singular;
+            if let Some(status) = x.sens.begin(p, &mut w.linear, &mut save.tape, slopes, t, y) {
+                self.end(status);
+                return false;
             }
             self.track.restart(p, save, self.dir, t, y, o);
             // A stop at the very start, such as a first dose: answer it, and start again from there.
@@ -378,7 +362,7 @@ impl Progress {
                 self.have_f = false;
                 return self.prepare::<M, P>(x, p, y, o, w, save);
             }
-            self.err_prev = 1e-4;
+            self.control.forget();
             // Choose the first step size.
             if o.h0 > 0.0 {
                 self.h = o.h0;
@@ -391,22 +375,15 @@ impl Progress {
             self.h = self.h.min(self.h_max);
         }
         // Do not step past the goal, and avoid a tiny last step.
-        self.last = self.h >= left * (1.0 - 1e-9);
-        let step = if self.last {
-            left
-        } else if self.h > 0.5 * left && self.h < left {
-            0.5 * left
-        } else {
-            self.h
-        };
+        let (step, last) = fit_step(self.h, left);
         // Give up if the step is lost in the rounding of t.
-        if !self.last && step <= least_step(t) {
+        if !last && step <= least_step(t) {
             self.end(self.trouble);
             return false;
         }
         // The step to try, and the Jacobian (df/dy) for it.
         self.step = self.dir * step;
-        self.t_new = if self.last { goal } else { t + self.step };
+        self.t_new = if last { goal } else { t + self.step };
         if !self.have_j {
             self.differentiate(p, &y[..n], o, w);
         }
@@ -498,17 +475,12 @@ impl Progress {
 
     /// Takes the step if its error is allowed, and chooses the size of the next one.
     pub(crate) fn judge<M: Rosenbrock, P: Problem>(&mut self, p: &mut P, y: &mut [f64], found: Option<f64>, w: &mut Stiff, save: &mut Saves) {
-        // Constants of the step size control, a PI controller.
-        let q = (M::embedded_order() + 1) as f64;
-        let beta = 0.4 / q;
-        let alpha = 1.0 / q - 0.75 * beta;
         let err = found.unwrap_or(f64::INFINITY);
         let step = self.step.abs();
         // Too large an error: try again with a shorter step.
         if !(err <= 1.0) {
             self.r.rejected += 1;
-            self.rejected = true;
-            self.h = step * if err.is_finite() { (0.9 * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            self.h = step * self.control.shrink(err);
             self.trouble = why_failed(found.is_none(), all_finite(&w.b[..w.linear.n]) && (found.is_none() || err.is_finite()));
             return;
         }
@@ -519,14 +491,7 @@ impl Progress {
             return;
         }
         // Choose the next step size from this error and the last one.
-        let e = err.max(1e-10);
-        let mut grow = (0.9 * e.powf(-alpha) * self.err_prev.powf(beta)).clamp(0.2, 8.0);
-        if self.rejected {
-            grow = grow.min(1.0);
-        }
-        self.h = (step * grow).min(self.h_max);
-        self.err_prev = e.max(1e-4);
-        self.rejected = false;
+        self.h = (step * self.control.grow(err, 8.0)).min(self.h_max);
         self.trouble = Status::StepTooSmall;
     }
 
@@ -540,36 +505,20 @@ impl Progress {
         }
         // Save states, and find the first event in the step, if there is one.
         let state = |x: f64, out: &mut [f64]| between_all::<M>(x, w.linear.n, y, &w.y1, &w.k, out);
-        let (after, at) = self.track.step(p, save, self.dir, self.t, self.t_new, &w.y1, &state);
-        copy(y, &self.track.y);
+        let (after, at) = self.track.go_on(p, save, self.dir, self.t, self.t_new, &w.y1, &state);
+        copy(y, self.track.state(&w.y1));
         if save.tape.on && at == start {
             save.tape.drop_step();
         }
         self.t = at;
-        self.r.t = at;
         self.have_j = false;
         self.have_f = false;
-        // After an event: end the solve, or start afresh from there.
-        if after != After::Go {
-            self.r.events += self.track.count;
-            self.restart = true;
-        }
-        if after == After::Stop {
-            self.end(Status::Stopped);
-            return;
-        }
-        // At a stop, such as a dose, the model may change the state.
-        if self.last && at == self.t_new && at != self.t1 {
-            self.track.stop(p, save, at, y);
-            self.restart = true;
-        }
+        // An event, a stop or the end may be there.
+        self.done = self.track.arrive(p, save, after, at, self.goal, self.t1, y, &mut self.r, &mut self.restart);
         // The last stage already has f for the next step.
         if last_is_first::<M>() && !self.restart {
             copy(&mut self.f0, &w.f);
             self.have_f = true;
-        }
-        if at == self.t1 {
-            self.end(Status::Success);
         }
     }
 }
@@ -594,7 +543,7 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
         // Where a state inside the step is needed, its error counts too.
         if g.look_between::<M, P>(p, y, err.unwrap_or(f64::INFINITY), w, save) {
             w.linear.solve(&mut g.track.d);
-            err = Some(larger(err.unwrap_or(0.0), g.error_between::<M>(y, w, o)));
+            err = err.map(|err| larger(err, g.error_between::<M>(y, w, o)));
         }
         // Now the columns, whose error counts too.
         if x.sens.m > 0 && err.is_some_and(|err| err <= 1.0) {
@@ -602,7 +551,7 @@ pub fn rosenbrock<M: Rosenbrock, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, 
                 g.end(Status::NoSensitivities);
                 continue;
             };
-            err = Some(larger(err.unwrap_or(0.0), more));
+            err = err.map(|err| larger(err, more));
         }
         // Accept or reject the step, and choose the next step size.
         g.judge::<M, P>(p, y, err, w, save);

@@ -42,7 +42,7 @@ pub enum Crossing {
 }
 
 /// Only `size` and `rhs` are required. The more a model tells, the less the solver has to find out.
-#[allow(unused_variables)]
+#[allow(unused_variables, reason = "the names of the arguments explain the defaults")]
 pub trait Problem {
     /// The functions of this model belong to someone else, so the model can change in ways that this trait does not tell.
     fn outside() -> bool {
@@ -134,7 +134,7 @@ pub trait Problem {
     }
     /// Which equations each parameter is in, by columns.
     fn parameter_pattern(&self) -> Pattern {
-        Pattern::default()
+        Pattern::empty(self.parameters())
     }
     /// Puts df/dp in `out`, in the order of that pattern. False: the model cannot.
     fn by_parameters(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {

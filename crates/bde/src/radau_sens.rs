@@ -10,9 +10,6 @@
 //! system, those that the state uses. They are not quite equal, so each round solves with those factors, and corrects what they leave. The way back does
 //! the same with the transpose of `L`. A. Sandu and P. Miehe, Forward, Tangent Linear, and Adjoint Runge Kutta Methods in KPP-2.2 (2006).
 
-// `!(a <= b)` also holds if one of them is not a number.
-#![allow(clippy::neg_cmp_op_on_partial_ord)]
-
 use super::*;
 use crate::radau::{RADAU_AT, RADAU_D, RADAU_E, RADAU_T, RADAU_TI, factor_both, weights, weights_ahead};
 

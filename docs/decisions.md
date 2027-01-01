@@ -2,6 +2,23 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: a cleanup, and four faults
+
+The methods are the same. The first step after a start or an event is worked out with other rounding, so the steps can differ a little: in the quick check, BDF takes 0.1 % more of them on `dosing` and 128 instead of 129 on `bruss2048`, and no case got worse.
+
+| Decision | | Why |
+|---|---|---|
+| `solve_fixed`, `Euler`, `Heun`, `Rk4` and `Status::NoErrorEstimate` are gone from Rust | | only their own tests used them. The tests of the order now take equal steps with `solve` itself |
+| `Plan::entries` of the LU is gone | | nothing used it |
+| The numbers of `Status` are those of the C interface | | they stood in two lists, which had to agree |
+| In the C interface, an unknown name of a method is a trap | | Python gives only known names, so such a name is a fault of ours and no result of a solve |
+| With an absolute tolerance of zero, a state that is exactly zero no longer stops the solve: the tolerance is at least the smallest normal number | | its error was 0/0, and every method failed at the first step |
+| A state that becomes infinite gives `NonFinite` | | the explicit methods called it a success |
+| A model with parameters that gives no `parameter_pattern` says that they are in no equation | | asking for its derivatives was a panic |
+| `solve_batch_with` with lanes always takes Rodas5P | | with an explicit method it was a panic |
+| The mark *open* is gone from 47 rows of this page | | their code is in use and measured, and nothing speaks against them. It stays where a user notices the choice, or where the work on gradients and `Auto` may change it |
+| Clippy and Ruff also look for errors that are dropped, unused code and exceptions without a reason | | the cleanup found some of each by hand |
+
 ## 1 January 2027: new documentation
 
 Agreed with mock-ups before it was written.
@@ -78,7 +95,7 @@ Trials on an M1 Pro, nothing on disk, 37 models of 20 to 356 states. `f` has for
 
 | Decision | | Why |
 |---|---|---|
-| At level 1, a part that equations share is written just before the first one that needs it: `_when_needed` in `machine.py`. Before, all shared parts came first | *open* | 90 % of the time went to ordering the steps and choosing registers, which takes long if many values wait. First solves of the 22 models, median: BDF 1.28 times as fast, Kvaerno5 1.27, Rodas5P 1.28, Radau5 1.26, Tsit5 1.38. A network of 60 states with BDF takes 52 instead of 114 ms. The smallest models gain nothing, and no later solve or batch is slower |
+| At level 1, a part that equations share is written just before the first one that needs it: `_when_needed` in `machine.py`. Before, all shared parts came first | | 90 % of the time went to ordering the steps and choosing registers, which takes long if many values wait. First solves of the 22 models, median: BDF 1.28 times as fast, Kvaerno5 1.27, Rodas5P 1.28, Radau5 1.26, Tsit5 1.38. A network of 60 states with BDF takes 52 instead of 114 ms. The smallest models gain nothing, and no later solve or batch is slower |
 | An input is read where it is first needed, at every level | | the same reason. The Jacobian of a network also runs up to 1.8 times as fast |
 | Sums of more than 16 terms are written last: `LONG` | | such a sum needs most of the shared parts. Written first, it made a call of `f` 1.5 times as long in a network where one species takes part in all reactions |
 | Level 2 and loops keep all shared parts first | | there LLVM does equal steps together. In the other order, `f` of two dense models took 10 and 16 % longer |
@@ -91,7 +108,7 @@ Trials on an M1 Pro, nothing on disk, model made and solved again in the same pr
 
 | Decision | | Why |
 |---|---|---|
-| Code that is ready to run stays in memory, under the formulas it was made from: `cache.remembered` | *open* | a loss function often makes its model at each call. With BDF, 4 states take 1.1 instead of 9.1 ms, and 64 states 4.3 instead of 36. The files on disk do not help here: they have nothing that compiles in less than 0.01 s |
+| Code that is ready to run stays in memory, under the formulas it was made from: `cache.remembered` | | a loss function often makes its model at each call. With BDF, 4 states take 1.1 instead of 9.1 ms, and 64 states 4.3 instead of 36. The files on disk do not help here: they have nothing that compiles in less than 0.01 s |
 | Loops too, under the hash that their file has | | a ring of 400 states takes 7 instead of 66 ms |
 | The key has the formulas and their texts | | SymEngine compares all digits, but takes 0.0 and -0.0 as equal. Its texts tell these apart, but round. Its hashes are the same for some numbers that differ in the last digit, so a hash is no key |
 | About 100 MB, then what was not used for the longest time goes. No limit on the number | | LLVM needs 0.1 MB for the smallest function, and that counts, so there are never more than 1,000. A constant that changed 9,000 times left the process at 230 MB, where it stayed |
@@ -104,12 +121,12 @@ Trials on an M1 Pro, median of 5, in a new process with the import, on top of co
 
 | Decision | | Why |
 |---|---|---|
-| `machine.py` writes the code of all formulas, with llvmlite, as it did for loops. SymEngine only derives them | *open* | first solve with BDF: mixed-80 309 instead of 884 ms, mixed-20 110 instead of 211, pleiades 90 instead of 141, at the same errors. Small models, and all with Tsit5, take 1 to 6 ms more |
-| `compile="auto"` compiles `f` at level 1 and all other functions at level 0: `SOON` in `ways.py` | *open* | `f` at level 0 made 3,000 solves of pleiades with Tsit5 20 % slower and 10,000 of mixed-80 17 %. With the Jacobian at level 1, the first solve gained nothing. Solves in batches are as fast as before, within 4 %, and those of pleiades with Tsit5 1.13 times as fast |
+| `machine.py` writes the code of all formulas, with llvmlite, as it did for loops. SymEngine only derives them | | first solve with BDF: mixed-80 309 instead of 884 ms, mixed-20 110 instead of 211, pleiades 90 instead of 141, at the same errors. Small models, and all with Tsit5, take 1 to 6 ms more |
+| `compile="auto"` compiles `f` at level 1 and all other functions at level 0: `SOON` in `ways.py` | | `f` at level 0 made 3,000 solves of pleiades with Tsit5 20 % slower and 10,000 of mixed-80 17 %. With the Jacobian at level 1, the first solve gained nothing. Solves in batches are as fast as before, within 4 %, and those of pleiades with Tsit5 1.13 times as fast |
 | Level 1 has none of LLVM's passes that rewrite code | | they take 3 to 80 ms for `f`, and only pleiades ran faster. `compile="optimized"` has them |
 | Equal parts of formulas are found while they are written. SymEngine's search for more of them is left to level 1 and 2 | | without that search, the Jacobian of mixed-80 is ready 70 ms sooner and as fast. `f` is up to 13 % faster with it |
 | Formulas without loops are written as text, not with llvmlite's builder | | a network of 200 states with `"quick"`: 301 instead of 427 ms. SymEngine took 246 |
-| `"optimized"` takes 1.2 to 1.5 times as long to prepare as with SymEngine | *open* | it now has all passes of LLVM's level 2. A solve of pleiades takes 0.16 instead of 0.20 ms, others the same |
+| `"optimized"` takes 1.2 to 1.5 times as long to prepare as with SymEngine | | it now has all passes of LLVM's level 2. A solve of pleiades takes 0.16 instead of 0.20 ms, others the same |
 | Code that took 0.01 s to compile is saved on disk, no longer from 0.05 s on | | loading takes 2 to 3 ms. With code on disk, pleiades with BDF takes 71 instead of 104 ms |
 | The key of saved code has a hash of our own files that make it, as for loops | | code from the writer before is never read |
 
@@ -154,8 +171,8 @@ Trials on an M1 Pro, one thread, at equal error. The table and the paper are in 
 | It adds up what the rounding can be. If that is too much, or more than five digits are asked for, it computes what is left in double precision and starts again from there | | so the solution is as good as asked, and no option is needed. It costs one more product, and hardly ever happens |
 | A direction of which less than a tenth is new is made perpendicular twice | | of 240,000 random systems, 87 were less well solved than GMRES said, up to 4.6 times. Now none is. In double precision there were 112, all far from normal |
 | No second try with directions in double precision | | a system that is too hard for single precision goes to LU, in the same step. Two versions of each loop would be needed |
-| No LU in single precision | *open* | on top of this 1.15 to 1.27 on bcr and cahn_hilliard, but mostly nothing on foodweb, and nothing on nerve. It needs all kernels twice, and three more functions of Accelerate |
-| No threads inside one solve | *open* | on top of this 1.2 on brusselator-128 and 1.5 on brusselator-256. In the LU, the longest path through the tree allows at most 1.5 on cahn_hilliard and 1.25 on bcr |
+| No LU in single precision | | on top of this 1.15 to 1.27 on bcr and cahn_hilliard, but mostly nothing on foodweb, and nothing on nerve. It needs all kernels twice, and three more functions of Accelerate |
+| No threads inside one solve | | on top of this 1.2 on brusselator-128 and 1.5 on brusselator-256. In the LU, the longest path through the tree allows at most 1.5 on cahn_hilliard and 1.25 on bcr |
 | `_LARGE`, from which blocks go to Accelerate, stays 32 | | the best choice for each block would save 1 to 4 % of the factorisation on bcr and cahn_hilliard, 6 to 10 % on foodweb and the brusselators |
 
 ## 31 December 2026: Jacobians in PyTorch
@@ -167,7 +184,7 @@ Trials on an M1 Pro with 8 threads and BDF at 1e-6, for diffusion with a conduct
 | `torch.func.jacrev` works, and goes back for all numbers of the result at once, on all cores. Before, it was an error, and `torch.autograd.functional.jacobian` went back for one after another | | 20 numbers by 300 parameters take 13 ms instead of 49 for diffusion, and 37 instead of 179 for the network, with the same bits |
 | The way back is an operation of its own for PyTorch, `_Back`, with a rule for `vmap` | | this is how `jacrev` hands over all rows. An ordinary `backward` calls the same function directly, without an operation, as that is 0.03 ms faster. PyTorch's newer form of `_Solve`, which `vmap` needs, still costs every gradient about 0.04 ms, 6 % for 30 states |
 | A second derivative is always an error | | `torch.autograd.functional.hessian` of a sum of states gave zeros |
-| `vectorize=True`, `jacfwd` and `vmap` of a solve stay errors | *open* | the first uses an older `vmap` of PyTorch that takes no rules. The others need more code, and nobody asked for them yet |
+| `vectorize=True`, `jacfwd` and `vmap` of a solve stay errors | | the first uses an older `vmap` of PyTorch that takes no rules. The others need more code, and nobody asked for them yet |
 
 ## 31 December 2026: results go straight to the caller
 
@@ -176,10 +193,10 @@ Trials on an M1 Pro with `solve_many`, 8 threads. The results have the same bits
 | Decision | | Why |
 |---|---|---|
 | Each thread writes its results into the arrays of the caller as soon as a solve is done | | before, all results were held twice, and one thread copied them. 1000 solves of 1000 states at 100 times took 104 of 503 ms for that, and twice the memory |
-| `bde_model_solve` fills the states that a solve did not come to with NaN | *open* | Python did it before for all states, on one thread, which took another 60 ms |
-| Each code is -1 until a solve has all its results, and the places of solves that a fault of the library stopped are filled with NaN | *open* | the arrays of the caller are not filled before, so old numbers in them could look like results |
+| `bde_model_solve` fills the states that a solve did not come to with NaN | | Python did it before for all states, on one thread, which took another 60 ms |
+| Each code is -1 until a solve has all its results, and the places of solves that a fault of the library stopped are filled with NaN | | the arrays of the caller are not filled before, so old numbers in them could look like results |
 | A lock for each solve hands out its part of the arrays, in safe Rust | | as fast as pointers in `unsafe` code. One common lock cost 7 % with 100,000 small solves |
-| `solve_in_lanes` gives each system to a function `finish` | *open* | the caller need not hold all models and states until the last solve ends |
+| `solve_in_lanes` gives each system to a function `finish` | | the caller need not hold all models and states until the last solve ends |
 | Outputs are worked out for 2^18 numbers at a time | | that needs no second copy of all states. 2^14 was up to 40 % slower, 2^24 took 11 % longer and 270 MB more. Several Python threads were not faster |
 
 ## 31 December 2026: Python work of a batch
@@ -197,7 +214,7 @@ Trials on an M1 Pro, import included, nothing on disk. No public name is new, an
 
 | Decision | | Why |
 |---|---|---|
-| The Jacobian gets its machine code when a solve first needs it: an implicit method, sensitivities or `record=True`. `Model._handle` knows that | *open* | explicit methods never call it. A session with one Tsit5 solve takes 235 instead of 369 ms for egfr, and 164 instead of 295 ms for a random network of 200 states. With the code on disk, 143 instead of 167 and 100 instead of 110 ms |
+| The Jacobian gets its machine code when a solve first needs it: an implicit method, sensitivities or `record=True`. `Model._handle` knows that | | explicit methods never call it. A session with one Tsit5 solve takes 235 instead of 369 ms for egfr, and 164 instead of 295 ms for a random network of 200 states. With the code on disk, 143 instead of 167 and 100 instead of 110 ms |
 | Its loops or formulas are still worked out when the model is made | | a warning that there are no loops comes where the model is written, not at some later solve |
 | A thread that goes from an explicit to an implicit method gets a new solver, with the Jacobian | | the first one stays as it was made, and Rust needs no way to add one |
 | Functions whose values are all numbers, as in most starts, are answered by NumPy: `Numbers`. They get machine code only if the solver calls them, as for an event that sets numbers | | the start of a grid of 128 by 128 took a fifth of a second to compile. With BDF, that model takes 1.07 instead of 1.32 s |
@@ -209,9 +226,9 @@ Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same wi
 
 | Decision | | Why |
 |---|---|---|
-| From 64 solves on, `solve_many` and `Simulator` take four systems at once with Rodas5P, as `solve_batch` in Rust. No option | *open* | 256 solves on one thread take 0.40 to 0.67 of the time on five small models, and 64 solves of `brusselator-16`, with 512 states, 0.64. A single solve has nothing to share |
+| From 64 solves on, `solve_many` and `Simulator` take four systems at once with Rodas5P, as `solve_batch` in Rust. No option | | 256 solves on one thread take 0.40 to 0.67 of the time on five small models, and 64 solves of `brusselator-16`, with 512 states, 0.64. A single solve has nothing to share |
 | The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
-| Not if a full block of the LU has more than 100 columns | *open* | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
+| Not if a full block of the LU has more than 100 columns | | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
 | Not with sensitivities or `record=True` | | lanes have no columns and no tape |
 ## 31 December 2026: Jacobians backwards on all cores
 
@@ -220,8 +237,8 @@ Trials on an M1 Pro with 8 threads, for diffusion with a conductivity in each ce
 | Decision | | Why |
 |---|---|---|
 | `jax.jacrev` goes back for all numbers of the result at once, on all cores. Before, one after another | | 20 numbers by 300 parameters take 10.5 ms instead of 35, and 100 numbers 43 instead of 162, with the same bits |
-| `bde_model_back` may get a recorded solve several times, each with its own weights | *open* | no new function and no new argument. Each thread has its own copy of what changes on the way back, and all read the same steps |
-| The ways back do not share their factors | *open* | going back with all weights at once took only 1.2 to 1.3 times less on models of 100 to 400 states, for about 30 more lines |
+| `bde_model_back` may get a recorded solve several times, each with its own weights | | no new function and no new argument. Each thread has its own copy of what changes on the way back, and all read the same steps |
+| The ways back do not share their factors | | going back with all weights at once took only 1.2 to 1.3 times less on models of 100 to 400 states, for about 30 more lines |
 
 ## 31 December 2026: directions in JAX
 
@@ -230,19 +247,19 @@ Trials on an M1 Pro with BDF at 1e-6, for diffusion with a conductivity in each 
 | Decision | | Why |
 |---|---|---|
 | If more than 30 numbers move, `jax.jvp` solves for one sensitivity along its direction, and `jacfwd` for one for each number that it is by. Before, each number that moves had its own | | for 500 conductivities, `jvp` takes 8.7 ms instead of 685, and `jacfwd` by five numbers that make them 17 instead of 686 |
-| The times and amounts of doses keep one sensitivity for each number | *open* | the library has no direction for them, and they are few |
-| The absolute tolerance of a direction is that of the parameter in it that changes fastest for its size. It was the sum over all of them. This also holds for `Solution.forward` and `Simulator.forward` | *open* | with the sum, the tolerance grows with the number of parameters: the error was 2.0e-5 for 1,000 of them, and is 3.0e-7 now. That takes up to twice as many steps. A direction of one parameter stays as it was |
-| `FEW` stays 30, for `jvp` and `grad` | *open* | the best limit depends on the model: more than 30 numbers with 4 states, 10 to 20 with 40 states, and about 5 with 300. One other number would only move the loss |
+| The times and amounts of doses keep one sensitivity for each number | | the library has no direction for them, and they are few |
+| The absolute tolerance of a direction is that of the parameter in it that changes fastest for its size. It was the sum over all of them. This also holds for `Solution.forward` and `Simulator.forward` | | with the sum, the tolerance grows with the number of parameters: the error was 2.0e-5 for 1,000 of them, and is 3.0e-7 now. That takes up to twice as many steps. A direction of one parameter stays as it was |
+| `FEW` stays 30, for `jvp` and `grad` | | the best limit depends on the model: more than 30 numbers with 4 states, 10 to 20 with 40 states, and about 5 with 300. One other number would only move the loss |
 ## 31 December 2026: a Jacobian with few solves uses more cores
 
 Trials on an M1 Pro with `BDF(rtol=1e-6)`.
 
 | Decision | | Why |
 |---|---|---|
-| For `Simulator.jacobian`, fewer than five solves with 41 columns or more are made several times, each with a part of the columns. There are at most eight solves in all | *open* | one experiment kept one core busy: 100 states with 200 unknowns take 30 instead of 118 ms on eight threads |
+| For `Simulator.jacobian`, fewer than five solves with 41 columns or more are made several times, each with a part of the columns. There are at most eight solves in all | | one experiment kept one core busy: 100 states with 200 unknowns take 30 instead of 118 ms on eight threads |
 | How many parts there are follows from the problem, not from the number of cores | | a fit gives the same digits everywhere. On one thread, 97 trials with 16 to 356 states took between 15 % less time and 7 % more |
-| Explicit methods, and models with fewer than 16 states, keep one solve for each experiment | *open* | there the state costs as much as many columns. In parts, one thread took up to 2.4 times as long with Tsit5, and up to 1.4 times with Rodas5P on 3 states |
-| A part has at least 24 columns, and is split only where nearly all parts are full, in blocks of eight | *open* | with parts of 16, one thread takes up to 17 % longer. With parts that are not full, up to 37 %: 50 columns stay together for this reason |
+| Explicit methods, and models with fewer than 16 states, keep one solve for each experiment | | there the state costs as much as many columns. In parts, one thread took up to 2.4 times as long with Tsit5, and up to 1.4 times with Rodas5P on 3 states |
+| A part has at least 24 columns, and is split only where nearly all parts are full, in blocks of eight | | with parts of 16, one thread takes up to 17 % longer. With parts that are not full, up to 37 %: 50 columns stay together for this reason |
 | The values are the mean over the parts | | each part has steps and values of its own. In 391 random Jacobians the error of the mean was 1.03 times that of one solve with all columns in the median, and mostly a third of that of `values`. The values of the first part alone had 1.11 times the error, and more often three times |
 | A part chooses its steps for its own columns only | | so the error of the Jacobian was 1.16 times that of one solve in the median, up to 3 times in 95 % of them, and 11 times at most. 14 instead of 12 of the 391 were above the tolerance |
 
@@ -253,9 +270,9 @@ Trials on an M1 Pro with `rtol=1e-6`, on random reaction networks of 3 to 300 st
 | Decision | | Why |
 |---|---|---|
 | `Simulator(gradient=...)` can also be `"auto"` | | backward takes 35 instead of 131 ms on egfr with 62 unknowns, but one has to know from where on it pays |
-| The default stays `"forward"` | *open* | for `"auto"`: few users will find the option, and all our fits reached the same optimum with it. Against: the gradient is less exact at the same tolerance, sometimes by far. With diffusion through 100 cells and early data its error was 1.5e-3 instead of 2.4e-7, at `rtol=1e-6` |
-| It goes backward if a solve needs more than 16 columns of sensitivities | *open* | with BDF, backward takes as long as forward at 8 to 18 columns. At 20 columns it was faster on all models that have so many, by 1.1 to 2.4 times. Small fits, such as that of Boehm, stay as they were |
-| More than 48 with an explicit method | *open* | a recorded solve takes shorter steps there. With 3 states both ways take as long at about 48 columns, with 100 states already at 10 |
+| The default stays `"forward"`. Replaced: it is `"auto"` since 1 January | | for `"auto"`: few users will find the option, and all our fits reached the same optimum with it. Against: the gradient is less exact at the same tolerance, sometimes by far. With diffusion through 100 cells and early data its error was 1.5e-3 instead of 2.4e-7, at `rtol=1e-6` |
+| It goes backward if a solve needs more than 16 columns of sensitivities | | with BDF, backward takes as long as forward at 8 to 18 columns. At 20 columns it was faster on all models that have so many, by 1.1 to 2.4 times. Small fits, such as that of Boehm, stay as they were |
+| More than 48 with an explicit method | | a recorded solve takes shorter steps there. With 3 states both ways take as long at about 48 columns, with 100 states already at 10 |
 | The rule counts columns, and not cores or seconds | | a fit gives the same digits everywhere. Only the room for the steps depends on the computer |
 | Where there is no way back, `"auto"` goes forward by itself. A solve that failed for another reason is not tried again | | it would mostly fail again, and take longer |
 | The tolerance of a recorded solve stays the same | *open* | a recorded solve does not control the errors of the derivatives. A tolerance 100 times smaller took 1.4 times as long on the diffusion model and made the error 60 times smaller, but still 100 times that of forward |
@@ -272,7 +289,7 @@ Before, egfr took 128 ms: 47 % solved columns, 17 % multiplied them by `J`, 12 %
 | `J` times the columns goes by rows | | alone: 118 and 108 ms. Each row is summed up in registers, and written once |
 | The differences of BDF move on 256 numbers at a time | | alone: 123 and 108 ms. All columns together do not fit into the first cache |
 | The correction of a column is copied out first, then added and measured | | alone: 126 and 112 ms. The sum of squares waited for one addition after the other. All four together: 94 and 84 ms |
-| No factors in single precision | *open* | alone they give 97 and 96 ms, and with the rest about 83 and 82. But that takes a second solver, and care with the range: states near 1e-50 gave wrong columns until each column was scaled |
+| No factors in single precision | | alone they give 97 and 96 ms, and with the rest about 83 and 82. But that takes a second solver, and care with the range: states near 1e-50 gave wrong columns until each column was scaled |
 | The change of the step size in the differences, and the prediction, stay as they were | | going through the columns in parts gave at most 1 % there |
 | Columns that are zero are solved too | | with 200 parameters 1 % of the numbers are zero, in egfr none. Only the network with 50 parameters has many, 61 % |
 
@@ -294,7 +311,7 @@ Rust's default for x86-64 has no instruction for a multiply-add, so each one was
 | Not `native` | | 14 solves were 0.89 to 1.08 times as fast with it, on an AMD EPYC 7763, an EPYC 9V45 and an Intel Xeon 8573C. With vectors of eight numbers allowed (AVX-512), 11 of them were 0.84 to 1.08 times as fast. And a wheel in a cache or an image would run on few other computers |
 | `RUSTFLAGS`, if set, is used as it is | | for anybody who needs something else |
 | `import diffeqrust` is an error on a processor without these instructions | | otherwise the first solve would end Python without a word |
-| No choice while it runs, with the code for both | *open* | every loop would exist twice, and nobody ships wheels yet |
+| No choice while it runs, with the code for both | | every loop would exist twice, and nobody ships wheels yet |
 
 ## 1 January 2027: many names
 
@@ -348,7 +365,7 @@ Trials on an M1 Pro, median of 10 solves. The model has 2,000 states and 1,000 c
 | Decision | | Why |
 |---|---|---|
 | Event functions that read different states share a call when a step is searched, each at its own point. The groups are made as for Jacobians by differences | | each look was a state of 2,000 numbers and a call of all functions, for one value. Tsit5 takes 9.1 instead of 61 ms, BDF 25 instead of 79. The events are the same to the last bit, which a random trial tests |
-| `Problem::event_reads` says what each function reads, and `bde_model_event_reads` in the C interface. Nobody has to give it | *open* | the solver cannot find it out: a state may count only for some values |
+| `Problem::event_reads` says what each function reads, and `bde_model_event_reads` in the C interface. Nobody has to give it | | the solver cannot find it out: a state may count only for some values |
 | Python finds what a condition reads by the places in the one array that the compiled conditions get. What does not fit the model is not used | | a condition has no other way to see a state or the time. The names of the user's states were not enough: a switch can read an integral of `outputs`, which is a state that the user does not see. Flags of other switches and parameters stay the same in a step |
 | Functions that clearly stay on one side, without a dip, are left out first: `is_plain` | | with the groups alone it takes 14 ms, and BDF gets 10 % slower with 100 conditions on 200 states. With this alone it takes 63 ms |
 | No rule that leaves out dips which look too far from zero | | it could miss an event |
@@ -360,11 +377,11 @@ Trials on an M1 Pro, one thread, at equal error. Work is counted in instructions
 
 | Decision | | Why |
 |---|---|---|
-| `BDF(max_order=...)` is a whole number from 1 to 6. In Rust it is `Options.max_order`, and `bdf` has no argument for it any more | *open* | the name stands next to `max_step` and `max_steps` |
+| `BDF(max_order=...)` is a whole number from 1 to 6. In Rust it is `Options.max_order`, and `bdf` has no argument for it any more | | the name stands next to `max_step` and `max_steps` |
 | The default stays 5 | *open* | at 1e-9 order 6 takes 0.88 of the work in the mean of 16 models, but at 1e-6 0.97, where ten of them gain at most 1 %. `bcr` takes as long as with order 5, within 3 %. Of 20 stiff models that oscillate, six need 8 to 18 % more steps at one of the two tolerances |
-| After a failed step of order 6, BDF goes to order 5 and waits 100 steps, then 200, then 400, and the step becomes at most half as long | *open* | order 6 is stable only close to the negative axis. Without the wait, some models that oscillate take twice the steps. With a first wait of 30 steps and no limit on the step, one of the 16 models needs 7 % more work than with order 5, and with this rule at most 3 % |
-| No stricter way up to order 6 | *open* | a gain of 1.6 instead of 1.4, with waits that grow four times each, helps the models that oscillate (at most 11 % more steps), but one of the 16 then needs 6 % more work at 1e-6, and `lorenz96` gains nothing there |
-| No other constant in order 5 (`KAPPA[5] = -0.04`) | *open* | 0.93 of the work in the mean of nine small models at 1e-9, but `akzo` needs 11 % more at 1e-6 |
+| After a failed step of order 6, BDF goes to order 5 and waits 100 steps, then 200, then 400, and the step becomes at most half as long | | order 6 is stable only close to the negative axis. Without the wait, some models that oscillate take twice the steps. With a first wait of 30 steps and no limit on the step, one of the 16 models needs 7 % more work than with order 5, and with this rule at most 3 % |
+| No stricter way up to order 6 | | a gain of 1.6 instead of 1.4, with waits that grow four times each, helps the models that oscillate (at most 11 % more steps), but one of the 16 then needs 6 % more work at 1e-6, and `lorenz96` gains nothing there |
+| No other constant in order 5 (`KAPPA[5] = -0.04`) | | 0.93 of the work in the mean of nine small models at 1e-9, but `akzo` needs 11 % more at 1e-6 |
 
 ## 1 January 2027: many events in one step
 
@@ -383,10 +400,10 @@ Trials on an M1 Pro, one thread. The reasons are in [gmres.md](gmres.md).
 
 | Decision | | Why |
 |---|---|---|
-| BDF makes no Jacobian where an `f` is cheaper than a product by it: products by differences | *open* | coagulation, with 500 states that all act on all, takes 34 instead of 95 ms at 1e-9, with an error of 1.7e-8 instead of 2.0e-8. Grids gain 9 to 23 %, and egfr, a reaction network, 42 % |
-| `Problem::work` says how many operations one `f` takes. Nobody has to give it | *open* | the costs of `f` are not known otherwise, and measuring them by the clock would give other digits in each solve. Only models with loops give it: the steps on their tape |
+| BDF makes no Jacobian where an `f` is cheaper than a product by it: products by differences | | coagulation, with 500 states that all act on all, takes 34 instead of 95 ms at 1e-9, with an error of 1.7e-8 instead of 2.0e-8. Grids gain 9 to 23 %, and egfr, a reaction network, 42 % |
+| `Problem::work` says how many operations one `f` takes. Nobody has to give it | | the costs of `f` are not known otherwise, and measuring them by the clock would give other digits in each solve. Only models with loops give it: the steps on their tape |
 | A rough count is enough: 5 for a division, 15 for an `exp`, 0.15 ns for each. Differences are taken below 0.8 of the cost of a product by the Jacobian | | the estimate is right within a factor of about 2, and near the limit both ways take about as long. It picked the faster one on all eight models where both were tried |
-| Full matrices get GMRES from 40 states on, sparse ones still from 100 | *open* | with 50 states it takes 0.55 to 0.85 of the time of LU, with 30 up to a fifth less, with 20 or fewer nothing changes |
+| Full matrices get GMRES from 40 states on, sparse ones still from 100 | | with 50 states it takes 0.55 to 0.85 of the time of LU, with 30 up to a fifth less, with 20 or fewer nothing changes |
 | A full Jacobian is multiplied without indices, and kept for 30 steps as with LU | | 86 to about 36 us for a product with 500 states. So it never makes more Jacobians than LU, whatever they cost |
 | A full matrix goes straight into the library for full matrices | | the order of elimination and its copies took 0.4 ms for each factorisation of 500 states, now 0.2. Rodas5P takes 13 % less, Kvaerno5 5 % |
 
@@ -406,11 +423,11 @@ Trials on an M1 Pro, one thread. Work is counted in instructions of the processo
 
 | Decision | | Why |
 |---|---|---|
-| All ESDIRK methods choose the next step size by Gustafsson's rule, as Radau5 does, no longer by a PI rule | *open* | in the mean of ten models 0.83 of the work at equal error at 1e-6, and 0.80 at 1e-9: [error-control.md](error-control.md#the-next-step-size). The old rule let a step grow only if its error was below 0.008 of the allowed one |
-| Its safety factor is 0.7, not the usual 0.9 | *open* | the work at equal error is the same, and at 1e-6 and 1e-9 a tolerance goes on to mean the same. With 0.9 the errors would be about twice as large |
+| All ESDIRK methods choose the next step size by Gustafsson's rule, as Radau5 does, no longer by a PI rule | | in the mean of ten models 0.83 of the work at equal error at 1e-6, and 0.80 at 1e-9: [error-control.md](error-control.md#the-next-step-size). The old rule let a step grow only if its error was below 0.008 of the allowed one |
+| Its safety factor is 0.7, not the usual 0.9 | | the work at equal error is the same, and at 1e-6 and 1e-9 a tolerance goes on to mean the same. With 0.9 the errors would be about twice as large |
 | A step still grows by up to 8 times | | a limit of 3, 2 or 1.5 makes the errors at 1e-3 smaller, but takes 3 to 12 % more work at equal error there |
 | Rosenbrock methods keep the PI rule | | with Gustafsson's rule they need 1.02 to 1.07 times the work at equal error |
-| Explicit methods keep the PI rule | *open* | 0.95 to 0.98 of the work, too little to change all results |
+| Explicit methods keep the PI rule | | 0.95 to 0.98 of the work, too little to change all results |
 | BDF keeps its factors for up to 30 steps, and changes the step size for a gain of 1.5 | | 60 and 120 steps, gains of 1.3 and 1.2, and three pairs of them: the means go from 0.98 to 1.05, and with each of them some model needs 10 % more or worse |
 | BDF and Radau5 have loops of their own for up to 8 states too, by `for_size!` | | BDF takes 5 to 13 % fewer instructions there, Radau5 2 to 3 %, for the same steps |
 | `Track::defect` gets the exact slope of the polynomial from each method, and no longer estimates it from four states | | less work: with it, BDF takes 1 to 5 % fewer instructions on larger models too. The estimate was not exact for BDF of order 5 and for Rodas6P, so their steps change a little, by up to 2 % |
@@ -441,7 +458,7 @@ Times of `Model.from_c` with Tsit5 at 1e-6, on an AMD EPYC 7763, a machine of Gi
 | C models are compiled with `-fno-math-errno` | | on Linux, clang otherwise keeps each call in its place, as it may set `errno`. On a Mac this is the default. The results have the same bits. Four other models and all models with gcc take as long as before |
 | `-lm` comes behind the source | | before it, the linker left the library out, and `CC="gcc -ffast-math"` ended in "undefined symbol" |
 | Not `-ffast-math` by default | | it changes the results, and who wants it has `CC` |
-| No threads that stay between two calls | *open* | 1.4 times as fast for 8 solves that take 0.2 ms together, 1.1 times for a small fit, and nothing for more. A process after `fork` would wait for threads that it does not have |
+| No threads that stay between two calls | | 1.4 times as fast for 8 solves that take 0.2 ms together, 1.1 times for a small fit, and nothing for more. A process after `fork` would wait for threads that it does not have |
 | No other allocator, no huge pages | | jemalloc, mimalloc and other limits of glibc gain at most 1.15 times, huge pages nothing |
 | Written-out code stays at LLVM's level 0 on x86-64 too | | levels 1 and 2 take 4 to 14 times as long to compile, for the same speed |
 
@@ -451,9 +468,9 @@ Trials on an M1 Pro, one thread. No public name is new. What was measured: [loop
 
 | Decision | | Why |
 |---|---|---|
-| With `compile="auto"`, large models that read here and there, such as networks, get code with every pass written out. This replaces two rows below, on `compile="auto"` for explicit methods | *open* | egfr with Tsit5: 3.4 ms instead of 15.6, ready as soon as before |
-| The rule looks at the places that the loops read: more than half of the passes need a table | *open* | grids and full matrices keep their loops, and no model is known by its name |
-| Above 60,000 terms a function keeps its loops: `MOST` in `written.py`. That is the Jacobian of bcr, but not its `f` | *open* | the limit for being ready later was 0.5 s. bcr takes 0.4 s more. Written out, its Jacobian would take 30 us instead of 80, but another second to prepare |
+| With `compile="auto"`, large models that read here and there, such as networks, get code with every pass written out. This replaces two rows below, on `compile="auto"` for explicit methods | | egfr with Tsit5: 3.4 ms instead of 15.6, ready as soon as before |
+| The rule looks at the places that the loops read: more than half of the passes need a table | | grids and full matrices keep their loops, and no model is known by its name |
+| Above 60,000 terms a function keeps its loops: `MOST` in `written.py`. That is the Jacobian of bcr, but not its `f` | | the limit for being ready later was 0.5 s. bcr takes 0.4 s more. Written out, its Jacobian would take 30 us instead of 80, but another second to prepare |
 | We write LLVM's language ourselves, and LLVM translates it at level 0 | | level 1 takes fifty times as long for the same speed |
 | Terms that always come together are added up first, only in such models | | a third fewer terms in bcr. The last digits change, as the sums have another order |
 
@@ -463,11 +480,11 @@ Trials on an M1 Pro, one thread.
 
 | Decision | | Why |
 |---|---|---|
-| A model may let the solver write the state where it reads it: `Problem::rhs_of`. Nobody has to give it | *open* | one copy less for each stage: 3 to 4 % of Tsit5, for 1,000 states as for 5 |
+| A model may let the solver write the state where it reads it: `Problem::rhs_of`. Nobody has to give it | | one copy less for each stage: 3 to 4 % of Tsit5, for 1,000 states as for 5 |
 | Models with up to 8 states get code of their own size, chosen in `for_size!` | | Kvaerno5 on 5 states takes half the time. The formulas are written once |
 | `compile="auto"` stays as it is for explicit methods | *open* | the right side alone, fully optimised, made a solve faster for one of four large models, egfr, and that takes 2.4 s to prepare |
 | If that should change: the place is `Model._handle`, which knows the method. It would give explicit methods a handle of their own, with another function for `f`. `ways.py` would say when: a network, with sums of many different lengths, and up to about 50,000 steps written out | *open* | the model cannot know the method when it is made, and the first solve would wait for the compiler. Until then: `compile="optimized"` |
-| The error estimate of the ESDIRK methods stays. Julia's takes a third of the steps on drug, as it lacks a factor `1 / (h gamma)` | *open* | without that factor, the steps depend on the unit of time |
+| The error estimate of the ESDIRK methods stays. Julia's takes a third of the steps on drug, as it lacks a factor `1 / (h gamma)` | | without that factor, the steps depend on the unit of time |
 
 ## 31 December 2026: GMRES for BDF
 
@@ -477,7 +494,7 @@ Trials on an M1 Pro, one thread.
 | `accelerate=False` turns Apple's library off, for all implicit methods | | it was `linear="own"`, and nobody could guess what that meant |
 | `r.stats["condition_changes"]` counts how often a condition in the model changed side | | it was `switches`, which could also mean events, or a change of the method |
 | The default is `"auto"`, so models of 100 states and more now often go without factors | *open* | faster on most of the models, and slower on none: [gmres.md](gmres.md) |
-| `r.stats["products"]` counts the products by the Jacobian, `Report.products` in Rust | *open* | shows whether GMRES was used |
+| `r.stats["products"]` counts the products by the Jacobian, `Report.products` in Rust | | shows whether GMRES was used |
 | The rule counts operations, not seconds | | the same solve gives the same digits every time |
 | No preconditioner | | GMRES with ILU(0) lost to the better of plain GMRES and LU on every model, or gained at most 4 %; blocks of the diagonal saved at most 8 % of the products |
 | Products by the sparse Jacobian, not by differences | | exact, and as fast or faster on five of six models. On `cahn_hilliard` differences were about 15 % faster. Changed since: see full matrices |
@@ -487,7 +504,7 @@ Trials on an M1 Pro, one thread.
 
 | Decision | | Why |
 |---|---|---|
-| Long loops of the equations, outputs and events have `exp`, `log`, `sin`, `cos` and `tanh` as our own arithmetic, `python/diffeqrust/lanes.py` | *open* | a call of the system's function keeps a loop from doing two or more passes at once. Numbers in the pull request |
+| Long loops of the equations, outputs and events have `exp`, `log`, `sin`, `cos` and `tanh` as our own arithmetic, `python/diffeqrust/lanes.py` | | a call of the system's function keeps a loop from doing two or more passes at once. Numbers in the pull request |
 | No library for it, such as SLEEF or Apple's Accelerate | | the code must stay free of addresses to be saved on disk, and a model then needs no other library. A call for two numbers also gains less than steps that LLVM can mix with the rest of the loop |
 | A rare argument sends the whole function of the model to the system's functions, not its own lane | | the loop stays without a branch. The equations have no memory, so they can be worked out twice |
 | Derivatives keep the system's functions | | the Jacobian of a grid took 27 ms longer to compile, and solves gained little from it |
@@ -499,7 +516,7 @@ Trials on an M1 Pro, one thread.
 
 | Decision | | Why |
 |---|---|---|
-| The sums of a convolution are added up 32 at a time, `python/diffeqrust/neighbours.py` | *open* | coagulation with 500 sizes takes 8.7 ms with BDF instead of 15.0, with the same steps and errors. Numbers in [loops.md](loops.md) |
+| The sums of a convolution are added up 32 at a time, `python/diffeqrust/neighbours.py` | | coagulation with 500 sizes takes 8.7 ms with BDF instead of 15.0, with the same steps and errors. Numbers in [loops.md](loops.md) |
 | 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
 | Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
 | The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |

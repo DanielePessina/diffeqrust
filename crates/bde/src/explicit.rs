@@ -12,16 +12,11 @@ pub(crate) fn explicit_table<M: Tableau>() -> Table {
     let mut table = Table {
         kind: Kind::Dirk,
         stages,
-        gamma: 0.0,
         a: vec![0.0; stages * stages],
         middle: (0..stages).map(M::middle).collect(),
         at: (0..stages).map(M::c).collect(),
-        first: 0,
         last: stages - 1,
-        b: vec![],
-        c: vec![],
-        d: vec![],
-        dense: vec![],
+        ..Table::default()
     };
     for i in 0..stages {
         for j in 0..i {
@@ -59,7 +54,7 @@ impl Sens {
         // The error, estimated as that of the state.
         let e: Vec<f64> = (0..table.stages).map(|j| h * M::e(j)).collect();
         sum_up(&mut x.corr, &x.zero, &x.k, &e);
-        Some(worst(&x.corr, &per[n..], n))
+        Some(worst(&x.corr, per, n))
     }
 }
 
@@ -84,9 +79,6 @@ impl Fastest {
     /// Multiplies by `jac` `rounds` times. The rate is the mean growth.
     pub(crate) fn follow(&mut self, model: &Pattern, jac: &[f64], rounds: usize) {
         self.rate = 0.0;
-        if model.rows.is_empty() {
-            return;
-        }
         // A little of every direction, as another one may be the fastest now.
         for (i, v) in self.v.iter_mut().enumerate() {
             *v += 1e-3 * ((i + 1) as f64).sin();
@@ -116,29 +108,19 @@ impl Fastest {
     }
 }
 
-pub(crate) fn length(x: &[f64]) -> f64 {
-    x.iter().map(|v| v * v).sum::<f64>().sqrt()
-}
-
 /// Integrates `y` in place from `t0` to `t1`, in either direction, with a method that estimates its error. If `y` has columns for
 /// sensitivities behind the state, they are solved too.
 pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
     let n = w.linear.n;
     let all = y.len();
-    let mut r = Report::new(Status::Success, t0);
     // Refuse bad input, and what these methods cannot do.
-    if n == 0 || !valid(o, n) || !t0.is_finite() || !t1.is_finite() || !all_finite(y) {
-        r.status = Status::BadInput;
-    }
-    if M::embedded_order() == 0 || !M::fsal() {
-        r.status = Status::NoErrorEstimate;
+    if !valid(o, n, y, t0, t1) {
+        return Report::new(Status::BadInput, t0);
     }
     if !w.linear.mass.is_empty() {
-        r.status = Status::NotForDaes;
+        return Report::new(Status::NotForDaes, t0);
     }
-    if r.status != Status::Success {
-        return r;
-    }
+    let mut r = Report::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape.
     let tape = save.tape.on;
     let mut sens = match Sens::ready(p, &w.linear, &save.tape, all, 1.0) {
@@ -147,14 +129,10 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
     };
     // Room for the state and the stages, direction of time, and what watches events and saved times.
     let s = M::stages();
-    w.fit(all);
-    if w.k.len() < s * n {
-        w.k = vec![0.0; s * n];
-    }
-    let mut columns = Columns::new(if all > n { s } else { 0 }, all - n);
+    w.fit(all, s * n);
+    let mut columns = Columns::new(s, all - n);
     let dir = if t1 >= t0 { 1.0 } else { -1.0 };
-    let mut track = Track::new(p, t0, y);
-    track.speeds = Speeds::new(false, t1 - t0, o);
+    let mut track = Track::new(p, t0, y, Speeds::new(false, t1 - t0, o));
     track.speeds.along = sens.along.clone();
     save.tape.clear(p, &w.linear, t0, o.rtol);
     let table = explicit_table::<M>();
@@ -172,32 +150,25 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
     let h_max = if o.h_max > 0.0 { o.h_max.min(span) } else { span };
     let before = w.linear.jacobians;
     let mut fastest = Fastest { v: vec![0.0; n], next: vec![0.0; n], rate: 0.0 };
-    // One over the error allowed in each number of the columns; that of the states is not used.
-    let mut per = vec![0.0; all];
+    // One over the error allowed in each number of the columns.
+    let mut per = vec![0.0; all - n];
 
-    // Constants of the step size control, a PI controller.
-    let q = (M::embedded_order() + 1) as f64;
-    let beta = 0.4 / q;
-    let alpha = 1.0 / q - 0.75 * beta;
-    let mut err_prev = 1e-4f64;
+    let mut control = Control::new(M::embedded_order());
     // Where the solve stands: time and step size.
     let mut t = t0;
     let mut h = 0.0f64;
     let mut restart = true;
-    let mut rejected = false;
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     r.status = Status::MaxSteps;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
         // Go to the next stop, such as a dose, or to the end.
-        let stop = p.next_stop(t);
-        let goal = if dir * (stop - t1) < 0.0 && dir * (stop - t) > 0.0 { stop } else { t1 };
-        let left = (goal - t).abs();
+        let (goal, left) = next_goal(p, t, t1, dir);
         // Start afresh: at the beginning, and after an event or a stop.
         if restart {
             restart = false;
-            err_prev = 1e-4;
+            control.forget();
             // The slope here.
             p.rhs(t, &y[..n], &mut w.k[..n]);
             r.evals += 1;
@@ -241,14 +212,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
             h = h.min(CALM / fastest.rate);
         }
         // Do not step past the goal, and avoid a tiny last step.
-        let last = h >= left * (1.0 - 1e-9);
-        let step = if last {
-            left
-        } else if h > 0.5 * left && h < left {
-            0.5 * left
-        } else {
-            h
-        };
+        let (step, last) = fit_step(h, left);
         // Give up if the step is lost in the rounding of t.
         if !last && step <= least_step(t) {
             r.status = trouble;
@@ -259,6 +223,10 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         attempt::<M>(p, t, signed, &y[..n], &mut w.k, &mut w.y1[..n], &mut w.r);
         r.evals += s - 1;
         let mut err = error_norm::<M>(step, &y[..n], &w.y1[..n], &w.r, &w.k, o);
+        // An infinite state would allow an infinite error.
+        if !all_finite(&w.y1[..n]) {
+            err = f64::NAN;
+        }
         let t_new = if last { goal } else { t + signed };
         // Where a state inside the step is needed, that has to be good enough too.
         let inside = |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out);
@@ -271,7 +239,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         }
         // Now the columns, whose error counts too.
         if err <= 1.0 && sens.m > 0 {
-            sens.allowed(&y[n..], o, &mut per[n..]);
+            sens.allowed(&y[n..], o, &mut per);
             let Some(more) = sens.explicit_step::<M, P>(&mut columns, &table, w, p, t, signed, y, &per) else {
                 r.status = Status::NoSensitivities;
                 break;
@@ -281,8 +249,7 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
         // Too large an error: try again with a shorter step.
         if err > 1.0 || err.is_nan() {
             r.rejected += 1;
-            rejected = true;
-            h = step * if err.is_finite() { (0.9 * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            h = step * control.shrink(err);
             trouble = why_failed(false, err.is_finite());
             continue;
         }
@@ -304,45 +271,18 @@ pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f
             save.tape.drop_step();
         }
         t = at;
-        r.t = t;
-        // After an event: end the solve, or start afresh from there.
-        if after != After::Go {
-            r.events += track.count;
-            restart = true;
-        }
-        if after == After::Stop {
-            r.status = Status::Stopped;
-            break;
-        }
-        // At a stop, such as a dose, the model may change the state.
-        if t == goal && goal != t1 {
-            track.stop(p, save, t, y);
-            restart = true;
-        }
-        // The end is reached.
-        if t == t1 {
-            r.status = Status::Success;
+        // An event, a stop or the end may be there.
+        if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
         // The last stage is the new state, so its slope starts the next step.
         w.k.copy_within((s - 1) * n..s * n, 0);
         columns.next();
         // Choose the next step size from this error and the last one.
-        let e = err.max(1e-10);
-        let mut grow = (0.9 * e.powf(-alpha) * err_prev.powf(beta)).clamp(0.2, 10.0);
-        if rejected {
-            grow = grow.min(1.0);
-        }
-        h = (step * grow).min(h_max);
-        err_prev = e.max(1e-4);
-        rejected = false;
+        h = (step * control.grow(err, 10.0)).min(h_max);
         trouble = Status::StepTooSmall;
     }
-    // The solve is over. Only now it is known whether the derivatives were lost on the way.
-    r.status = sens.finish(p, &mut w.linear, &mut save.tape, r.status, restart, &mut track, t, y);
-    if restart {
-        track.save_after(save, t, y, o);
-    }
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, dir * span, y, o);
     r.jacobians = w.linear.jacobians - before;
     r
 }

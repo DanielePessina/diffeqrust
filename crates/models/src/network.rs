@@ -44,7 +44,7 @@ fn part<'a>(text: &'a str, name: &str) -> Result<Vec<Vec<&'a str>>, Bad> {
 fn numbers(list: &str) -> Result<Vec<usize>, Bad> {
     let mut v = vec![];
     for w in list.split(',') {
-        let i: usize = w.parse().map_err(|_| Bad::part("reactions"))?;
+        let i: usize = w.parse().ok().ok_or_else(|| Bad::part("reactions"))?;
         if i > 0 {
             v.push(i - 1);
         }
