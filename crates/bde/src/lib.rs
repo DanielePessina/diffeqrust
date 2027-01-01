@@ -8,6 +8,7 @@ mod choose;
 mod derivatives;
 mod linear;
 mod methods;
+mod options;
 mod problem;
 mod solve;
 mod stepping;
@@ -22,8 +23,8 @@ pub use choose::{Method, integrate};
 pub use derivatives::tape::Tape;
 pub use linear::turns::LinearSolver;
 pub use methods::rosenbrock::Stiff;
+pub use options::{Options, Report, Status};
 pub use problem::{Crossing, Pattern, Problem};
-pub use solve::{Options, Report, Status};
 pub use stepping::track::Saves;
 
 // One method, chosen when the program is compiled.
@@ -42,6 +43,7 @@ pub(crate) use derivatives::{along::*, dirk_sens::*, radau_sens::*, rosenbrock_s
 pub(crate) use linear::{gmres::*, systems::*, turns::*};
 pub(crate) use lu::F64x4;
 pub(crate) use methods::{bdf::*, dirk::*, lanes::*, rosenbrock::*};
+pub(crate) use options::*;
 pub(crate) use solve::*;
-pub(crate) use stepping::{events::*, start::*, track::*};
+pub(crate) use stepping::{events::*, size::*, start::*, track::*};
 pub(crate) use vector::*;

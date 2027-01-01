@@ -160,3 +160,7 @@ pub(crate) fn scaled_norm(x: &[f64], a: &[f64], b: &[f64], o: Options<'_>) -> f6
 pub(crate) fn copy(to: &mut [f64], from: &[f64]) {
     to[..from.len()].copy_from_slice(from);
 }
+
+pub(crate) fn all_finite(xs: &[f64]) -> bool {
+    xs.iter().all(|x| x.is_finite())
+}

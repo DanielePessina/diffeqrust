@@ -152,3 +152,21 @@ pub(crate) fn first_size(slope: &[f64], y: &[f64], t: f64, span: f64, o: Options
     let most = (1e-3 * span).max(4.0 * least_step(t)).min(span);
     if h.is_finite() { h.min(most) } else { most }
 }
+
+/// What every loop has first: the derivatives that are asked for, see `Sens::ready`, and what watches events and saved times. The tape is empty then.
+pub(crate) fn ready<P: Problem>(
+    p: &mut P,
+    w: &Stiff,
+    save: &mut Saves,
+    y: &[f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    enough: f64,
+) -> Result<(Sens, Track), Status> {
+    let sens = Sens::ready(p, &w.linear, &save.tape, y.len(), enough)?;
+    let mut track = Track::new(p, t0, y, Speeds::new(!w.linear.mass.is_empty(), t1 - t0, o));
+    track.speeds.along = sens.along.clone();
+    save.tape.clear(p, &w.linear, t0, o.rtol);
+    Ok((sens, track))
+}
