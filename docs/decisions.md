@@ -9,7 +9,7 @@ Trials on an M1 Pro with 8 threads and BDF at 1e-6, for diffusion with a conduct
 | Decision | | Why |
 |---|---|---|
 | `torch.func.jacrev` works, and goes back for all numbers of the result at once, on all cores. Before, it was an error, and `torch.autograd.functional.jacobian` went back for one after another | | 20 numbers by 300 parameters take 13 ms instead of 49 for diffusion, and 37 instead of 179 for the network, with the same bits |
-| The way back is an operation of its own for PyTorch, `_Back`, with a rule for `vmap` | | this is how `jacrev` hands over all rows. It costs every gradient about 0.07 ms more, which is 9 % for 30 states |
+| The way back is an operation of its own for PyTorch, `_Back`, with a rule for `vmap` | | this is how `jacrev` hands over all rows. An ordinary `backward` calls the same function directly, without an operation, as that is 0.03 ms faster. PyTorch's newer form of `_Solve`, which `vmap` needs, still costs every gradient about 0.04 ms, 6 % for 30 states |
 | A second derivative is always an error | | `torch.autograd.functional.hessian` of a sum of states gave zeros |
 | `vectorize=True`, `jacfwd` and `vmap` of a solve stay errors | *open* | the first uses an older `vmap` of PyTorch that takes no rules. The others need more code, and nobody asked for them yet |
 

@@ -156,6 +156,14 @@ def test_all_rows_at_once_for_many_solves():
     assert torch.isfinite(by_k[..., [0, 2]]).all() and torch.isnan(by_k[..., 1]).all()
 
 
+def test_all_rows_at_once_inside_no_grad():
+    # PyTorch keeps no record of the way back then, as in an ordinary `backward`, but there are more axes.
+    f, ke = lambda ke: MODEL.to_torch().solve(AWAY, {"ke": ke}).y.blood, torch.tensor(0.3, dtype=torch.float64)
+    rows = torch.func.jacrev(f)(ke)
+    with torch.no_grad():
+        np.testing.assert_array_equal(torch.func.jacrev(f)(ke), rows)
+
+
 def test_a_second_derivative_is_an_error_and_not_zero():
     f = lambda ke: MODEL.to_torch().solve(AWAY, {"ke": ke}).y.blood.sum()
     twice = [lambda ke: torch.autograd.functional.hessian(f, ke), torch.func.grad(torch.func.grad(f)), torch.func.jacrev(torch.func.jacrev(f)),
