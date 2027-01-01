@@ -52,6 +52,17 @@ Trials on an M1 Pro, one thread. Work is counted in instructions of the processo
 | BDF and Radau5 have loops of their own for up to 8 states too, by `for_size!` | | BDF takes 5 to 13 % fewer instructions there, Radau5 2 to 3 %, for the same steps |
 | `Track::defect` gets the exact slope of the polynomial from each method, and no longer estimates it from four states | | less work: with it, BDF takes 1 to 5 % fewer instructions on larger models too. The estimate was not exact for BDF of order 5 and for Rodas6P, so their steps change a little, by up to 2 % |
 
+## 1 January 2027: small solves from Python
+
+Trials on an M1 Pro: two states, four saved times, best of 15,000 solves. The solver itself takes about 11 us of it with Tsit5.
+
+| Decision | | Why |
+|---|---|---|
+| What is the same in every solve is made once: the default `BDF()`, "no derivatives asked", and empty arrays | | a solve without a `solver` takes 50 instead of 89 us. Checking the default method took 5 of them |
+| Small steps without general NumPy functions: no `tile`, `diff` of a list, or `where` for one row, and plain Python numbers for the statistics of one solve | | each such call takes 0.5 to 5 us, whatever its size. With Tsit5 a solve takes 44 instead of 74 us, with outputs 56 instead of 92. 100,000 saved times take half as long too |
+| An array goes to the library by trying the quick way, and not by asking first whether it can | | 0.28 instead of 0.43 us for each of about 13 arrays. Arrays with gaps are refused as before |
+| No separate way for one solve, and no results that are made late | | one solve and many share all code, and nothing has to stay in memory for a result that somebody may read later |
+
 ## 31 December 2026: fast networks
 
 Trials on an M1 Pro, one thread. No public name is new. What was measured: [loops.md](loops.md#networks).

@@ -211,10 +211,13 @@ ONLY_ODES = (Rosenbrock23, *EXPLICIT)  # They cannot solve a model with a `balan
 ROSENBROCK = (Rosenbrock23, Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P)
 
 
+_USUAL = BDF()  # Made once, as its checks took a tenth of a small solve. Nobody can change it.
+
+
 def checked(solver):
     """`solver`, or the default one."""
     if solver is None:
-        return BDF()
+        return _USUAL
     if not isinstance(solver, Solver):
         raise TypeError(f"solver is an object such as BDF(rtol=1e-8), not {solver!r}")
     return solver

@@ -18,6 +18,7 @@ from .task import Directions, Task
 
 
 _NO_NUMBERS = np.empty(0, np.uint64)
+_NOTHING = np.empty(0)
 
 
 class _Raw(NamedTuple):
@@ -79,14 +80,15 @@ class _Columns:
         fewer = _Columns([0, *np.cumsum([starts[j + 1] - starts[j] for j in kept], dtype=int)], which[entries], weights[:, entries], self.along, self.states, self._events)
         return fewer, [*kept, *range(self._first_state, self.count)]
 
-    def for_solver(self, p, y0, schedules, spans):
-        """The arrays that the solver gets, for these parameters and first states, solves x numbers. The last one says how far
+    def for_solver(self, task, y0):
+        """The arrays that the solver gets, for these first states, solves x numbers. The last one says how far
         one can go along each column before something changes by about its own size. Its error is measured by that. For a
         first state, which is often zero, that is the largest number in the state. For an amount, it is the largest one of
         that event, and for a time the length of the solve. What is zero counts as 1."""
         starts, which, weights = self.arrays
         if not self.count:
-            return *self.arrays, np.empty((len(p), 0))
+            return *self.arrays, _NOTHING
+        p, spans = task.p, np.abs(task.t1 - task.t0)
         size = lambda values: np.where(values != 0, np.abs(values), 1.0)
         parts = np.abs(weights) / size(p[:, which.astype(np.int64)])
         steps = np.empty((len(p), self.count))
@@ -94,7 +96,7 @@ class _Columns:
             steps[:, j] = parts[:, a:b].sum(axis=1)
         steps[:, self._first_state:self._first_state + len(self.states)] = 1 / size(np.abs(y0).max(axis=1, initial=0.0))[:, None]
         for (name, what), own in self._planned.items():
-            for k, plan in enumerate(schedules[name]):
+            for k, plan in enumerate(task.schedules[name]):
                 steps[k, own.start:own.stop] = 1 / size(spans[k] if what == "time" else np.abs(plan[:, 1]).max(initial=0.0))
         return *self.arrays, 1 / size(steps)
 
@@ -117,6 +119,10 @@ class _Columns:
         """The same for the first state, by itself."""
         for i, s in enumerate(self.states):
             out[:, s, self._first_state + i] += 1.0
+
+
+# Nothing is asked. All solves without derivatives share it.
+_NO_COLUMNS = _Columns([0], [], np.empty((0, 0)))
 
 
 class Model:
@@ -281,7 +287,8 @@ class Model:
             raise ValueError(f"at_events is 'after' or 'before', not {at_events!r}")
         p, y0, named, schedules = self._inputs_of_all(many, parameters, start, schedule)
         at, t0 = _times(t, t0)
-        task = Task.of(np.tile(at, (len(p), 1)), np.full(len(p), t0), p, y0, np.tile(named, (len(p), 1)), schedules, checked(solver), at_events == "before")
+        rows = lambda row: row[None].repeat(len(p), axis=0)
+        task = Task(rows(at), np.full(len(p), t0), p, y0, rows(named), schedules, checked(solver), at_events == "before", np.full(len(p), at.size), at[-1:].repeat(len(p)))
         wanted = self._columns(sensitivities, len(p))
         if record and wanted.count:
             raise ValueError("ask for `sensitivities` or for `record`, not both: `backward` and `forward` of the result give derivatives too")
@@ -296,6 +303,8 @@ class Model:
         p = self._p_shape.over(parameters, self._usual)
         y0, named = self.shape.rows(start), self.shape.named(start)
         plans = [{} if schedule is None else schedule] if schedule is None or isinstance(schedule, dict) else list(schedule)
+        if len(p) == len(y0) == len(plans) == 1:
+            return p, y0, named, self._schedules(plans)
         sizes = {"parameters": len(p), "start": len(y0), "schedule": len(plans)}
         if not many:
             if wrong := [f"{name} has {size}" for name, size in sizes.items() if size != 1]:
@@ -315,20 +324,23 @@ class Model:
         t1, (count, times), n = task.t1, task.at.shape, first.shape[1]
         plans = self._plans(task, columns)
         y, saved = first.copy(), np.full((count, times, n), np.nan)
-        ends, counters, codes, numbers = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32), np.full(count * record, max(_core.room() // max(count, 1), 1), np.uint64)
+        ends, counters, codes = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32)
+        numbers = np.full(count, max(_core.room() // max(count, 1), 1), np.uint64) if record else _NO_NUMBERS
         derived = columns.count > 0 or record
         curved = derived and isinstance(task.solver, ROSENBROCK)
         a, handle, method = _core.arrays, self._handle(derived, curved), task.solver.code.encode()
-        sizes = columns.for_solver(task.p, first[:, :len(self._y)], task.schedules, np.abs(t1 - task.t0))
+        sizes = columns.for_solver(task, first[:, :len(self._y)])
         options = _core.options(task.solver, self._tolerances(task.solver.atol), task.before)
         _core.lib.bde_model_solve(handle.number, method, len(method), *a(task.p, *sizes, *plans, y, task.t0, t1), *options,
                                   *a(task.counts.astype(np.uint64), task.at, saved, ends, counters, codes, numbers))
         self._after_a_trap()
         n_y = len(self._y)
-        errors = [_core.reason(code, last, bool(self.balanced) and np.isfinite(state[n_y:]).all()) + self._diagnose(last, state, row, columns, not record, curved) if _core.failed(code) else None
-                  for code, last, state, row in zip(codes, ends, y, task.p)]
+        errors = [None] * count
+        if np.count_nonzero(codes):
+            errors = [_core.reason(code, last, bool(self.balanced) and np.isfinite(state[n_y:]).all()) + self._diagnose(last, state, row, columns, not record, curved) if _core.failed(code) else None
+                      for code, last, state, row in zip(codes, ends, y, task.p)]
         recorded = Recorded(self, task, wanted, columns, kept, numbers, saved) if record else None
-        return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum())), kept, recorded)
+        return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum()) if self.events else 0), kept, recorded)
 
     def _everything(self, task, moving=None):
         """What the way back is for: all parameters, and every time and amount in the schedules, or only those `moving`: `("dose", "time")`."""
@@ -345,7 +357,7 @@ class Model:
             weights = np.concatenate([np.empty((count, 0)), *(speeds[:, some] for speeds, some in zip(each, which))], axis=1)
             return _Columns([0, *np.cumsum([len(some) for some in which], dtype=int)], np.concatenate([np.empty(0, int), *which]), weights, True)
         if asked is None or asked is False:
-            asked = []
+            return _NO_COLUMNS
         entries = [asked] if isinstance(asked, str) else asked
         if asked is not True and not (isinstance(entries, (list, tuple)) and all(isinstance(name, str) for name in entries)):
             raise TypeError(f"sensitivities are names of parameters, or True for all, not {asked!r}")
@@ -371,7 +383,7 @@ class Model:
         outputs = by_outputs = sensitivities = None
         if self.outputs is not None:
             values, changes = self._outputs_at(task, y, columns, wanted)
-            outputs, by_outputs = self._o_shape.arrange(pick(values)), self._by_parameter(self._o_shape, pick(changes), wanted)
+            outputs, by_outputs = self._o_shape.arrange(pick(values)), self._by_parameter(self._o_shape, pick(changes), wanted) if wanted.count else None
         if wanted.count:
             sensitivities = Sensitivities(self._by_parameter(self.shape, pick(columns), wanted), by_outputs)
         # When each event happened, for each solve.
@@ -379,10 +391,10 @@ class Model:
         if self.events:
             parts = list(zip(*(np.split(v, np.cumsum(raw.counters[:-1, 7])) for v in (raw.which, raw.when))))
             times = Parts({name: pick([when[which == i] for which, when in parts]) for i, name in enumerate(self.events)})
-        plain = lambda value: value.item() if isinstance(value, np.generic) else value
-        stats = {name: plain(pick(raw.counters[:, k])) for name, k in _core.COUNTERS.items()}
-        return Solution(task.at[0], self.shape.arrange(pick(y)), outputs, sensitivities, times, plain(pick(~_core.failed(raw.codes))), pick(raw.errors),
-                        plain(pick(raw.codes == _core.STOPPED)), plain(pick(raw.ends)), self.shape.arrange(pick(raw.y_end)), stats, Past(self, task, many, raw.recorded))
+        codes, ends, counters = (raw.codes, raw.ends, raw.counters.T) if many else (int(raw.codes[0]), float(raw.ends[0]), raw.counters[0].tolist())
+        stats = {name: counters[k] for name, k in _core.COUNTERS.items()}
+        return Solution(task.at[0], self.shape.arrange(pick(y)), outputs, sensitivities, times, (codes == 0) | (codes == _core.STOPPED), pick(raw.errors),
+                        codes == _core.STOPPED, ends, self.shape.arrange(pick(raw.y_end)), stats, Past(self, task, many, raw.recorded))
 
     def _by_parameter(self, shape, columns, wanted):
         """Columns for the user, see `Sensitivities`. Their last axes are the numbers in `shape` and the columns. Along
@@ -457,8 +469,8 @@ class Model:
 
     def _tolerances(self, atol):
         """`atol` as one number, and as one for each state. If there are such, the first one does not count."""
-        if np.ndim(atol) == 0 and not isinstance(atol, dict):
-            return atol, np.empty(0)
+        if isinstance(atol, (float, int)) or np.ndim(atol) == 0 and not isinstance(atol, dict):
+            return atol, _NOTHING
         each = self.shape.over(atol, np.full((1, self.shape.size), 1e-9))[0]
         return 0.0, np.append(each, np.full(len(self._y) - each.size, 1e-9))
 
@@ -466,7 +478,7 @@ class Model:
         """The first state of each solve, with the columns behind it, if there are any."""
         x, n = self._inputs_for(task.p), self.shape.size
         y = self.start.code(x)
-        y[:, :n] = np.where(task.named, task.y0, y[:, :n])
+        np.copyto(y[:, :n], task.y0, where=task.named)
         if columns is None or not columns.count:
             return y
         by = np.zeros((*y.shape, columns.count))
@@ -516,7 +528,7 @@ class Model:
         the columns by the time and by the amount of each."""
         p, schedules, t0, t1 = task.p, task.schedules, task.t0, task.t1
         if not schedules:
-            return np.zeros(len(p) + 1, np.uint64), np.empty(0), _NO_NUMBERS, np.empty(0), _NO_NUMBERS, _NO_NUMBERS
+            return np.zeros(len(p) + 1, np.uint64), _NOTHING, _NO_NUMBERS, _NOTHING, _NO_NUMBERS, _NO_NUMBERS
         way = np.where(t1 >= t0, 1, -1)
         # Times, numbers, amounts, solves and columns of all events, those of the model's first event first.
         rows = [np.empty((0, 6))]
@@ -661,6 +673,8 @@ class _Handle:
 
     def events(self, count):
         """The numbers and times of the events in the last solve or batch."""
+        if not count:
+            return _NO_NUMBERS, _NOTHING
         which, at = np.empty(count, np.uint64), np.empty(count)
         _core.lib.bde_model_jumps(self.number, *_core.arrays(which, at))
         return which, at
@@ -684,6 +698,7 @@ def _times(t, t0):
     if at.size == 0 or t0 is None and at.size < 2:
         raise ValueError("t needs the first and the last time at least, or the last one and t0")
     t0 = at[0] if t0 is None else float(t0)
-    if not np.all((1 if at[-1] >= t0 else -1) * np.diff([t0, *at]) >= 0):
+    way = 1 if at[-1] >= t0 else -1
+    if not (way * (at[0] - t0) >= 0 and (way * (at[1:] - at[:-1]) >= 0).all()):
         raise ValueError(f"t must go in one direction, from the start at {t0:g}")
     return at, t0

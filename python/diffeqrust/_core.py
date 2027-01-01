@@ -12,18 +12,20 @@ import numpy as np
 def _array(dtype):
     """An array argument: its address and its length. `np.ctypeslib.ndpointer` checks the same, but takes much longer, and a small solve is over
     in 50 microseconds."""
-    dtype = np.dtype(dtype)
+    dtype, byref, one = np.dtype(dtype), ctypes.byref, ctypes.c_char
 
     class Array:
         @staticmethod
         def from_param(a):
-            if not isinstance(a, np.ndarray) or a.dtype != dtype or not a.flags.c_contiguous:
-                raise TypeError(f"the library needs an array of {dtype} without gaps")
-            if not a.size:
-                return None
-            if a.flags.writeable:  # The quick way: a fifth of the time.
-                return ctypes.byref(ctypes.c_char.from_buffer(a))
-            return ctypes.c_void_p(a.__array_interface__["data"][0])
+            if isinstance(a, np.ndarray) and a.dtype == dtype:
+                if not a.size:
+                    return None
+                try:  # The quick way: a third of the time. It refuses arrays with gaps, and those that nobody may write to.
+                    return byref(one.from_buffer(a))
+                except (TypeError, ValueError):
+                    if a.flags.c_contiguous:
+                        return ctypes.c_void_p(a.__array_interface__["data"][0])
+            raise TypeError(f"the library needs an array of {dtype} without gaps")
 
     return [Array, ctypes.c_size_t]
 
