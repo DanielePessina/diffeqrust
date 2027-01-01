@@ -38,7 +38,7 @@ pub enum LinearSolver {
     Gmres,
 }
 
-/// The work of each part, in nanoseconds on an M1 Pro. Measured on the models of `bench/models` from 128 to 32,768 states, where these are
+/// The work of each part, in nanoseconds on an M1 Pro. Measured on grids, networks and full matrices from 128 to 32,768 states, where these are
 /// within a factor of 2 of the truth. On another computer all of them change, but their ratios less.
 #[derive(Default)]
 struct Costs {

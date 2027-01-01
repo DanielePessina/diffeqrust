@@ -1,6 +1,4 @@
 """Models with loops give the same numbers as those with a formula for each value. See docs/loops.md."""
-import importlib.util
-import sys
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,9 +13,8 @@ from diffeqrust.functions import LoopFunction
 from diffeqrust.machine import Loaded
 from diffeqrust.reading import Reading
 from diffeqrust.shape import Shape
+import loop_models
 from tables import by_p, each, table, tight
-
-COMPARE = Path(__file__).resolve().parents[1] / "bench"
 
 
 @pytest.fixture
@@ -55,40 +52,10 @@ def same(rhs, start, parameters=None, points=2, tolerance=1e-12, t=0.7, **more):
     return loops
 
 
-# ---- The models of the comparison, with fewer cells.
-SMALLER = {"coagulation": ("SIZES = 500", "SIZES = 30"), "brusselator": ("SIDE = 64", "SIDE = 6"), "cahn_hilliard": ("SIDE, LENGTH = 64, 100.0", "SIDE, LENGTH = 8, 12.5"),
-           "nerve": ("POINTS, LENGTH = 1000, 10.0", "POINTS, LENGTH = 40, 0.4"), "foodweb": ("SIDE = 50", "SIDE = 8"), "lorenz96": ("POINTS = 1000", "POINTS = 40"),
-           "akzo": ("POINTS = 200", "POINTS = 20"), **{name: ("", "") for name in ("robertson", "drug", "boehm", "pollution", "amplifier", "astrochem", "lotka_volterra", "pleiades")}}
-
-
-def of_the_comparison(name):
-    """What the model in bench/models gives to `Model`."""
-    if str(COMPARE) not in sys.path:
-        sys.path.insert(0, str(COMPARE))
-    import models
-
-    before, after = SMALLER[name]
-    text = (COMPARE / "models" / f"{name}.py").read_text()
-    assert before in text
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(f"models.{name}_smaller", None))
-    exec(compile(text.replace(before, after, 1) if before else text, name, "exec"), module.__dict__)
-    given = []
-
-    class Noted(Model):
-        def __init__(self, *args, **more):
-            given.append((args, more))
-            super().__init__(*args, **more)
-
-    module.Model = Noted
-    module.case()
-    (args, more), = given
-    return args, more
-
-
-@pytest.mark.parametrize("name", SMALLER)
-def test_models_of_the_comparison(small, name):
-    args, more = of_the_comparison(name)
-    same(*args, **more)
+@pytest.mark.parametrize("model", loop_models.ALL, ids=lambda f: f.__name__)
+def test_models(small, model):
+    rhs, start, parameters, *more = model()
+    same(rhs, start, parameters, **(more[0] if more else {}))
 
 
 # ---- Every function of NumPy that loops know, on arrays `a` (4 x 3, all positive) and `b` (3).

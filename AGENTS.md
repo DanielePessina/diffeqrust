@@ -20,7 +20,6 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 | `crates/models/` | Test problems |
 | `crates/capi/`, `python/` | C interface and Python package |
 | `workflows/` | Fits that use the package, as scripts. Only public names |
-| `bench/` | The quick benchmark, and the models of the large comparison, which the tests use |
 | `docs/` | Guides and details by subject. The index is [docs/README.md](docs/README.md). |
 | `site/` | Makes web pages of `docs/`: `site/build.sh`, then `python3 -m http.server -d build/site`. In Blood, which only this folder needs. `site/live` is the solver in the browser, for the plots |
 
@@ -31,7 +30,6 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ./build.sh && cd python && uv run --group dev pytest -q . ../workflows     # Python loads the built file, not the source
-python3 bench/quick.py       # half a minute: slower or less accurate than the baseline?
 ```
 
 ## Documentation
@@ -48,6 +46,5 @@ python3 bench/quick.py       # half a minute: slower or less accurate than the b
 
 ## Benchmarks
 
-- `bench/quick.py` needs `egfr.net`: `$NETS` names its folder. If it is worse for a good reason, say so in the commit and run it with `--save`.
-- The comparison with other packages is not in this repository yet.
+- They are in a repository of their own, which is not public yet: a quick check of steps, errors and instructions, one version against another, and the comparison with other packages. A change to a solver passes the quick check there before it is merged.
 - Compare the same method across packages, at equal error. Never give a ratio between different methods. Report the error with every time, and never claim a speedup from a busy machine.
