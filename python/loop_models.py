@@ -1,8 +1,13 @@
 """Models with few cells, for test_loops.py: each uses arrays in another way. A function for each gives the arguments of `Model`."""
+import sys
+from pathlib import Path
+
 import numpy as np
 
-import boehm2014
 from diffeqrust import Event, add, balance
+
+sys.path.insert(0, str(Path(__file__).parent / "examples"))
+import boehm2014
 
 
 def _flow(w):
