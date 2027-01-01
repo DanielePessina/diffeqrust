@@ -11,6 +11,8 @@ import llvmlite.ir as ir
 import numpy as np
 import symengine as se
 
+from . import lanes
+
 F64, I64, I32, I8 = ir.DoubleType(), ir.IntType(64), ir.IntType(32), ir.IntType(8)
 FAST = ("contract",)              # `a * b + c` may be one instruction.
 SUMS = ("contract", "reassoc")    # The terms of a sum may be added in any order, so several at once.
@@ -20,12 +22,12 @@ FUNCTIONS = {name: f"llvm.{name}" for name in ("exp", "log", "sin", "cos", "tan"
 class Machine:
     """Code and tables, as they are saved. It holds no addresses: `Loaded` runs it."""
 
-    def __init__(self, trace, loops, size, written=None):
-        """`written`: the class `Written`, if every pass is to be written out."""
+    def __init__(self, trace, loops, size, written=None, inline=False):
+        """`written`: the class `Written`, if every pass is to be written out. `inline`: long loops get `exp` and others from lanes.py."""
         self.size = size
         stored, constants = _places(loops, "stored", len(trace.op)), _places(loops, "const", len(trace.op))
         self.doubles = trace.value[constants >= 0]
-        writer = _Writer(size, int(stored.max(initial=-1)) + 1)
+        writer = _Writer(size, int(stored.max(initial=-1)) + 1, inline and not written and lanes.fits())
         if written:
             self.ints, code = np.zeros(1, np.int32), written(loops, stored, constants, size)
             self.code = _compiled(writer.written(code.pieces, code.functions), level=0)
@@ -38,7 +40,7 @@ class Machine:
             targets = [stored[target] if loop.base == "stored" else target for target, _ in loop.statements]
             writer.loop(loop, targets, columns)
         self.ints = np.concatenate([np.zeros(1, np.int64), *writer.ints]).astype(np.int32)
-        self.code = _compiled(str(writer.finish()))
+        self.code = _compiled(writer.text())
 
     @classmethod
     def of_formulas(cls, inputs, formulas, level):
@@ -95,10 +97,15 @@ class _For:
         b.position_at_end(self.after)
 
 
+class _Builder(ir.IRBuilder):
+    """`lanes`: in place of some functions of the system, those of lanes.py."""
+    lanes = None
+
+
 class _Writer:
     """Writes the function in LLVM's language."""
 
-    def __init__(self, size, stored):
+    def __init__(self, size, stored, inline=False):
         self.size, self.stored, self.ints, self._used = size, stored, [], 1
         self.module = ir.Module()
         numbers, ints = F64.as_pointer(), I32.as_pointer()
@@ -108,7 +115,8 @@ class _Writer:
         for a in self.function.args:
             a.add_attribute("noalias")  # The five arrays do not overlap.
         self.arrays = dict(zip(("out", "x", "ints", "const", "stored"), self.function.args))
-        self.b = ir.IRBuilder(self.function.append_basic_block())
+        self.b = _Builder(self.function.append_basic_block())
+        self._lanes, self._again = lanes.Lanes(self.function) if inline else None, ""
 
     def clear(self, bases):
         """Sets arrays to zero."""
@@ -133,6 +141,7 @@ class _Writer:
         self._written = self.module.add_metadata([self.module.add_metadata([f"written {len(self.module.metadata)}", domain])])
         all = np.array([*targets, *columns])
         steps, starts = _runs(all)
+        b.lanes = self._lanes if count >= lanes.LONG * len(starts) and abs(steps).max() <= lanes.NEAR else None
         if len(starts) == 1:  # Every place is `first + step * i`: no table.
             with _For(b, I64(count)) as i:
                 self._pass(loop, [self._line(I64(int(c[0])), step, i) for c, step in zip(all, steps)])
@@ -202,6 +211,11 @@ class _Writer:
             value = b.fadd(old, value, flags=SUMS)
         b.store(value, to).set_metadata("alias.scope", self._written)
 
+    def text(self):
+        """The text of the module."""
+        text = str(self.finish())
+        return "\n".join([line for line in text.splitlines() if not line.startswith('declare void @"again"')] + [self._again]) if self._again else text
+
     def written(self, pieces, functions=()):
         """The text of the module with these pieces of text, called one after another. `functions`: lines that declare what they call."""
         kinds = [a.type for a in self.function.args]
@@ -213,6 +227,8 @@ class _Writer:
 
     def finish(self):
         """Adds `f`, which finds the tables and memory for the stored values, and `many`, which calls `f` for each row of a matrix."""
+        if self._lanes:
+            self._again = self._lanes.finish(self.b)
         self.b.ret_void()
         pointer, nothing = I8.as_pointer(), ir.VoidType()
         numbers = F64.as_pointer()
@@ -325,6 +341,8 @@ def _write(b, f, known):
 
 
 def _call(b, name, *args):
+    if getattr(b, "lanes", None) and name in lanes.OWN:
+        return b.lanes.call(b, name, *args)
     function = b.module.globals.get(f"{name}.f64") or ir.Function(b.module, ir.FunctionType(F64, [F64] * len(args)), f"{name}.f64")
     return b.call(function, args)
 

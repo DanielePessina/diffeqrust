@@ -335,3 +335,15 @@ Trials on an M1 Pro, one thread.
 | No preconditioner | | GMRES with ILU(0) lost to the better of plain GMRES and LU on every model, or gained at most 4 %; blocks of the diagonal saved at most 8 % of the products |
 | Products by the sparse Jacobian, not by differences | | exact, and as fast or faster on five of six models. On `cahn_hilliard` differences were about 15 % faster. Changed since: see full matrices |
 | DAEs, mass matrices and derivatives stay with LU | | derivatives need the factors anyway |
+
+## 1 January 2027: `exp` and others in loops
+
+| Decision | | Why |
+|---|---|---|
+| Long loops of the equations, outputs and events have `exp`, `log`, `sin`, `cos` and `tanh` as our own arithmetic, `python/diffeqrust/lanes.py` | *open* | a call of the system's function keeps a loop from doing two or more passes at once. Numbers in the pull request |
+| No library for it, such as SLEEF or Apple's Accelerate | | the code must stay free of addresses to be saved on disk, and a model then needs no other library. A call for two numbers also gains less than steps that LLVM can mix with the rest of the loop |
+| A rare argument sends the whole function of the model to the system's functions, not its own lane | | the loop stays without a branch. The equations have no memory, so they can be worked out twice |
+| Derivatives keep the system's functions | | the Jacobian of a grid took 27 ms longer to compile, and solves gained little from it |
+| Not without FMA | | our steps need products that are rounded only once. Without it each one would be a slow call |
+| `pow` keeps the system's function | *open* | ours took one `f` of 1,000 Hill equations from 9.1 to 8.8 us on an M1 Pro, and its first solve from 75 to 84 ms. With four lanes it may pay: it was not measured on x86. The first commit of the pull request has it |
+| Only loops that read neighbours, or every second number | | LLVM does one pass at a time elsewhere. `nerve` then took 10 ms longer to compile, and gained nothing |
