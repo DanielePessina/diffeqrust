@@ -14,6 +14,29 @@ Nothing is published yet. Until the first release, the guides and `python/README
 | No source package | | the Rust code is outside `python/`, which a source package cannot reach. Where there is no wheel, the install from GitHub compiles it |
 | A tag `v...` publishes, by PyPI's trusted publishing | | no token has to be kept |
 
+## 1 January 2027: `atol="auto"`
+
+Trial with `BDF` at `rtol = 1e-6`, on four models whose states have very different sizes. Steps, and the worst error of any state at any saved time as a multiple of `rtol`, relative to the largest value of that state:
+
+| `atol` | Robertson | Astrochemistry | Coagulation | Food web |
+|---|---|---|---|---|
+| 1e-9, the default | 647, 1.9 | 102, 5,900 | 155, 310 | 180, 2.7 |
+| largest so far × `rtol`, as in Julia | 534, 2.1 | 263, 9.6 | 365, 17 | 162, 4.2 |
+| largest so far × `rtol` / 1000 | 805, 0.4 | 268, 3.0 | 637, 2.2 | 176, 2.6 |
+| mean of 20 steps × `rtol` / 1000 | 1,040, 0.5 | 279, 3.0 | 637, 2.2 | 176, 2.6 |
+| sizes from a rough solve before | 976, 0.7 | 372, 1.3 | 358, 1.8 | 209, 2.6 |
+
+| Decision | | Why |
+|---|---|---|
+| The largest value of each state so far, learned during the solve. Decided by Daniele | | we saw this in `AutoAbstol` of DiffEqCallbacks.jl. A rough solve before costs more, and it stepped over a place where a model becomes infinite |
+| Times `rtol / 1000`, and not `rtol` | | with `rtol`, Robertson at 1e-3 and 1e-4 ended with states of 1e10. A thousandth is also what the default tolerances mean for a state around 1 |
+| The largest, and not the mean of the last steps | | the mean follows a state down, and takes more steps for digits that few need |
+| 1e-9 stays the default | | steps and results would change for every model, and six models are too few to decide that |
+| The first step has 1e-9, but its size is chosen by the sizes at the start | | a state that starts at zero has no size yet. Without 1e-9, three of six models failed. With it alone, a model whose states are all around 1e-12 got a first step that was far too long |
+| A state counts as at least 1e-9 large | | a state that stays at zero would otherwise need `atol = 0`, and rounding would fail every step |
+| `steady` with `"auto"` can solve once more, to see how large the states got | | a state that had a short peak and faded seems to be moving if only its end is known |
+| With `"auto"`, `Rodas5P` solves a batch one by one, not four at once | *open* | the four would each need their own tolerances |
+
 ## 1 January 2027: one `atol` in Rust
 
 | Decision | | Why |

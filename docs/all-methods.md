@@ -42,7 +42,7 @@ An option that a method does not have is an error in the line that has it.
 | Option | Methods | Default | |
 |---|---|---|---|
 | `rtol` | all | `1e-6` | the tolerance relative to the state: [Check the accuracy](accuracy.md#what-the-tolerances-mean) |
-| `atol` | all | `1e-9` | the tolerance close to zero. A number, or a dictionary with some states, such as `{"lower": 1e-6}` |
+| `atol` | all | `1e-9` | the tolerance close to zero. A number, or a dictionary with some states, such as `{"lower": 1e-6}`, or `"auto"`, which [follows the size of each state](accuracy.md#choose-atol-for-small-states) |
 | `max_step` | all | no limit | the longest step |
 | `max_steps` | all | 100,000 | after so many steps the solve fails |
 | `check_gradient` | all | `True` | with `False`, a gradient that goes backwards is faster, but can be wrong: [Without the gradient check](fitting.md#without-the-gradient-check) |
