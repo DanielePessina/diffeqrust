@@ -16,11 +16,14 @@ class Solver:
                out have 1e-9. `np.inf` leaves a state out of the error control.
     max_step   The largest step. Two events closer than a quarter of a step can be missed; this makes steps shorter.
     max_steps  More steps than this are an error.
+    check_gradient  Whether the steps of a recorded solve must also be short enough for its gradient. False is faster, but for some models the gradient
+                    is then far off without any sign of it. Other solves do not change.
     """
     rtol: float = 1e-6
     atol: object = 1e-9
     max_step: float = np.inf
     max_steps: int = 100_000
+    check_gradient: bool = True
     code: ClassVar[str]  # What the library calls it.
 
     def __post_init__(self):
@@ -33,6 +36,8 @@ class Solver:
             raise ValueError(f"{name}: max_step is a time above 0, not {self.max_step!r}")
         if not self.max_steps >= 1:
             raise ValueError(f"{name}: max_steps is a number from 1 on, not {self.max_steps!r}")
+        if not isinstance(self.check_gradient, bool):
+            raise ValueError(f"{name}: check_gradient is True or False, not {self.check_gradient!r}")
 
 
 @dataclass(frozen=True, kw_only=True)

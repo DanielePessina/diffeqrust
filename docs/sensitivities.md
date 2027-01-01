@@ -79,7 +79,7 @@ So a recorded solve from Python takes one column along: the derivative by all pa
 - **Numbers that are not finite** are left out of the sum. The way back finds them again, and says so. Only an explicit method ends the solve if the slope of an equation is infinite.
 - **An event function that only touches zero** has no derivative. The column then goes on as if the time of the event were fixed, and the way back says so.
 
-In Rust the direction is `saves.tape.along`, with one number for each parameter, and the column stands behind the state. Without it, the steps suit only the state. The time and the errors: [decisions.md](decisions.md).
+In Python, `check_gradient=False` in the method leaves the column out. In Rust the direction is `saves.tape.along`, with one number for each parameter, and the column stands behind the state. Without it, the steps suit only the state. The time and the errors: [decisions.md](decisions.md).
 
 ## How a simulator chooses
 
@@ -87,7 +87,7 @@ A [`Simulator`](fitting.md#what-a-simulator-gives) in Python has both ways, and 
 
 Backwards needs, with `BDF`, about 8 bytes for each state and step. So 1,000 steps of 100 states need about 1 MB.
 
-Backwards, `rtol` should be `1e-4` or smaller. With a looser tolerance, a fit that goes backwards can stop a little too early: with `BDF` and `rtol=1e-3`, 6 of 60 fits of a diffusion did, and none with `1e-4`.
+Backwards, `rtol` should be `1e-5` or smaller. With a looser tolerance, a fit that goes backwards can stop a little too early: with `BDF` and `rtol=1e-4`, 6 of 60 fits did, and none with `1e-5`.
 
 Backwards, `BDF` and `Radau5` solve at a tenth of the tolerance that you give. Otherwise their gradient would be less exact than forwards, as only one sensitivity decides on the steps and not each of them. So the values that `loss` gets are also more exact than those of `sim.values`. In our trials the gradient was then more exact than forwards in most cases. With the other methods its error was two to four times as large as forwards, but seldom above the tolerance.
 

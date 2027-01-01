@@ -124,6 +124,34 @@ print("misfit:", value)
 misfit: 1.998424290841319
 ```
 
+## Without the gradient check
+
+With many unknowns, the gradient [goes backwards](#forwards-or-backwards) through the steps of the solve. Then the solver also checks that its steps are short enough for the gradient. With `check_gradient=False` it does not, which takes about half the time with `BDF`. Most models do not need the check. But in some, such as heat that spreads soon after the start, the derivatives change much faster than the states. Their gradient is then wrong, and nothing tells you. So compare one gradient first:
+
+```python
+from diffeqrust import BDF
+
+def gradient_with(check):
+    simulator = model.simulator(
+        experiments,
+        unknown=["k1", "k2_first", "k2_second"],
+        observe=["lower"],
+        log10=True,
+        gradient="backward",
+        solver=BDF(check_gradient=check),
+    )
+    return simulator.value_and_gradient(np.log10([1.0, 0.1, 0.1]), loss)[1]
+
+with_check, without = gradient_with(True), gradient_with(False)
+print(np.allclose(with_check, without, rtol=1e-4))
+```
+
+```text
+True
+```
+
+If they agree, leave the check out for the fit. Compare again where the fit ends.
+
 ## From files and tables
 
 **A table of data.** `table.read` makes the experiments from a data frame of pandas or Polars, or from a dictionary of columns. Each row is a measurement or an event, and a row with an amount is an event:
@@ -176,5 +204,7 @@ diffeqrust reads a part of both formats. If a file uses something else, an error
 A gradient can be computed in two ways. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step. `value_and_gradient` chooses for you, and `gradient="forward"` or `"backward"` always goes one way.
 
 Use `rtol=1e-5` or smaller, such as the default. With a looser tolerance, a fit that goes backwards can stop too early, as small changes of the steps make the loss jump a little.
+
+To make it faster where that is safe: [Without the gradient check](#without-the-gradient-check).
 
 How it chooses: [Sensitivities](sensitivities.md#how-a-simulator-chooses). To call both ways without a `Simulator`: [Derivatives](derivatives.md).

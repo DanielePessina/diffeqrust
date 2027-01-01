@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: a gradient without the check
+
+Trials on an M1 Pro in use, so the times are rough, one thread. 14 models, with `BDF` at 1e-4, 1e-6 and 1e-8. A recorded solve without the check takes 0.54 of the time and has 5 times the error. At a tenth of the tolerance it takes 0.73 of the time, and has 0.6 times the error.
+
+| Decision | | Why |
+|---|---|---|
+| `check_gradient=False` in any method leaves out the column of a recorded solve | | the check is most of the cost of many gradients, and most models do not need it |
+| The check stays on by default | | heat in a rod, soon after the start: without it the gradient is off by 2 % at a tolerance of 1e-6, and still by 0.5 % at 1e-7. Nothing tells the user. CVODES, IDAS and diffsol do not test the derivatives by default |
+| A `Simulator` still goes backwards at a tenth of the tolerance with `BDF` and `Radau5`, also without the check | | that is where the gradient without the check is as exact as now |
+
 ## 1 January 2027: gradients of solves with many doses
 
 Trials on an M1 Pro, one thread, `rtol=1e-6`, the best of 15. The model has two states and 800 doses in one solve, so 1,602 derivatives: each dose has one for its time and one for its amount.
@@ -178,7 +188,7 @@ The cause: a recorded solve chose its steps for the state only. Columns that wer
 | The direction has the sizes of the parameters, as the error test of the columns does | | parameters of 1e-12 and 1e6 in one model come out as exact as usual ones |
 | With `r.backward`, the first state is in the sum too. The `Simulator` leaves it out, and so does JAX if nobody asks for it | *open* | the derivative by the start of a diffusion had an error of 6e-3, now 6e-6. On egfr it was right before, and it costs: 75 ms, and 45 without |
 | The signs are those of SplitMix64 (Steele, Lea and Flood, OOPSLA 2014, 453), from the kind of the column and its number | | the same digits every time, in every batch and on any number of threads |
-| In Rust it is `Tape::along`, and nothing happens without it. Python has no option | *open* | only the caller can give the start of the column. In Python the gradient should be right without a choice |
+| In Rust it is `Tape::along`, and nothing happens without it | | only the caller can give the start of the column |
 | `gradient="forward"` stays the default of the `Simulator` | | a question of its own |
 
 ## 31 December 2026: single precision in GMRES

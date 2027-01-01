@@ -364,6 +364,27 @@ def test_early_gradients_are_as_exact_as_those_of_the_sensitivities(name, method
         np.testing.assert_allclose(got, want, rtol=0, atol=3e-5 * np.abs(want).max())
 
 
+@each(ALL)
+def test_every_method_can_leave_out_the_check(method):
+    solve = lambda **more: MODEL.solve(TIMES, GIVEN, schedule={"dose": DOSES}, record=True, solver=method(rtol=1e-6, atol=1e-9, **more))
+    plain, checked = solve(check_gradient=False), solve()
+    assert not np.array_equal(numbers(plain.y), numbers(checked.y))
+    w = np.ones((len(TIMES), MODEL.shape.size))
+    np.testing.assert_allclose(numbers(plain.backward(MODEL.shape.arrange(w)).parameters), numbers(checked.backward(MODEL.shape.arrange(w)).parameters), rtol=1e-2)
+
+
+def test_without_the_check_an_early_gradient_is_wrong():
+    # If this fails, the check is no longer needed.
+    y = early(ROD, CELLS)
+    exact, got = (of_the_parameters(ROD, None, solver, "backward", y)[0] for solver in (BDF(rtol=1e-10, atol=1e-12), BDF(rtol=1e-6, atol=1e-9, check_gradient=False)))
+    assert np.abs(got - exact).max() > 1e-4 * np.abs(exact).max()
+
+
+def test_check_gradient_is_true_or_false():
+    with pytest.raises(ValueError, match="BDF: check_gradient is True or False, not 0"):
+        BDF(check_gradient=0)
+
+
 @each([BDF, Rodas5P])
 def test_early_gradients_by_the_start_and_by_doses(method):
     m, plan = RODS["doses"]
