@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::border::{Packed, bde_last_trap_code, bde_last_trap_msg};
+use crate::places::UNSOLVED;
 use crate::prepared::*;
 use std::ffi::CStr;
 use std::ptr::{null, null_mut};
@@ -172,6 +173,11 @@ struct Many {
 
 /// One solve from 1 at 0 to 1 for each of `p`, with a jump by 1 at 0.5. Recorded: for the derivatives by `p` and by the amount.
 fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
+    solve_with(handle, p, record, &vec![0; p.len()])
+}
+
+/// The same with other jumps than number 0.
+fn solve_with(handle: u64, p: &[f64], record: bool, jumps: &[usize]) -> Many {
     let count = p.len();
     let mut m = Many {
         y: vec![1.0; count],
@@ -185,7 +191,7 @@ fn solve_all(handle: u64, p: &[f64], record: bool) -> Many {
     let plan_at: Vec<usize> = (0..=count).collect();
     let (stops, none, by_amount) = (vec![0.5; count], vec![usize::MAX; count], vec![if record { 1 } else { usize::MAX }; count]);
     let (zeros, saves) = (vec![0.0; count], vec![1_usize; count]);
-    let (jumps, mut ends) = (vec![0_usize; count], vec![0.0; count]);
+    let mut ends = vec![0.0; count];
     let method = "bdf";
     // SAFETY: every length is that of its array.
     unsafe {
@@ -227,6 +233,29 @@ fn states_that_a_solve_did_not_come_to_are_nan() {
     let m = solve_all(handle, &[1.0, f64::NAN, 2.0], false);
     assert_eq!(m.codes.iter().map(|&code| code == 0).collect::<Vec<_>>(), [true, false, true]);
     assert!(m.states[0] == m.y[0] && m.states[1].is_nan() && m.states[2] == m.y[2]);
+    assert_eq!(bde_model_free(handle), 1);
+}
+
+#[test]
+fn after_a_panic_no_place_looks_like_a_result() {
+    let handle = decaying();
+    for count in [1, 40] {
+        // One solve makes a jump that the model does not have.
+        let wrong = count / 2;
+        let jumps: Vec<usize> = (0..count).map(|i| if i == wrong { 9 } else { 0 }).collect();
+        let m = solve_with(handle, &vec![1.0; count], false, &jumps);
+        assert!(trap().0 == 1 && trap().1.contains("out of bounds"));
+        for i in 0..count {
+            let (code, y, state) = (m.codes[i], m.y[i], m.states[i]);
+            assert!(
+                if code == 0 { i != wrong && y == state && y < 1.0 } else { code == UNSOLVED && y.is_nan() && state.is_nan() },
+                "{i}: {code} {y} {state}"
+            );
+        }
+        assert_eq!(m.codes[wrong], UNSOLVED);
+    }
+    // The next solve is as always.
+    assert_eq!((solve_all(handle, &[1.0], false).codes, trap().0), (vec![0], 0));
     assert_eq!(bde_model_free(handle), 1);
 }
 
