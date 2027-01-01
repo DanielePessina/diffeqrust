@@ -1,6 +1,7 @@
 //! Events and stops, for every stiff method, against exact solutions.
 
 use super::*;
+use crate::choose::{Method, integrate};
 use crate::test_models::*;
 use std::f64::consts::PI;
 

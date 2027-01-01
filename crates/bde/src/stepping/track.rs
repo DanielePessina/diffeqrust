@@ -1,6 +1,13 @@
 //! What happens between and after steps: states at the times asked for, answers to events, and stops. `events` finds the events.
 
-use crate::*;
+use crate::derivatives::sens::{Instant, Speeds};
+use crate::derivatives::tape::Tape;
+use crate::linear::systems::Linear;
+use crate::methods::rosenbrock::Stiff;
+use crate::options::{Options, Report, Status};
+use crate::problem::{Crossing, Pattern, Problem};
+use crate::stepping::events::{Bracket, NONE, PARTS, counts, groups};
+use crate::vector::{all_finite, scaled_norm};
 use std::mem::take;
 
 /// The states at the times `times`, which run in the direction of the solve. State `i` is

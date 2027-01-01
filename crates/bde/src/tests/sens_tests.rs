@@ -1,6 +1,8 @@
 //! Sensitivities against exact solutions, with events and doses whose times depend on the parameters.
 
 use super::*;
+use crate::batch::solve_batch;
+use crate::choose::{Method, integrate};
 use crate::test_models::*;
 
 #[test]

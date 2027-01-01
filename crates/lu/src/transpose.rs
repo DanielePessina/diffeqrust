@@ -4,7 +4,10 @@
 //! transposed: `x = E1' E2' E3' b`. L and U are stored by rows, so here a row is added to many unknowns at once,
 //! where `solve` sums over a row. As there, blocks of one or two columns have a shorter way: most blocks of a very sparse matrix are so small.
 
-use super::*;
+use crate::complex::Complex;
+use crate::factor::Factors;
+use crate::kernels::{add_row, subtract_rows};
+use crate::plan::Plan;
 
 impl Factors {
     /// Puts the solution of `A' x = b` in the place of `b`, where `A'` is the transpose of `A`.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::options::Status;
 
 #[test]
 fn results_come_in_the_order_of_their_numbers() {

@@ -6,7 +6,17 @@
 //! The slope of a stage is taken from its state, `k = (Y - base) / (h gamma)`, and not from `f(Y)`. It then
 //! also exists where `M` is singular, and an error in a stiff state is not multiplied by its stiffness.
 
-use crate::*;
+use crate::derivatives::dirk_sens::{Columns, dirk_table};
+use crate::derivatives::tape::Table;
+use crate::methods::bdf::{SLOW, allow, rms};
+use crate::methods::dirk_tableaus::Dirk;
+use crate::methods::rosenbrock::Stiff;
+use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::problem::Problem;
+use crate::stepping::size::{LastStep, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::start::{first_size, ready};
+use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
+use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
 
 /// Room for one number for each stage: no method here has more.
 pub(crate) const MOST_STAGES: usize = 20;

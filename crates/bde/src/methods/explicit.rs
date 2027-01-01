@@ -5,7 +5,20 @@
 //! The last stage of these methods is the new state, as for the ESDIRK methods. So both share the polynomial between steps, the tape
 //! and the way back; see `dirk.rs` and `dirk_sens.rs`. `solve` in `solve.rs` is the small loop for a plain solve.
 
-use crate::*;
+use crate::derivatives::dirk_sens::Columns;
+use crate::derivatives::sens::{Sens, add_jac_times, worst};
+use crate::derivatives::tape::{Kind, Table};
+use crate::linear::gmres::length;
+use crate::linear::systems::Linear;
+use crate::methods::rosenbrock::Stiff;
+use crate::methods::tableaus::Tableau;
+use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::problem::{Pattern, Problem};
+use crate::solve::{attempt, error_norm};
+use crate::stepping::size::{Control, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::start::ready;
+use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
+use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up};
 
 pub(crate) fn explicit_table<M: Tableau>() -> Table {
     let stages = M::stages();

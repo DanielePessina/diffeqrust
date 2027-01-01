@@ -1,6 +1,8 @@
 //! The search for events in a step against a plain one, which looks at one function after another. Both must agree to the last bit.
 
 use super::*;
+use crate::derivatives::sens::Speeds;
+use crate::options::Options;
 
 /// Numbers from 0 to 1 that look random: SplitMix64, G. L. Steele, D. Lea and C. H. Flood, OOPSLA 2014.
 struct Dice(u64);

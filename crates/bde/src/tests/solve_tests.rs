@@ -1,4 +1,8 @@
 use super::*;
+use crate::choose::{Method, integrate};
+use crate::methods::rosenbrock::Stiff;
+use crate::methods::tableaus::{Bs3, Dopri5, Tsit5};
+use crate::stepping::track::Saves;
 
 fn decay(_t: f64, y: &[f64], dy: &mut [f64]) {
     dy[0] = -y[0];

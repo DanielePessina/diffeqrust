@@ -2,7 +2,12 @@
 //! solve; and if a solve has to give up, it says why.
 
 use super::*;
-use crate::methods::radau::*;
+use crate::methods::dirk::dirk_with;
+use crate::methods::dirk_tableaus::Dirk;
+use crate::methods::radau::{Stages, collocation, factor_both};
+use crate::methods::rosenbrock_tableaus::Rosenbrock;
+use crate::options::Status;
+use crate::solve::{Work, solve};
 use crate::test_models::*;
 
 /// y0' = y1 y2 + sin(3 t) and so on: coupled, not linear, and with `t` in it. Solved with a tiny step as reference.

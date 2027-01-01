@@ -1,6 +1,9 @@
 //! Sensitivities of DAEs, forward in columns and back over a tape.
 
 use super::*;
+use crate::choose::{Method, integrate};
+use crate::options::{Options, Status};
+use crate::stepping::track::Saves;
 use crate::test_models::*;
 
 #[test]

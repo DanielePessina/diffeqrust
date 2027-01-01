@@ -1,4 +1,10 @@
 use super::*;
+use crate::linear::turns::{LinearSolver, Turns};
+use crate::methods::bdf::{bdf, rms};
+use crate::methods::rosenbrock::Stiff;
+use crate::options::{Options, Report, Status};
+use crate::problem::Crossing;
+use crate::stepping::track::Saves;
 use crate::test_models::furthest;
 
 /// Heat that spreads around a ring of points: `y[i]' = spread (y[i - 1] - 2 y[i] + y[i + 1])`. A wave of the start fades without changing its shape.

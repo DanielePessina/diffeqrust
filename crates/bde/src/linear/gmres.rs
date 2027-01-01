@@ -12,7 +12,9 @@
 //! asked, as everything it is judged by is in double precision: N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and
 //! Distributed Systems 33 (2022), 1027.
 
-use crate::*;
+use crate::linear::systems::{Linear, sorted};
+use crate::problem::{Pattern, Problem};
+use lu::F64x4;
 
 /// The most directions. A system that needs more is a failure: the caller has something better to do than to restart.
 pub(crate) const DIRECTIONS: usize = 30;

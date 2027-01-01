@@ -1,6 +1,7 @@
 //! Where in a step the events are: the points where an event function crosses zero.
 
-use crate::*;
+use crate::problem::{Crossing, Pattern, Problem};
+use crate::stepping::track::{Inside, Step, Track};
 use std::mem::take;
 
 /// An event lies between the points `a` and `b` of a step, where its function is `ga` and `gb`. No event: `a` is infinite.

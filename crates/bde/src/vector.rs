@@ -1,6 +1,7 @@
 //! Loops over whole states.
 
-use crate::*;
+use crate::options::Options;
+use lu::F64x4;
 
 /// `f::<M, N>(...)`, where `N` is the number of states, if there are few: a loop over five states takes longer to start than to run, and with
 /// a number that the compiler knows it needs no loop. `N = 0` stands for all other numbers.

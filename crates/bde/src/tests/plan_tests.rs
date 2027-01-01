@@ -1,4 +1,9 @@
 use super::*;
+use crate::batch::solve_batch;
+use crate::choose::{Method, integrate};
+use crate::methods::rosenbrock::Stiff;
+use crate::options::Status;
+use crate::stepping::track::Saves;
 use crate::test_models::Quiet;
 
 #[test]

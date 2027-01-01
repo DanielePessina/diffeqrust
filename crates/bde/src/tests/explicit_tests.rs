@@ -1,6 +1,7 @@
 //! What is special about the explicit methods. Everything that they share with the others is in `stiff_tests.rs`.
 
 use super::*;
+use crate::choose::{Method, integrate};
 use crate::test_models::*;
 
 #[test]

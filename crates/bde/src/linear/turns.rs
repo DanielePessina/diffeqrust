@@ -10,7 +10,12 @@
 //! that says how much work its `f` is gets the cheaper one. If all states act on all, a product by the Jacobian reads the whole matrix, and an
 //! `f` with shared sums can be far cheaper than that.
 
-use crate::*;
+use crate::linear::gmres::{Gmres, Near};
+use crate::linear::systems::Linear;
+use crate::methods::bdf::{AGE, DRIFT};
+use crate::methods::rosenbrock::Stiff;
+use crate::options::Options;
+use crate::problem::Problem;
 
 /// What GMRES does with fewer states than this hardly matters, as their LU is very cheap.
 const FEW: usize = 100;

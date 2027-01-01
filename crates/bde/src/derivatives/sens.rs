@@ -8,7 +8,17 @@
 //!
 //! The columns come behind the state, in the same array. How they jump at events is explained in docs/sensitivities.md.
 
-use crate::*;
+use crate::derivatives::along::{Along, SHARE};
+use crate::derivatives::tape::Tape;
+use crate::linear::gmres::ByRows;
+use crate::linear::systems::Linear;
+use crate::methods::bdf::{NEWTON, SLOW, rms};
+use crate::methods::rosenbrock::Stiff;
+use crate::options::{Options, Status};
+use crate::problem::{Pattern, Problem};
+use crate::stepping::track::{Saves, Track};
+use crate::vector::{all_finite, larger};
+use lu::F64x4;
 use std::array::from_fn;
 
 /// How many columns are side by side in `slopes` and `solve`.

@@ -1,6 +1,8 @@
 //! The linear systems of implicit methods: `(c M - J) x = b`, with `J = df/dy`.
 
-use crate::*;
+use crate::derivatives::sens::add_jac_times;
+use crate::options::Options;
+use crate::problem::{Pattern, Problem};
 
 /// A Jacobian by differences that takes more evaluations than this is worth keeping.
 pub(crate) const COSTLY: usize = 10;

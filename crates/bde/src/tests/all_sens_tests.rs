@@ -1,6 +1,12 @@
 //! Derivatives of every method that has them: what must hold exactly, and against small changes.
 
 use super::*;
+use crate::choose::{Method, integrate};
+use crate::methods::bdf::bdf_with;
+use crate::methods::dirk::dirk_with;
+use crate::methods::dirk_tableaus::{KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5, TrBdf2};
+use crate::options::{Options, Report, Status};
+use crate::stepping::track::Saves;
 use crate::test_models::*;
 
 /// As `integrate`, but Newton's method leaves only `newton` times the tolerance. Then what is left is the error of the method.

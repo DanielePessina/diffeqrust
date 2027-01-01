@@ -4,7 +4,10 @@
 //! product is two real ones with twice as many inner terms, and the real kernel can do both:
 //! `re C -= [re A, -im A] [re B; im B]` and `im C -= [im A, re A] [re B; im B]`.
 
-use super::*;
+use crate::factor::{Factors, PANEL, WIDE_PANEL, dot};
+use crate::kernels::{BROAD, DEPTH, TALL, pack_a, pack_b, sub_packed, sub_small};
+use crate::plan::Plan;
+use crate::simd::F64x4;
 
 /// Half as many columns as a real product may have, since each counts twice.
 const HALF_DEPTH: usize = DEPTH / 2;

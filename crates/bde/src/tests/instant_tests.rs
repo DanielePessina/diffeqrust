@@ -1,6 +1,7 @@
 //! Several answers at one instant in a DAE: each one reads a state on the constraints.
 
 use super::*;
+use crate::choose::{Method, integrate};
 use crate::test_models::*;
 
 /// What an answer does.

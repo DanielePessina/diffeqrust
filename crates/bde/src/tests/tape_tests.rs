@@ -1,6 +1,10 @@
 //! The way back against exact solutions, against the columns of the way forward, and against what must hold exactly.
 
 use super::*;
+use crate::choose::{Method, integrate};
+use crate::options::{Options, Status};
+use crate::problem::Crossing;
+use crate::stepping::track::Saves;
 use crate::test_models::*;
 
 #[test]

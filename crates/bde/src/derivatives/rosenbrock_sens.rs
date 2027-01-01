@@ -17,7 +17,16 @@
 //! Linear, and Adjoint Runge Kutta Methods in KPP-2.2 (2006); H. Zhang and A. Sandu, FATODE, SIAM Journal on Scientific Computing 36 (2014),
 //! C504.
 
-use crate::*;
+use crate::derivatives::along::Along;
+use crate::derivatives::sens::{Sens, add_column, add_jac_times, worst};
+use crate::derivatives::tape::{Back, Kind, Note, Slopes, Table, Tape, add_transposed};
+use crate::linear::systems::Linear;
+use crate::methods::dirk::MOST_STAGES;
+use crate::methods::rosenbrock::{Stiff, weights};
+use crate::methods::rosenbrock_tableaus::Rosenbrock;
+use crate::options::Options;
+use crate::problem::{Pattern, Problem};
+use crate::vector::{copy, sum_up};
 
 /// dD/dy and dD/dp for one or more stages, one after another; see `Problem::curve`.
 #[derive(Clone, Default)]

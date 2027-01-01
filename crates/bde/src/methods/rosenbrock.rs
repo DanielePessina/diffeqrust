@@ -1,7 +1,18 @@
 //! Rosenbrock methods: implicit, but each stage is one linear solve. All stages of a step share one
 //! factorisation. E. Hairer and G. Wanner, Solving Ordinary Differential Equations II, section IV.7.
 
-use crate::*;
+use crate::choose::Method;
+use crate::derivatives::rosenbrock_sens::Bends;
+use crate::linear::gmres::Gmres;
+use crate::linear::systems::Linear;
+use crate::methods::dirk::MOST_STAGES;
+use crate::methods::rosenbrock_tableaus::Rosenbrock;
+use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::problem::Problem;
+use crate::stepping::size::{Control, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::start::{first_size, ready};
+use crate::stepping::track::{BETWEEN, LOOK, Saves, Step, Track};
+use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up, sum_up_some};
 
 /// Everything that a stiff solve needs to remember. Make it once per model and use it for many solves.
 #[derive(Clone)]

@@ -7,7 +7,8 @@
 //! on Scientific Computing 15 (1994), 36. Y. Cao and L. Petzold, the same journal 26 (2004), 359, estimate the error of a finished solve with it. To choose the
 //! steps with it is our adaptation.
 
-use crate::*;
+use crate::problem::{Pattern, Problem};
+use crate::vector::{all_finite, copy};
 
 /// How much of the column's error counts. With 1 the gradients were hardly better, and took longer.
 pub(crate) const SHARE: f64 = 0.3;

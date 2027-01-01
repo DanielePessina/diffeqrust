@@ -5,7 +5,7 @@
 //! Eliminating a column joins all its neighbours. Rather than store those joins, each eliminated column
 //! becomes a "clique": a list of the columns it joined.
 
-use super::*;
+use crate::plan::NONE;
 
 /// Columns that are not eliminated yet, in lists by their degree.
 struct Queue {

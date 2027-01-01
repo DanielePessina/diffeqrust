@@ -1,6 +1,8 @@
 //! What a solve is asked to do, and what it reports.
 
-use crate::*;
+use crate::linear::turns::LinearSolver;
+use crate::vector::all_finite;
+use lu::F64x4;
 
 /// How a solve ended. The numbers are the codes of the C interface, which Python knows too.
 #[derive(Clone, Copy, PartialEq, Debug)]

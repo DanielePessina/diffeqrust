@@ -1,6 +1,8 @@
 //! How large the next step is: the first one, the rules that follow the error, and where a step must end.
 
-use crate::*;
+use crate::options::Options;
+use crate::problem::Problem;
+use crate::vector::scaled_norm;
 
 /// No step from `t` is shorter than this: next to `t`, a shorter one would be lost in rounding. At `t = 0` nothing gets lost, and the
 /// second number only ends a solve that fails with every step. The length of the solve has no part in this: a solve to 1e11 may

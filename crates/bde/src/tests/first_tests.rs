@@ -1,6 +1,8 @@
 //! Which events of a step are the first, against a plain search, which pins down every event of the step. Both must agree to the last bit.
 
 use super::*;
+use crate::derivatives::sens::Speeds;
+use crate::options::Options;
 use std::f64::consts::PI;
 
 /// Event functions of the time alone.

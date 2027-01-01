@@ -1,6 +1,12 @@
 //! Where a solve with a mass matrix starts, also after an event or a dose: on the constraints, with a known slope.
 
-use crate::*;
+use crate::derivatives::sens::{Sens, Speeds};
+use crate::methods::rosenbrock::Stiff;
+use crate::options::{Options, Status};
+use crate::problem::Problem;
+use crate::stepping::size::least_step;
+use crate::stepping::track::{Saves, Track};
+use crate::vector::{all_finite, copy, scaled_norm};
 
 impl Stiff {
     /// Brings `y` to a state that the model allows, and puts the slope `y'` there in `self.ft`.

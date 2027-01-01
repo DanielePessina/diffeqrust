@@ -1,6 +1,11 @@
 //! The simplest solver, `solve`: explicit Runge-Kutta methods with an adaptive step, and nothing else. Its step is also that of `methods::explicit`.
 
-use crate::*;
+use crate::methods::tableaus::Tableau;
+use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::problem::Problem;
+use crate::stepping::size::{Control, initial_step, least_step};
+use crate::vector::{all_finite, for_size};
+use lu::F64x4;
 
 /// Reusable scratch memory. Solving again with the same dimension allocates nothing.
 #[derive(Clone, Default)]
