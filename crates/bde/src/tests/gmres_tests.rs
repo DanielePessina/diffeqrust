@@ -404,3 +404,36 @@ fn lu_takes_over_from_products_by_differences() {
     assert!(r.products > 0 && r.factorisations > 0 && r.jacobians > 0);
     assert!(furthest(&y, &p.exact(0.02)) < 1e-6);
 }
+
+/// Each state fades to 1 at a rate of its own. From `at` on, a strong pull with a sharp bend makes Newton's method fail, unless a step is very short.
+struct Bend {
+    at: f64,
+    evals: usize,
+}
+
+impl Problem for Bend {
+    fn size(&self) -> usize {
+        100
+    }
+    fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+        self.evals += 1;
+        assert!(self.evals < 100_000, "the same attempt again and again");
+        for (i, (out, y)) in out.iter_mut().zip(y).enumerate() {
+            let pull = if t > self.at { 1e6 * (1e6 * (y - 0.5)).atan() } else { 0.0 };
+            *out = -10f64.powf(i as f64 / 20.0) * (y - 1.0) - pull;
+        }
+    }
+    fn work(&self) -> Option<f64> {
+        Some(1.0)
+    }
+}
+
+#[test]
+fn newton_fails_when_gmres_gets_another_turn() {
+    // That attempt must count as one with nothing newer to try. It was made again and again.
+    let mut p = Bend { at: 0.5, evals: 0 };
+    let mut w = Stiff::new(&p);
+    let r = bdf(&mut p, &mut [0.0; 100], 0.0, 0.501, Options::default(), &mut w, &mut Saves::none());
+    assert_eq!(r.status, Status::Success);
+    assert!(r.products > 0 && r.factorisations > 0);
+}
