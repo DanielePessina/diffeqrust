@@ -256,14 +256,14 @@ class Simulator:
         """What was observed, rows x names, and how it changes along each column of `wanted`. There is a row for each time of each experiment, and none for
         the empty places behind a shorter one: a single long experiment would make many."""
         n, wanted = self._model.shape.size, wanted or self._model._columns(None, len(task.p))
-        every, saved, filled = len(self._model._y), raw.saved, ~np.isnan(task.at)
+        every, saved, filled = len(self._model._y), raw.saved, self._filled
         raw = raw._replace(saved=saved.reshape(1, -1, saved.shape[2]) if filled.all() else saved[filled][None])
         y, columns = raw.saved[0, :, :every], raw.columns(every, wanted.count)[0]
         inside, outside = self._places[self._places < n], self._places[self._places >= n] - n
         order = np.argsort(np.argsort(self._places >= n, kind="stable"))
         if not outside.size:
             return y[:, inside], columns[:, inside]
-        outputs, changes = self._model._outputs_of(np.nonzero(filled)[0], task.p, task.at[filled], y, columns, wanted)
+        outputs, changes = self._model._outputs_of(self._solve_of, task.p, task.at[filled], y, columns, wanted)
         return tuple(np.concatenate([a[:, inside], b[:, outside]], axis=1)[:, order] for a, b in ((y, outputs), (columns, changes)))
 
     def _weights(self, w):
