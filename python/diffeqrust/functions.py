@@ -8,7 +8,7 @@ import symengine as se
 
 from . import cache
 from . import tape as T
-from .formulas import Code, Derivatives, Numbers, code
+from .formulas import Derivatives, Numbers, code
 from .loops import Slopes, Trace, values, written_out
 from .machine import Loaded, Machine
 from .together import share_sums
@@ -128,10 +128,11 @@ class LoopFunction(Function):
 
     def _compiled(self):
         try:
-            return Loaded(cache.kept(self._key("values"), lambda: _values(self._trace, len(self._out))))
+            key = self._key("values")
+            return cache.remembered(key, lambda: Loaded(cache.kept(key, lambda: _values(self._trace, len(self._out)))))
         except NoLoops as why:
             self._way.warn(why)
-            return Code([*self._model._inputs, *self._more], self.formulas)
+            return code([*self._model._inputs, *self._more], self.formulas, 0)
 
     def _key(self, *what):
         return cache.key_of_loops(self._trace, what)
@@ -140,8 +141,10 @@ class LoopFunction(Function):
         """A function that makes the code of derivatives by `count` inputs, the first of which is at `first`, and their pattern. The loops are found now, so
         that the user hears at once if there are none."""
         key = self._key("slopes", first, count, list(always), dense)
+        if known := cache.recall(key):
+            return lambda: known, known.pattern
         if found := cache.find(key):
-            return lambda: Loaded(found[0]), found[1]
+            return lambda: cache.remembered(key, lambda: Loaded(*found)), found[1]
         begin = time.perf_counter()
         slopes = Slopes(self._trace, first, count, always, dense)
         took = time.perf_counter() - begin
@@ -150,7 +153,7 @@ class LoopFunction(Function):
             written = Written if irregular(slopes.loops) and short(slopes.loops) else None
             return Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1]), written), slopes.pattern
 
-        return lambda: Loaded(cache.kept(key, make, took)[0]), slopes.pattern
+        return lambda: cache.remembered(key, lambda: Loaded(*cache.kept(key, make, took))), slopes.pattern
 
     def _each_by(self, symbol):
         try:

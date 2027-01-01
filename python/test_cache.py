@@ -20,6 +20,7 @@ def disk(tmp_path, monkeypatch):
 
 
 def decay(rate=0.3, **more):
+    cache.recent.clear()  # These tests are about the files. Those of the code in memory are in test_memory.py.
     return Model(lambda t, y, p: {"a": -rate * p.k * y["a"] + np.exp(-y["a"])}, {"a": 1.0}, {"k": 2.0}, **more)
 
 

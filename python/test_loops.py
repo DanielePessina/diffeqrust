@@ -261,7 +261,7 @@ def test_loops_are_saved(small, tmp_path, monkeypatch):
     make = lambda rate=1.0: Model(lambda t, y, p: -rate * p.k * y * np.roll(y, 1) * y.sum(), np.ones(50), {"k": 1.0}, compile="auto")
     first = make()
     values = first.f(0, y, p), first.f.by_y(0, y, p)
-    cache.loaded.clear()
+    cache.loaded.clear(), cache.recent.clear()
     again = make()
     np.testing.assert_array_equal(again.f(0, y, p), values[0])
     np.testing.assert_array_equal(again.f.by_y(0, y, p), values[1])
