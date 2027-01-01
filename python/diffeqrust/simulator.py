@@ -59,13 +59,13 @@ class Simulator:
     solver       As in `Model.solve`.
     gradient     How `value_and_gradient` finds the gradient: "forward", with a sensitivity for each unknown, or "backward", through the
                  steps, which costs hardly more for many. "auto" takes "backward" if a solve needs more than 16 sensitivities, 48 with an explicit
-                 method, and "forward" where there is no way back.
+                 method, and "forward" where there is no way back. Backward, a fit needs `rtol=1e-5` or smaller.
 
     `names` lists the numbers in `x`, with each number of an array. `index` says what the values are. If a solve fails, its values are NaN, and
     `errors` has the reason for each experiment in the last call of this thread, or None. Several threads can use one `Simulator`.
     """
 
-    def __init__(self, model, experiments, unknown, observe=None, log10=(), solver=None, gradient="forward"):
+    def __init__(self, model, experiments, unknown, observe=None, log10=(), solver=None, gradient="auto"):
         experiments = [experiments] if isinstance(experiments, Experiment) else list(experiments)
         if not experiments or not all(isinstance(e, Experiment) for e in experiments):
             raise TypeError("a simulator needs a list of Experiment(t, schedule=..., parameters=...)")

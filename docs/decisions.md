@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: backwards by itself
+
+Trials on an M1 Pro, after the two changes below to recorded solves. 700 gradients with implicit methods on one thread, and whole fits with BDF from 10 starts.
+
+| Decision | | Why |
+|---|---|---|
+| `Simulator(gradient=...)`, `Model.simulator` and the `Misfit` of `workflows/` have the default `"auto"`, no longer `"forward"` | | few users would find the option. Above the limits the gradient is 3.1 times as fast in the median. A fit of egfr with 62 unknowns takes 1.9 instead of 7.6 s on 8 threads, with an error of 2e-7 instead of 3e-7. The reason against it is gone: with the steps of a recorded solve as they are now, the error of the gradient is 1.5 times that of forward in the median |
+| The limits stay: more than 16 columns, or 48 with an explicit method | | the largest loss of an implicit method is 1.58 times, with 3 states: 0.67 instead of 0.42 ms. From 8 states on it is 1.14 times. With Tsit5 and 3 stiff states it is 3.1 times |
+| The guide advises `rtol=1e-5` or smaller. The code does not check it | | backwards, 6 of 60 fits of a diffusion with BDF stopped too early at 1e-4, and 9 of 40 with Radau5. At 1e-5 and 1e-6 none did. Forwards none did at 1e-4 either. The likely cause is small jumps of the loss where the steps change. The parameters were off by at most 0.07 standard deviations |
+
 ## 1 January 2027: a faster way back
 
 Trials on an M1 Pro, one thread unless it says so. The error is that of the gradient, as below, on seven problems, with BDF, Kvaerno5, Radau5 and Rodas5P at tolerances of 1e-4, 1e-6 and 1e-9.

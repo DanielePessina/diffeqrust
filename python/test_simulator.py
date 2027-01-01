@@ -135,7 +135,9 @@ def test_the_number_of_threads_does_not_change_a_digit():
     code = "import test_simulator as t; sim, x = t.ring(t.RINGS); v, j = sim._values_and_jacobian(x); print(v.tobytes().hex(), j.tobytes().hex())"
     one, eight = (subprocess.run([sys.executable, "-c", code], env={**os.environ, "DIFFEQRUST_THREADS": n}, capture_output=True, text=True, check=True).stdout for n in ("1", "8"))
     assert one == eight and len(one) > 1000
-# `gradient="auto"` goes backward for many unknown numbers.
+
+
+# `gradient="auto"`, the default, goes backward for many unknown numbers.
 
 CHAIN = Model(lambda t, y, p: -p.k * y + p.k * np.roll(y, 1), np.arange(1.0, 25.0), {"k": np.linspace(0.5, 2.0, 24), "scale": 1.0, "own": 0.1},
               outputs=lambda t, y, p: {"y": p.scale * y + p.own * y[0]})
@@ -168,6 +170,13 @@ def test_auto_goes_backward_for_many_sensitivities_of_one_solve(runs):
     decay = Model(lambda t, y, p: -p.k * y, 1.0, {"k": 1.0})
     decay.simulator([Experiment([0, 1], parameters={"k": f"k{i}"}) for i in range(20)], [f"k{i}" for i in range(20)], gradient="auto").value_and_gradient(np.ones(20), sums)
     assert runs == [False]
+
+
+def test_auto_is_the_default(runs):
+    names = [f"k[{i}]" for i in range(17)]
+    for sim in (CHAIN.simulator([Experiment([0, 1])], names), simulator.Simulator(CHAIN, [Experiment([0, 1])], names)):
+        sim.value_and_gradient(np.ones(17), sums)
+        assert runs.pop() and not runs
 
 
 def test_auto_gives_the_digits_of_the_way_it_takes():
