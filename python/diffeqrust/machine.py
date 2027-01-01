@@ -279,7 +279,7 @@ def _write(b, f, known):
 
 def _call(b, name, *args):
     if getattr(b, "lanes", None) and name in lanes.OWN:
-        return b.lanes.call(b, name, args)
+        return b.lanes.call(b, name, *args)
     function = b.module.globals.get(f"{name}.f64") or ir.Function(b.module, ir.FunctionType(F64, [F64] * len(args)), f"{name}.f64")
     return b.call(function, args)
 

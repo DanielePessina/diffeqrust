@@ -85,25 +85,25 @@ The rule looks at the places, not at the model: more than half of all passes are
 
 ## `exp` and others in loops
 
-`exp`, `log`, `pow`, `sin`, `cos` and `tanh` of the system take one number at a time. `lanes.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
+`exp`, `log`, `sin`, `cos` and `tanh` of the system take one number at a time. `lanes.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
 
 | | Largest difference, in units in the last place | The system's function instead |
 |---|---:|---|
 | `exp`, `log` | 1 | never |
 | `sin`, `cos` | 2 | from 2^48 on |
 | `tanh` | 3 | never |
-| `pow` | 1 for exponents up to 10, otherwise 4 | a negative number, or an exponent from 128 on |
 
 0, infinity, NaN, and numbers below 2.2e-308 give what the system gives. If one argument in a loop needs the system's function, the loop notes it, and the whole function of the model is worked out once more with the system's functions. So such a call takes longer than before, but gives the system's numbers.
 
 The system's functions stay where ours would not help:
 
+- `pow`. As exact as the others, ours was only 3 % faster, and took 8 ms longer to compile.
 - Loops with fewer than 16 passes, small models, and code without loops.
 - Loops that do not read neighbours, or every second number. In `nerve`, where each loop reads every fourth number, LLVM does one pass at a time in any case.
 - Derivatives. Most of their time goes elsewhere, and their code would take up to 30 ms longer to compile.
 - Processors without FMA, which is `a * b + c` rounded once: x86 from before 2013. The code is made on the computer that runs it, which is asked for it.
 
-1 January 2027, M1 Pro, one thread: one `f` of 200 oscillators that all pull at each other, with 40,000 sines, went from 156 to 73 us, and one of a grid with 1,000 `exp` from 3.1 to 2.1 us. `pow` gains only 3 % there, with two lanes.
+1 January 2027, M1 Pro, one thread: one `f` of 200 oscillators that all pull at each other, with 40,000 sines, went from 156 to 73 us, and one of a grid with 1,000 `exp` from 3.1 to 2.1 us.
 
 The last digits of a solve can therefore differ between two kinds of processors, as they already do between two systems.
 

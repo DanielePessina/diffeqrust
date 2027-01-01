@@ -1,4 +1,4 @@
-"""`exp`, `log`, `pow`, `sin`, `cos` and `tanh` as plain arithmetic, for loops.
+"""`exp`, `log`, `sin`, `cos` and `tanh` as plain arithmetic, for loops.
 
 A call of the system's `exp` takes one number. LLVM cannot put it into the lanes of the processor, and so the whole loop around it stays slow. Here each
 function is a few products and sums without a branch: LLVM writes them into the loop, and then does two, four or eight numbers at once.
@@ -10,8 +10,10 @@ Elementary Functions, third edition 2016, chapter 11, which also has the trick i
 function, in 40 digits, at the Chebyshev points of the range of `r`. `test_lanes.py` works them out again.
 
 Also for 0, infinity, NaN and the smallest numbers, the result is at most this many units in the last place from the system's: 1 for `exp` and `log`, 2
-for `sin` and `cos`, 3 for `tanh`, 4 for `pow`. Where that would take many more steps, the loop notes that an argument was rare, and the whole function of
-the model is worked out once more with the system's functions: `sin` and `cos` from 2^48 on, `pow` of a negative number or with an exponent from 128 on.
+for `sin` and `cos`, 3 for `tanh`. From 2^48 on, `sin` and `cos` would take many more steps. So the loop notes that an argument was rare, and the whole
+function of the model is worked out once more with the system's functions.
+
+`pow` is not here: as exact as the others it was only 3 % faster than the system's, and took 8 ms longer to compile.
 """
 import math
 
@@ -116,27 +118,25 @@ def _power_of_two(b, k):
     return Number(b, b.bitcast(b.shl(b.add(k, I64(1023)), I64(52)), F64))
 
 
-def _near_zero(x, rest=None):
+def _near_zero(x):
     """x = k log(2) + r. Returns `k` and exp(r) - 1."""
     k, n = _whole(x, 1 / LOG2)
     r = k.fma(-LOG2_REST, k.fma(-LOG2, x))
-    r = r + rest if rest else r
     return n, (r * r).fma(_polynomial(r, EXP), r)
 
 
-def exp(x, rest=None):
-    """exp(x + rest). The result is 2^k exp(r), but 2^1024 is too large for a number and 2^-1074 too small to be exact: so it goes in two steps."""
+def exp(x):
+    """The result is 2^k exp(r), but 2^1024 is too large for a number and 2^-1074 too small to be exact: so it goes in two steps."""
     b = x.b
-    n, more = _near_zero(x, rest)
+    n, more = _near_zero(x)
     small = x < 0
     scale = _power_of_two(b, b.add(n, b.select(small, I64(200), I64(-200))))
     out = more.fma(scale, scale) * _choose(b, small, 2.0**-200, 2.0**200)
     return _choose(b, x > 710, math.inf, _choose(b, x < -746, 0, out))
 
 
-def _log(x):
-    """log(x) for x >= 0 in two parts, a number and a small rest. x = 2^k m, with m between 1/sqrt(2) and sqrt(2), and s = (m - 1) / (m + 1): then
-    log(m) = 2 s + s^3 P(s^2)."""
+def log(x):
+    """x = 2^k m, with m between 1/sqrt(2) and sqrt(2), and s = (m - 1) / (m + 1): then log(m) = 2 s + s^3 P(s^2). What a step loses goes into a rest."""
     b = x.b
     tiny = x < 2.0**-1022  # These have fewer digits, and no exponent of their own.
     y = _choose(b, tiny, x * 2.0**54, x)
@@ -154,22 +154,8 @@ def _log(x):
     most = a + twice
     back = most - a
     rest = (a - (most - back)) + (twice - back) + ((s * z).fma(_polynomial(z, LOG), s_rest + s_rest) + a_rest)
-    out = most + rest
-    return _choose(b, x < math.inf, _choose(b, x > 0, out, -math.inf), x), rest - (out - most)
-
-
-def log(x):
-    return _choose(x.b, x < 0, math.nan, _log(x)[0])
-
-
-def pow(x, y):
-    """exp(y log(x)), where the product has two parts as well. An error in it grows with its size."""
-    b = x.b
-    out, rest = _log(x)
-    a = y * out
-    more = y.fma(out, a * -1) + y * rest
-    result = exp(a, _choose(b, abs(a) < 800, more, 0))
-    return _choose(b, y == 0, 1, result)
+    positive = _choose(b, x < math.inf, most + rest, x)  # `x` is infinity or NaN.
+    return _choose(b, x < 0, math.nan, _choose(b, x == 0, -math.inf, positive))
 
 
 def _sine(x, quarters):
@@ -206,16 +192,12 @@ def tanh(x):
     return (e / (e + 2)).signed_as(x)
 
 
-def _rare(name, x, y=None):
-    """Whether only the system's function is exact here, or None if that never happens."""
-    b = x.b
-    if name in ("sin", "cos"):
-        return b.not_(abs(x) < 2.0**48)
-    if name == "pow":
-        return b.or_(b.icmp_signed("<", x.bits(), I64(0)), b.not_(abs(y) < 128))
+def _rare(x):
+    """Whether only the system's sine and cosine are exact here."""
+    return x.b.not_(abs(x) < 2.0**48)
 
 
-OWN = {f"llvm.{f.__name__}": f for f in (exp, log, pow, sin, cos, tanh)}
+OWN = {f"llvm.{f.__name__}": f for f in (exp, log, sin, cos, tanh)}
 
 
 class Lanes:
@@ -226,21 +208,20 @@ class Lanes:
         self.used = {}  # For each function of the system that is replaced, ours.
         self.note = None  # Where a loop notes that an argument was rare.
 
-    def call(self, b, name, args):
+    def call(self, b, name, x):
         """Our function in place of `name`. LLVM writes its steps into the loop."""
         if name not in self.used:
-            self.used[name] = self._written(name, len(args))
-        rare = _rare(OWN[name].__name__, *(Number(b, a) for a in args))
-        if rare is not None:
-            self._notes(b, rare)
-        return b.call(self.used[name], args)
+            self.used[name] = self._written(name)
+        if name in ("llvm.sin", "llvm.cos"):
+            self._notes(b, _rare(Number(b, x)))
+        return b.call(self.used[name], [x])
 
-    def _written(self, name, count):
-        own = _function(self.module, name.replace("llvm.", "own_"), count)
+    def _written(self, name):
+        own = _function(self.module, name.replace("llvm.", "own_"), 1)
         own.linkage = "internal"
         own.attributes.add("alwaysinline")
         b = ir.IRBuilder(own.append_basic_block())
-        b.ret(OWN[name](*(Number(b, a) for a in own.args)).value)
+        b.ret(OWN[name](Number(b, own.args[0])).value)
         return own
 
     def _notes(self, b, rare):
@@ -261,7 +242,7 @@ class Lanes:
         b.position_at_end(last)  # So that the text can go on behind it.
         copy = str(self.loops).replace('@"loops"', '@"again"').replace("noinline", "noinline optnone", 1)
         for name, own in self.used.items():
-            copy = copy.replace(own.get_reference(), _function(self.module, f"{name}.f64", len(own.args)).get_reference())
+            copy = copy.replace(own.get_reference(), _function(self.module, f"{name}.f64", 1).get_reference())
         again = ir.Function(self.module, self.loops.function_type, "again")
         with b.if_then(b.icmp_unsigned("!=", b.load(self.note), I64(0)), likely=False):
             b.call(again, self.loops.args)

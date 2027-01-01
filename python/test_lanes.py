@@ -10,7 +10,7 @@ from diffeqrust import BDF, Event, Model, Tsit5, lanes, machine, ways
 SPECIAL = np.resize([0.0, -0.0, 1, -1, 2, -2, 3, -3, 0.5, -0.5, 2.5, np.inf, -np.inf, np.nan, 5e-324, -5e-324, 1e-310, 2.0**-1022, np.nextafter(2.0**-1022, 0), 1.7e308, -1.7e308,
                     709.782712893384, 709.7827128933841, -708.3964185322641, -745.1332191019411, -745.1332191019413, -745.2, 710, 746, -746, 1e-20, 2.0**48 - 1, 2.0**48, 1e16, 1e22, 1e300,
                     20, -20.5, 127.9, 128, 2.0**53, 2.0**60, -2.0**61, 1e-300, math.pi, math.pi / 2, np.nextafter(1, 0), np.nextafter(1, 2)], 50)
-SYSTEM = {"exp": math.exp, "log": math.log, "sin": math.sin, "cos": math.cos, "tanh": math.tanh, "pow": math.pow}
+SYSTEM = {"exp": math.exp, "log": math.log, "sin": math.sin, "cos": math.cos, "tanh": math.tanh}
 SIZE = 2000  # So many numbers that there are lanes.
 
 
@@ -27,25 +27,24 @@ def seen(monkeypatch):
     return texts
 
 
-def system(name, *args):
+def system(name, x):
     """The function of the C library, which Python calls. Where C gives infinity or NaN, Python raises an error."""
-    def one(*a):
+    def one(x):
         try:
-            return SYSTEM[name](*a)
+            return SYSTEM[name](x)
         except (ValueError, OverflowError):
             with np.errstate(all="ignore"):
-                return float(getattr(np, {"pow": "power"}.get(name, name))(*a))
-    return np.array([one(*a) for a in zip(*(a.tolist() for a in args))])
+                return float(getattr(np, name)(x))
+    return np.array([one(v) for v in x.tolist()])
 
 
-def of_a_model(name, *args):
-    """The function as a loop of a model has it."""
-    rhs = (lambda t, y, p: {"a": y.a**y.b, "b": y.b}) if name == "pow" else (lambda t, y, p: {"a": getattr(np, name)(y.a)})
-    m = Model(rhs, dict(zip("ab", (np.ones(SIZE), np.ones(SIZE))[:len(args)])), {})
-    args = [np.resize(a, (-(-len(a) // SIZE), SIZE)) for a in args]
-    x = np.repeat(m._pack(0.0, np.ones(SIZE * len(args)), [], 0.0)[None], len(args[0]), 0)
-    x[:, 1:1 + SIZE * len(args)] = np.hstack(args)
-    return m.f.code(x)[:, :SIZE].ravel(), *(a.ravel() for a in args)
+def of_a_model(name, x):
+    """The function as a loop of a model has it. Returns its arguments too: as many as fill the last call."""
+    m = Model(lambda t, y, p: getattr(np, name)(y), np.ones(SIZE), {})
+    x = np.resize(x, (-(-len(x) // SIZE), SIZE))
+    rows = np.repeat(m._pack(0.0, np.ones(SIZE), [], 0.0)[None], len(x), 0)
+    rows[:, 1:1 + SIZE] = x
+    return m.f.code(rows)[:, :SIZE].ravel(), x.ravel()
 
 
 def steps_apart(a, b):
@@ -61,34 +60,25 @@ def arguments(name):
     g, n = np.random.default_rng(1), 20_000
     any_size = lambda low, high: 10 ** g.uniform(low, high, n) * g.choice([-1, 1], n)
     bits = g.integers(0, 2**64, n, np.uint64).view(float)
-    if name == "pow":
-        pairs = np.meshgrid(SPECIAL, SPECIAL)
-        base = g.uniform(0.3, 3, n)
-        return [np.concatenate(some) for some in ((np.resize(pairs[0], 2 * SIZE), 10 ** g.uniform(-3, 3, n), base, -base, abs(any_size(-323, 308))),
-                                                  (np.resize(pairs[1], 2 * SIZE), g.uniform(-10, 10, n), g.uniform(-127, 127, n), g.integers(-9, 9, n).astype(float), g.uniform(-2, 2, n)))]
     usual = {"exp": g.uniform(-746, 710, n), "log": abs(any_size(-323, 308)), "tanh": g.uniform(-22, 22, n)}.get(name, g.integers(1, 2**47, n) * (math.pi / 2))
-    return [np.concatenate([np.resize(SPECIAL, SIZE), usual, any_size(-20, 3), any_size(0, 14), g.uniform(-3, 3, n), any_size(15, 20), bits])]
+    return np.concatenate([np.resize(SPECIAL, SIZE), usual, any_size(-20, 3), any_size(0, 14), g.uniform(-3, 3, n), any_size(15, 20), bits])
 
 
 @pytest.mark.parametrize("name", SYSTEM)
 def test_the_same_as_the_system_gives(name):
-    mine, *args = of_a_model(name, *arguments(name))
-    far = steps_apart(mine, system(name, *args))
+    mine, x = of_a_model(name, arguments(name))
+    far = steps_apart(mine, system(name, x))
     at = far.argmax()
-    assert far[at] <= 4, (*(a[at] for a in args), mine[at])
+    assert far[at] <= 3, (x[at], mine[at])
 
 
-@pytest.mark.parametrize("name", ["sin", "pow"])
-def test_one_rare_argument_sends_all_to_the_system(name):
+def test_one_rare_argument_sends_all_to_the_system():
     """Also if the loop adds to something, which must not be added twice."""
-    rhs = lambda t, y, p: {"a": np.sin(y.a - y.a[:, None]).sum(0) if name == "sin" else (y.a + y.a[:, None]) ** p.n @ np.ones(40)}
-    m = Model(rhs, {"a": np.ones(40)}, {"n": 3.0})
-    for rare in (1e17, np.nan) if name == "sin" else (-5.0, np.nan):
+    m = Model(lambda t, y, p: np.sin(y - y[:, None]).sum(0), np.ones(40), {})
+    for rare in (1e17, np.nan):
         y = np.linspace(0, 1, 40)
         y[7] = rare
-        with np.errstate(all="ignore"):
-            right = np.sin(y - y[:, None]).sum(0) if name == "sin" else ((y + y[:, None]) ** 3.0).sum(1)
-        np.testing.assert_allclose(m.f(0, y, [3.0]), right, rtol=1e-12)
+        np.testing.assert_allclose(m.f(0, y, []), np.sin(y - y[:, None]).sum(0), rtol=1e-12)
 
 
 def test_a_processor_without_fma_gets_the_system_s_functions(monkeypatch, seen):
