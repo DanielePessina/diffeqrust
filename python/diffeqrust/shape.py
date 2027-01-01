@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from .symbols import Named
+from .compile.symbols import Named
 
 
 class Parts(dict):

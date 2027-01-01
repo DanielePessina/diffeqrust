@@ -1,6 +1,6 @@
 """Fits the unknown numbers of a PEtab problem to its measurements, from random starts. Needs SciPy and `diffeqrust[petab]`.
 
-    PYTHONPATH=python python workflows/fit_petab.py python/petab_problems/boehm/problem.yaml [starts]
+    PYTHONPATH=python python workflows/fit_petab.py python/tests/petab_problems/boehm/problem.yaml [starts]
 
 Prints minus the logarithm of how likely the measurements are, which is smallest for the best fit.
 """

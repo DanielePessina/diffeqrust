@@ -36,4 +36,4 @@ jobs:
       - run: ./build.sh
       - name: Python
         working-directory: python
-        run: uv run --group dev pytest -q . ../workflows
+        run: uv run --group dev pytest -q tests ../workflows

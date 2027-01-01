@@ -7,4 +7,4 @@ from .simulator import Experiment
 from .solution import Solution
 from .solvers import (BDF, Bs3, Dopri5, KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5, Radau5, Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P,
                       Rosenbrock23, TRBDF2, Tsit5)
-from .symbols import balance, integral, safe_where, sparse_dot
+from .compile.symbols import balance, integral, safe_where, sparse_dot

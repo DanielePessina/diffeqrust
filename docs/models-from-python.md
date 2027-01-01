@@ -14,16 +14,21 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 | `c_model.py` | `Model.from_c`: a `Model` whose equations and derivatives are functions of a C file |
 | `plain.py` | `Model.from_function`: functions that are only called |
 | `events.py`, `solvers.py`, `solution.py` | `Event` and `add`; `BDF` and the others; `Solution` |
-| `reading.py`, `ways.py` | runs the user's functions once; the choice between a formula for each value and loops |
-| `symbols.py`, `formulas.py` | a formula for each value: what NumPy sees instead of numbers; derivatives and machine code |
-| `machine.py` | machine code, for formulas and for loops |
-| `tape.py`, `arrays.py`, `loops.py`, `along.py` | loops: [loops.md](loops.md) |
-| `together.py`, `written.py` | the same without loops, for networks: [loops.md](loops.md#networks) |
-| `functions.py` | the functions of a model with their derivatives, made in either way |
 | `cache.py` | compiled code in memory and on disk |
 | `shape.py` | how a dictionary of numbers and arrays becomes one long row, and back |
 | `simulator.py` | plain tables for an optimiser |
-| `jax.py`, `sbml.py`, `petab.py` | the ways to and from other packages |
+| `jax.py`, `torch.py`, `sbml.py`, `petab.py` | the ways to and from other packages |
+| `_core.py` | calls the library in Rust |
+
+| File in `python/diffeqrust/compile/` | What |
+|---|---|
+| `reading.py`, `ways.py` | runs the user's functions once; the choice between a formula for each value and loops |
+| `symbols.py`, `formulas.py` | a formula for each value: what NumPy sees instead of numbers; derivatives and machine code |
+| `machine.py` | machine code, for formulas and for loops |
+| `notes.py`, `arrays.py`, `loops.py`, `along.py` | loops: [loops.md](loops.md) |
+| `together.py`, `written.py` | the same without loops, for networks: [loops.md](loops.md#networks) |
+| `functions.py` | the functions of a model with their derivatives, made in either way |
+| `arithmetic.py`, `neighbours.py` | `exp` and others inside loops; neighbouring sums together: [loops.md](loops.md) |
 
 `workflows/` has scripts that only use what is public: `misfit.py` and `fit_petab.py`.
 

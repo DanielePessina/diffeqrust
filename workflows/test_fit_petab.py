@@ -10,7 +10,7 @@ pytest.importorskip("petab")
 import fit_petab as example
 from diffeqrust import BDF, petab
 
-FILES = Path(__file__).parents[1] / "python" / "petab_problems"
+FILES = Path(__file__).parents[1] / "python" / "tests" / "petab_problems"
 TIGHT = BDF(rtol=1e-9, atol=1e-12)  # Some concentrations of Fujita are far below 1.
 # Minus the log-likelihood at the published parameters, from the tests of AMICI (tests/benchmark_models/benchmark_models.yaml).
 PUBLISHED = {"boehm": 138.22199693517703, "fujita": -53.08377736998929}

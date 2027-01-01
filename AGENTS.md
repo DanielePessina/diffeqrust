@@ -9,16 +9,17 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 - Not a port of another package. Methods come from papers. Our licence is AGPL-3.0, and a separate licence is also offered: code or numbers from elsewhere need a permissive licence, a comment that names the source, and its text in `licenses/`. KLU and UMFPACK (LGPL, GPL): only their papers. An idea that we saw in another package also gets a comment: the package, the function and the paper.
 - What matters most: batches, events, DAEs, threads, error control. Population balances and PDEs come later.
 - Crates are welcome where a measurement shows that they are clearly faster or make the code clearly simpler.
+- A file names what it imports. No `use crate::*`; only tests take everything of the file they test.
 - No abstraction or option that nothing uses yet.
 
 ## Where things are
 
 | Folder | What |
 |---|---|
-| `crates/bde/` | The solver. One loop per family (`bdf`, `rosenbrock`, `dirk`, `radau`, `explicit`), shared parts in `track`, `events`, `linear`, `start`, `solve`. Derivatives: forwards in `sens`, backwards in `tape`, and `*_sens` for each family |
+| `crates/bde/` | The solver. `methods/` has one loop per family (`bdf`, `rosenbrock`, `dirk`, `radau`, `explicit`), which share `linear/` and `stepping/`. `derivatives/`: forwards in `sens`, backwards in `tape`, and `*_sens` for each family |
 | `crates/lu/` | Sparse LU: ordering, plan, factorisation, batches of four |
 | `crates/models/` | Test problems |
-| `crates/capi/`, `python/` | C interface and Python package |
+| `crates/capi/`, `python/` | C interface and Python package. `python/diffeqrust/compile/` makes machine code of a model; the files around it are what users call |
 | `workflows/` | Fits that use the package, as scripts. Only public names |
 | `docs/` | Guides and details by subject. The index is [docs/README.md](docs/README.md). |
 | `site/` | Makes web pages of `docs/`: `site/build.sh`, then `python3 -m http.server -d build/site`. In Blood, which only this folder needs. `site/live` is the solver in the browser, for the plots |
@@ -29,13 +30,13 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-./build.sh && cd python && uv run --group dev pytest -q . ../workflows     # Python loads the built file, not the source
+./build.sh && cd python && uv run --group dev pytest -q tests ../workflows     # Python loads the built file, not the source
 ```
 
 ## Documentation
 
 - The guides, which are all pages above "Inside" in the index, say what is true now. A change that makes one wrong also changes it, in the same commit. History belongs in `decisions.md`.
-- Tests run the examples from the pages: `python/test_examples_page.py` those of the guides, `examples.md` and the front page, with what they print; `python/test_api_page.py` those of `python.md` and `all-methods.md`; and `cargo test` those of `rust.md`. `python/test_links.py` follows the links between all pages.
+- Tests run the examples from the pages: `python/tests/test_examples_page.py` those of the guides, `examples.md` and the front page, with what they print; `python/tests/test_api_page.py` those of `python.md` and `all-methods.md`; and `cargo test` those of `rust.md`. `python/tests/test_links.py` follows the links between all pages.
 - A measured time has its date and what measured it.
 - One page for each question of a user. `getting-started.md` stays short, and `python.md` is for looking things up.
 - A guide stands on its own: its first program is complete, and the next ones go on from it. What the package cannot do yet is said once, in `getting-started.md`.
