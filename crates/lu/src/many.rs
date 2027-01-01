@@ -3,7 +3,9 @@
 //! A single solve waits for memory and for the last addition of each sum. With more right sides the processor has
 //! enough independent sums to stay busy, and each number of L and U is loaded once for all of them.
 
-use super::*;
+use crate::factor::Factors;
+use crate::plan::Plan;
+use crate::simd::F64x4;
 
 /// One row of the right sides: `4 Q` numbers.
 pub type Row<const Q: usize> = [F64x4; Q];

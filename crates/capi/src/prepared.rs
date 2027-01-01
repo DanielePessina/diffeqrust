@@ -12,7 +12,7 @@ use super::matrices::{Columns, Matrix, Slopes};
 use super::model::{Derivatives, Live, Model, Parts, Plan};
 use super::places::Places;
 use super::{kept, linear_of, method_of, tell};
-use solver::{Method, Options, Pattern, Saves, Solved, Start, Status, Stiff, integrate};
+use bde::{Method, Options, Pattern, Saves, Solved, Start, Status, Stiff, integrate};
 use std::mem;
 use std::sync::Arc;
 
@@ -269,7 +269,7 @@ fn on_all_cores<T: Send>(count: usize, work: &mut Stiff, one: impl Fn(usize, &mu
         return vec![one(0, work)];
     }
     let work = &*work;
-    solver::on_all_cores(count, || work.clone(), one)
+    bde::on_all_cores(count, || work.clone(), one)
 }
 
 /// Part `i` of an array that has `size` values for each solve.
@@ -306,8 +306,8 @@ impl Batch<'_> {
         let finish = |i, p: Model<'_>, solved| places.fill(i, p.parts.n, p.live, solved, !self.limits.is_empty());
         // Four at once can have no columns, and cannot be recorded.
         let plain = self.limits.is_empty() && self.column_which.is_empty();
-        if plain && solver::use_lanes(method, count, work) {
-            return solver::solve_in_lanes(count, &start, &finish, o, work);
+        if plain && bde::use_lanes(method, count, work) {
+            return bde::solve_in_lanes(count, &start, &finish, o, work);
         }
         on_all_cores(count, work, |i, work| {
             let Start { mut p, mut y, t0, t1, mut saves } = start(i);

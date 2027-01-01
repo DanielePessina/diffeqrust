@@ -569,3 +569,14 @@ Trials on an M1 Pro, one thread.
 | Decision | | Why |
 |---|---|---|
 | `bench/` and `crates/quick` are in a repository of their own | | they time this package against its older versions and against other packages, with data and programs that no user needs. The tests here keep small copies of eleven models, in `python/loop_models.py` |
+
+## 1 January 2027: files by subject
+
+| Decision | | Why |
+|---|---|---|
+| Folders in `crates/bde/src`, in `python/diffeqrust` (`compile/`) and for the Python tests | | 41 and 31 files next to each other did not show where to begin. Public names stay as they were |
+| The crates stay apart | | the compiler then makes sure that `lu` knows nothing of solvers, and `bde` nothing of C. Python gets one file anyway |
+| A Rust file names its imports | | with `use super::*` nobody could see what a file depends on |
+| Python loads `libbde_capi`, and not `libbde` | | two crates built a library of the same name. The functions in it keep theirs |
+| The steps of a Python model are `Notes`, in `compile/notes.py`, and no `Tape` | | a tape is what a solve records for the way back. `lanes.py` became `arithmetic.py`, as lanes are four solves at once |
+| No PyO3 | | nearly all that crosses the border are arrays and addresses of compiled functions, so it would save little |

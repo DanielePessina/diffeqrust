@@ -6,7 +6,7 @@ import numpy as np
 from . import _core
 from .events import WAYS, add
 from .model import Model, _checked_events, _Raw
-from .reading import one_state, positions
+from .compile.reading import one_state, positions
 from .schedules import in_order
 from .shape import Shape
 from .solvers import EXPLICIT

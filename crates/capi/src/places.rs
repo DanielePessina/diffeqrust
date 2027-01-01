@@ -74,7 +74,7 @@ mod tests {
         let (mut y, mut states, mut ends) = (vec![0.0; count], vec![0.0; 3 * count], vec![0.0; count]);
         let (mut counters, mut codes) = (vec![0; COUNTERS * count], vec![0; count]);
         let places = Places::new(&mut y, &mut states, &mut ends, &mut counters, &mut codes);
-        solver::on_all_cores(
+        bde::on_all_cores(
             count,
             || (),
             |i, ()| {

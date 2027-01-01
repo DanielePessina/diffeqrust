@@ -1,7 +1,11 @@
 //! The numbers of a sparse LU, for a pattern that `plan` has prepared.
 //! LU writes a matrix as a lower triangle L times an upper triangle U. After that, solving is cheap.
 
-use super::*;
+use crate::kernels::{BROAD, DEPTH, add_row, pack_a, pack_b, sub_packed, sub_small};
+use crate::library::{Library, turn};
+use crate::plan::Plan;
+use crate::simd::F64x4;
+use crate::tiny::{TINY, eliminate_tiny, solve_tiny};
 
 /// Columns eliminated together inside a wide block, and how many of them before the rest is touched.
 pub(crate) const PANEL: usize = 8;

@@ -1,0 +1,773 @@
+//! Backward differentiation formulas of order 1 to 6, in the form with less error (NDF).
+//! Each step predicts the next state from the last few, then corrects it with Newton's method.
+//!
+//! L. F. Shampine and M. W. Reichelt, SIAM Journal on Scientific Computing 18 (1997), 1. The history is kept
+//! as backward differences for the current step size. How long a factorisation is used, and when Newton's
+//! method has converged, follows the ideas of CVODE: A. C. Hindmarsh and others, ACM Transactions on
+//! Mathematical Software 31 (2005), 363.
+
+use crate::derivatives::sens::{Sens, worst};
+use crate::linear::gmres::Near;
+use crate::linear::turns::Turns;
+use crate::methods::rosenbrock::Stiff;
+use crate::options::{Options, Report, Status, valid, why_failed};
+use crate::problem::Problem;
+use crate::stepping::size::{initial_step, least_step, next_goal};
+use crate::stepping::start::{first_size, ready};
+use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
+use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
+use lu::F64x4;
+
+/// The highest order. From 7 on the formulas are not stable.
+pub(crate) const MOST: usize = 6;
+
+/// How many differences a state of the highest order needs, itself included.
+pub(crate) const ROW: usize = MOST + 1;
+
+pub(crate) const KAPPA: [f64; ROW] = [0.0, -0.1850, -0.1111111111111111, -0.0823, -0.0415, 0.0, 0.0];
+
+/// `1 + 1/2 + .. + 1/k`.
+pub(crate) const HARMONIC: [f64; ROW] = [0.0, 1.0, 1.5, 1.8333333333333333, 2.0833333333333335, 2.283333333333333, 2.45];
+
+/// Newton's method may leave this part of the allowed error.
+pub(crate) const NEWTON: f64 = 0.1;
+
+/// GMRES may leave this part of what Newton's method may leave. As in CVODE.
+pub(crate) const LINEAR: f64 = 0.05;
+
+/// A factorisation is used while `c` is this close to its own, and for this many steps.
+pub(crate) const DRIFT: f64 = 0.3;
+
+pub(crate) const AGE: usize = 30;
+
+/// If a round of Newton's method leaves more than this of the error, the Jacobian is too old: G. Söderlind,
+/// The Automatic Control of Numerical Integration, CWI Quarterly 11 (1998), 55.
+pub(crate) const SLOW: f64 = 0.2;
+
+/// The step size changes only for a gain of this much.
+pub(crate) const WORTH: f64 = 1.5;
+
+/// After so many failures in a row the history is thrown away: it may be of no use to shorter steps.
+pub(crate) const STUCK: usize = 4;
+
+/// After a failed step of order 6, so many steps go by before it is tried again. Each time twice as many.
+pub(crate) const PAUSE: usize = 100;
+
+/// The highest order allowed now. Order 6 is stable only within 18 degrees of the negative axis, order 5 within 52, so a step of order 6
+/// that fails may be a sign of that: then it has to wait. The angles: L. Lóczi, arXiv 1901.08347 (2019).
+struct Ceiling {
+    most: usize,
+    wait: usize,
+    pause: usize,
+}
+
+impl Ceiling {
+    fn now(&self) -> usize {
+        if self.wait > 0 { self.most.min(5) } else { self.most }
+    }
+
+    /// The order to go on with after a failed step of order `k`.
+    fn after_failure(&mut self, k: usize) -> usize {
+        if k == 6 {
+            self.wait = self.pause;
+            self.pause *= 2;
+        }
+        k.min(self.now())
+    }
+}
+
+#[inline(always)]
+pub(crate) fn alpha(k: usize) -> f64 {
+    (1.0 - KAPPA[k]) * HARMONIC[k]
+}
+
+/// The error of order `k` is this times the correction to the prediction.
+#[inline(always)]
+pub(crate) fn error_part(k: usize) -> f64 {
+    KAPPA[k] * HARMONIC[k] + 1.0 / (k + 1) as f64
+}
+
+/// Root of the mean square of `x`, each number times its part of `per`.
+#[inline]
+pub(crate) fn rms(x: &[f64], per: &[f64]) -> f64 {
+    for_size!(x.len(), rms_of::<>(x, per))
+}
+
+fn rms_of<const N: usize>(x: &[f64], per: &[f64]) -> f64 {
+    let n = if N > 0 { N } else { x.len() };
+    let (x, per) = (&x[..n], &per[..n]);
+    // Sum of squares, four numbers at a time.
+    let mut lanes = F64x4::splat(0.0);
+    let mut i = 0;
+    while i + 4 <= n {
+        let r = F64x4::load(x, i) * F64x4::load(per, i);
+        lanes = F64x4::fma(r, r, lanes);
+        i += 4;
+    }
+    let mut sum = lanes.sum();
+    // The numbers that are left.
+    for i in i..n {
+        let r = x[i] * per[i];
+        sum += r * r;
+    }
+    (sum / n as f64).sqrt()
+}
+
+/// What a correction is multiplied by if the factors belong to `c_of` and not to `c`: this makes up for a part of the difference.
+#[inline(always)]
+pub(crate) fn relaxation(c: f64, c_of: f64) -> f64 {
+    2.0 * (c / c_of) / (1.0 + c / c_of)
+}
+
+/// What turns the differences of order `k` for one step size into those for `by` times that size.
+pub(crate) fn rescaling(k: usize, by: f64) -> [f64; ROW * ROW] {
+    // The product of two such tables: one for the change, one for no change.
+    let mut a = [0.0; ROW * ROW];
+    let mut u = [0.0; ROW * ROW];
+    // The first row is all ones.
+    a[..=k].fill(1.0);
+    u[..=k].fill(1.0);
+    // Fill the other rows: `a` for the new step size, `u` for the same one.
+    for i in 1..=k {
+        for j in 1..=k {
+            a[i * ROW + j] = a[(i - 1) * ROW + j] * ((i - 1) as f64 - by * j as f64) / i as f64;
+            u[i * ROW + j] = u[(i - 1) * ROW + j] * ((i - 1) as f64 - j as f64) / i as f64;
+        }
+    }
+    // Multiply the two.
+    let mut r = [0.0; ROW * ROW];
+    for i in 0..=k {
+        for j in 0..=k {
+            for m in 0..=k {
+                r[i * ROW + j] += a[i * ROW + m] * u[m * ROW + j];
+            }
+        }
+    }
+    r
+}
+
+/// Changes the differences in `d` to a step size that is `by` times the old one.
+pub(crate) fn rescale(d: &mut [f64], n: usize, k: usize, by: f64) {
+    // One table for all states.
+    let r = rescaling(k, by);
+    // Apply it to the differences of each state.
+    for x in 0..n {
+        let mut new = [0.0; ROW];
+        for j in 1..=k {
+            let mut sum = 0.0;
+            for i in 1..=k {
+                sum = r[i * ROW + j].mul_add(d[i * n + x], sum);
+            }
+            new[j] = sum;
+        }
+        for j in 1..=k {
+            d[j * n + x] = new[j];
+        }
+    }
+}
+
+/// The state at `s` steps after the last one (so `s` is in -1..0), from the differences there.
+pub(crate) fn look_back(s: f64, d: &[f64], k: usize, zero: &[f64], out: &mut [f64]) {
+    // The weight of each difference in the polynomial.
+    let mut c = [0.0; ROW];
+    c[0] = 1.0;
+    for j in 1..=k {
+        c[j] = c[j - 1] * (s + (j - 1) as f64) / j as f64;
+    }
+    sum_up(out, zero, d, &c[..=k]);
+}
+
+/// The same at `x` in 0..1 of a step that is not in the differences yet, only `corr`, its correction: the weight of each difference, and
+/// the derivatives of the weights by `x`. The correction has the weight of the last difference.
+fn weights_in_step(x: f64, k: usize) -> ([f64; ROW], [f64; ROW]) {
+    let (mut c, mut slopes) = ([0.0; ROW], [0.0; ROW]);
+    let (mut term, mut slope) = (1.0, 0.0);
+    c[0] = 1.0;
+    for j in 1..=k {
+        let by = (x + j as f64 - 2.0) / j as f64;
+        slope = slope * by + term / j as f64;
+        term *= by;
+        c[j] = c[j - 1] + term;
+        slopes[j] = slopes[j - 1] + slope;
+    }
+    (c, slopes)
+}
+
+/// The sum of the differences in `d` and the correction, with the weights `c`.
+fn add_up(c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
+    sum_up(out, zero, d, c);
+    let last = c[c.len() - 1];
+    for (v, e) in out.iter_mut().zip(corr) {
+        *v += last * e;
+    }
+}
+
+/// The same for the numbers `which`.
+fn add_up_some(which: &[usize], c: &[f64], d: &[f64], corr: &[f64], zero: &[f64], out: &mut [f64]) {
+    sum_up_some(which, out, zero, d, c);
+    for &i in which {
+        out[i] += c[c.len() - 1] * corr[i];
+    }
+}
+
+/// Puts `f - M (psi + corr) / c` in `b`.
+fn newton_side<const N: usize>(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) {
+    let n = if N > 0 { N } else { w.b.len() };
+    let (corr, psi, f) = (&corr[..n], &psi[..n], &w.f[..n]);
+    // Without a mass matrix there is nothing to multiply.
+    if w.linear.mass.is_empty() {
+        let b = &mut w.b[..n];
+        for i in 0..n {
+            b[i] = f[i] - per_c * (psi[i] + corr[i]);
+        }
+    } else {
+        for i in 0..n {
+            w.r[i] = per_c * (psi[i] + corr[i]);
+        }
+        w.linear.mass_times(&w.r, &mut w.b);
+        for i in 0..n {
+            w.b[i] = f[i] - w.b[i];
+        }
+    }
+}
+
+/// Adds `by` to the correction, and puts the state that it leads to in `y1`.
+fn apply<const N: usize>(by: &[f64], guess: &[f64], corr: &mut [f64], y1: &mut [f64]) {
+    let n = if N > 0 { N } else { by.len() };
+    let (by, guess, corr, y1) = (&by[..n], &guess[..n], &mut corr[..n], &mut y1[..n]);
+    for i in 0..n {
+        corr[i] += by[i];
+        y1[i] = guess[i] + corr[i];
+    }
+}
+
+/// Integrates `y` in place from `t0` to `t1`, in either direction, with orders up to `max_order` of the options. If `y` has columns for
+/// sensitivities behind the state, they are solved too; with a mass matrix only if that is diagonal.
+pub fn bdf<P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
+    bdf_with(NEWTON, p, y, t0, t1, o, w, save)
+}
+
+/// Newton's method ends when the error that it leaves is below `newton` times the tolerance.
+pub(crate) fn bdf_with<P: Problem>(
+    newton: f64,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: Options<'_>,
+    w: &mut Stiff,
+    save: &mut Saves,
+) -> Report {
+    let n = w.linear.n;
+    let all = y.len();
+    // Refuse bad input.
+    if !valid(o, n, y, t0, t1) || !(1..=MOST).contains(&o.max_order) {
+        return Report::new(Status::BadInput, t0);
+    }
+    let mut r = Report::new(Status::Success, t0);
+    // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
+    let tape = save.tape.on;
+    let wanted = tape || all > n;
+    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, newton) {
+        Ok(both) => both,
+        Err(status) => return Report::new(status, t0),
+    };
+    // Room for the state and its history.
+    // Difference `j` is the state `j` of `k`; the last ones tell the error of the next higher order.
+    w.fit(all, (MOST + 3) * all);
+    // Nothing to solve: only save.
+    if t0 == t1 {
+        save.tape.start(p, &mut w.linear, t0, y, false);
+        track.restart(p, save, t0, y, o);
+        return r;
+    }
+    // Direction of time, largest step, and the counters before this solve.
+    let dir = track.dir;
+    let h_max = o.longest(t1 - t0);
+    let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations, w.gmres.products);
+    // The correction, the fixed part of the formula, and the prediction.
+    let mut corr = vec![0.0; all];
+    let mut psi = vec![0.0; all];
+    let mut guess = vec![0.0; all];
+    // One over the error allowed in each state.
+    let mut per = vec![0.0; all];
+
+    // Where the solve stands: time, step size, order, steps of equal size, failures.
+    let mut t = t0;
+    let mut h = 0.0f64;
+    let mut k = 1;
+    let mut equal = 0;
+    let mut restart = true;
+    let mut failures = 0;
+    let mut ceiling = Ceiling { most: o.max_order, wait: 0, pause: PAUSE };
+    // The factorisation: whether there is one, its `c`, how many steps ago, and whether `J` belongs to this step.
+    // With GMRES there are no factors, only a Jacobian that is ready for its products.
+    let mut have = false;
+    let mut c_of = 0.0;
+    let mut age = 0;
+    // Whose turn it is to solve the linear systems, and whether what we have is for GMRES.
+    let mut turns = Turns::new(p, w, o, wanted);
+    let mut iterative = false;
+    // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
+    let mut j_age = 0;
+    let mut new_j = true;
+    // How much of the error a round of Newton's method leaves.
+    let mut rate = 1.0f64;
+    // Why the last attempt failed.
+    let mut trouble = Status::StepTooSmall;
+    r.status = Status::MaxSteps;
+    // Each round is one attempt at a step.
+    while r.accepted + r.rejected < o.max_steps {
+        // Go to the next stop, such as a dose, or to the end.
+        let (goal, left) = next_goal(p, t, t1, dir);
+        // Start afresh: at the beginning, after an event or a stop, or after many failures.
+        if restart {
+            restart = false;
+            let known = h;
+            // The slope here; with a mass matrix, `settle` finds it and moves `y` onto the constraints.
+            if w.linear.mass.is_empty() {
+                p.rhs(t, &y[..n], &mut w.ft);
+                r.evals += 1;
+                if !all_finite(&w.ft) {
+                    r.status = Status::NonFinite;
+                    break;
+                }
+            } else {
+                if !track.settle(w, p, t, dir * left, &mut y[..n], o) {
+                    r.status = Status::Inconsistent;
+                    break;
+                }
+                h = first_size(&w.ft, &y[..n], t, left, o);
+            }
+            if wanted && track.spoiled(&mut save.tape, t) {
+                r.status = Status::NoDerivative;
+                break;
+            }
+            // The derivatives of the states without a rate.
+            if let Some(status) = sens.begin(p, &mut w.linear, &mut save.tape, true, t, y) {
+                r.status = status;
+                break;
+            }
+            // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
+            if track.begin(p, save, t0, t, y, o) {
+                restart = true;
+                continue;
+            }
+            // Choose the first step size, but not after failures.
+            if failures > 0 {
+                h = known;
+            } else if o.h0 > 0.0 {
+                h = o.h0;
+            } else if w.linear.mass.is_empty() {
+                copy(&mut w.k[..n], &w.ft);
+                h = initial_step(&mut |tt, yy, out| p.rhs(tt, yy, out), t, dir, left, 1, &y[..n], &mut w.k, &mut w.y1[..n], o);
+                r.evals += 1;
+            }
+            h = h.min(h_max).min(left);
+            // Begin with order 1 and without old factors.
+            k = 1;
+            equal = 0;
+            have = false;
+            new_j = true;
+            rate = 1.0;
+            // The history: the state, and below h times its slope.
+            w.k.fill(0.0);
+            copy(&mut w.k[..all], y);
+            if sens.m > 0 && !sens.start(p, &mut w.linear, t, dir * h, y, &w.ft, &mut w.k[all + n..2 * all]) {
+                r.status = Status::NoDerivative;
+                break;
+            }
+            copy(&mut w.k[all..all + n], &w.ft);
+            for v in &mut w.k[all..2 * all] {
+                *v *= dir * h;
+            }
+            // The error allowed in each number.
+            allow(&sens, y, o, &mut per);
+        }
+        // Fit the step to end exactly at the goal. If less than two steps are left, make them equal: a tiny last one
+        // would need new factors.
+        let fit = if left <= h * (1.0 + 1e-9) {
+            left
+        } else if left < 2.0 * h {
+            0.5 * left
+        } else {
+            h
+        };
+        if fit != h {
+            rescale(&mut w.k, all, k, fit / h);
+            h = fit;
+            equal = 0;
+        }
+        let last = h >= left * (1.0 - 1e-9);
+        // Give up if the step is lost in the rounding of t.
+        if !last && h <= least_step(t) {
+            r.status = trouble;
+            break;
+        }
+        // Where the step ends, and the factor `c` of the formula.
+        let t_new = if last { goal } else { t + dir * h };
+        let c = dir * h / alpha(k);
+
+        // Prediction, and the part of the formula that does not change.
+        sum_up(&mut guess, &w.zero, &w.k, &[1.0; ROW][..=k]);
+        let part = HARMONIC.map(|v| v / alpha(k));
+        sum_up(&mut psi, &w.zero, &w.k, &part[..=k]);
+
+        let mut converged = false;
+        let mut singular = false;
+        // Without a Jacobian there is nothing that could be newer.
+        let mut fresh = turns.free();
+        // Whether `w.f` belongs to the guess.
+        let mut known = false;
+        // Solving the columns has just made a Jacobian for the last state, which is as good as one for the guess.
+        let keep = if sens.m > 0 { 2 } else { w.linear.keep(o) };
+        turns.attempt(c);
+        // Correct the prediction; if that fails, once more with a new Jacobian.
+        loop {
+            // Factor the matrix M / c - J, if the old factors are too far off or too old.
+            let oldest = if iterative && !w.linear.differenced { turns.oldest } else { AGE };
+            if !have || iterative != turns.gmres || (c / c_of - 1.0).abs() > DRIFT || age >= oldest {
+                // First a new Jacobian J = df/dy, if it is time for one.
+                if turns.free() {
+                    new_j = true;
+                } else if new_j || j_age >= keep {
+                    p.rhs(t_new, &guess[..n], &mut w.f);
+                    r.evals += 1;
+                    w.linear.differentiate(p, t_new, &guess[..n], &w.f, o);
+                    new_j = false;
+                    j_age = 0;
+                    fresh = true;
+                    known = true;
+                }
+                iterative = turns.gmres;
+                if iterative {
+                    if !turns.free() {
+                        w.gmres.renew(&w.linear);
+                    }
+                } else if !w.linear.factor(1.0 / c) {
+                    // No usable factors: try a new Jacobian, or give up this step.
+                    have = false;
+                    if !fresh {
+                        new_j = true;
+                        continue;
+                    }
+                    singular = true;
+                    break;
+                }
+                have = true;
+                c_of = c;
+                age = 0;
+                // GMRES solves with the matrix of this step, so for it a new Jacobian makes nothing worse.
+                if !iterative {
+                    rate = 1.0;
+                }
+                sens.rate = 1.0;
+            }
+            // In a DAE an error that Newton's method leaves in a constraint does not fade when steps get shorter,
+            // so how fast it converges is measured in each step.
+            if w.linear.singular {
+                rate = 0.99;
+            }
+            // Derivatives need steps that are solved well. With another `c` the old factors are less good, so measure it anew.
+            if wanted && c != c_of {
+                rate = 1.0;
+                sens.rate = 1.0;
+            }
+            // Newton's method, with the factors of a nearby `c`.
+            let relax = if iterative { 1.0 } else { relaxation(c, c_of) };
+            let mut solved = true;
+            corr[..n].fill(0.0);
+            copy(&mut w.y1[..n], &guess[..n]);
+            let mut previous = 0.0;
+            for round in 0..4 {
+                // f at the present guess, unless it is known already.
+                if !std::mem::take(&mut known) {
+                    p.rhs(t_new, &w.y1[..n], &mut w.f);
+                    r.evals += 1;
+                }
+                // Solve the linear system for a correction, and measure it.
+                for_size!(n, newton_side::<>(w, &corr, &psi, 1.0 / c));
+                if iterative {
+                    let near = Near { p, t: t_new, y: &w.y1[..n], f: &w.f, evals: &mut w.linear.evals };
+                    solved = turns.solve(&mut w.gmres, near, c, &mut w.b, &per[..n], LINEAR * newton / error_part(k));
+                    if !solved {
+                        break;
+                    }
+                } else {
+                    w.linear.solve(&mut w.b);
+                }
+                if relax != 1.0 {
+                    for v in &mut w.b {
+                        *v *= relax;
+                    }
+                }
+                let size = rms(&w.b, &per[..n]);
+                if !size.is_finite() {
+                    break;
+                }
+                // Apply the correction.
+                for_size!(n, apply::<>(&w.b, &guess, &mut corr, &mut w.y1));
+                // How fast do the corrections shrink? Stop if they grow.
+                if round > 0 {
+                    rate = if w.linear.singular && round == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
+                    if size > SLOW * previous && j_age > 0 {
+                        new_j = true;
+                    }
+                    if size > 2.0 * previous {
+                        break;
+                    }
+                }
+                // Done if the error that is left is small enough.
+                let rest = if w.linear.singular && rate < 1.0 { rate / (1.0 - rate) } else { rate.min(1.0) };
+                if size * rest * error_part(k) <= newton {
+                    converged = true;
+                    break;
+                }
+                previous = size;
+            }
+            // GMRES gave up on this system: the same step with factors.
+            if !solved && !turns.gmres {
+                continue;
+            }
+            // It worked, or there is nothing newer to try.
+            if converged || fresh {
+                break;
+            }
+            // Otherwise once more, with a new Jacobian.
+            have = false;
+            new_j = true;
+        }
+        // Newton's method failed: try again with a quarter of the step.
+        if !converged {
+            r.rejected += 1;
+            failures += 1;
+            equal = 0;
+            k = ceiling.after_failure(k);
+            let by = 0.25;
+            rescale(&mut w.k, all, k, by);
+            h *= by;
+            restart = failures % STUCK == 0;
+            trouble = why_failed(singular, all_finite(&w.f));
+            continue;
+        }
+
+        // The error of the step, from the size of the correction.
+        let mut err = error_part(k) * rms(&corr[..n], &per[..n]);
+        // Where a state inside the step is needed, that has to be good enough too.
+        let mut between = 0.0;
+        if err <= 1.0 {
+            let now = Step {
+                t0: t,
+                t1: t_new,
+                y1: &w.y1,
+                inside: |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out),
+            };
+            let some = |x: f64, which: &[usize], out: &mut [f64]| add_up_some(which, &weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
+            if track.inside(p, save, &now, &some) {
+                let slopes = weights_in_step(LOOK, k).1.map(|v| v / (dir * h));
+                add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
+                track.defect(p, &w.linear, &now, dir * h, &w.r);
+                r.evals += 1;
+                if iterative && turns.differences {
+                    p.rhs(t_new, &w.y1[..n], &mut w.f);
+                    r.evals += 1;
+                }
+                let near = Near { p, t: t_new, y: &w.y1[..n], f: &w.f, evals: &mut w.linear.evals };
+                between = if !iterative {
+                    w.linear.solve(&mut track.d);
+                    c / c_of
+                } else if turns.solve(&mut w.gmres, near, c, &mut track.d, &per[..n], LINEAR) {
+                    1.0
+                } else {
+                    f64::INFINITY
+                };
+                between *= BETWEEN * alpha(k) * scaled_norm(&track.d, &y[..n], &w.y1[..n], o);
+                err = larger(err, between);
+            }
+        }
+        if err <= 1.0 && sens.m > 0 {
+            // Now the columns, with the Jacobian at the new state. New factors only if the old ones do not do.
+            if !sens.differentiate(p, &mut w.linear, t_new, &w.y1[..n]) {
+                r.status = Status::NoSensitivities;
+                break;
+            }
+            new_j = false;
+            j_age = 0;
+            let relax = relaxation(c, c_of);
+            let mut good = sens.correct(&mut w.linear, c, relax, error_part(k), &guess[n..], &psi[n..], &mut corr[n..], &per[n..]);
+            // Not good enough: new factors, and once more.
+            if !good {
+                have = w.linear.factor(1.0 / c);
+                c_of = c;
+                age = 0;
+                rate = 1.0;
+                sens.rate = 1.0;
+                good = have && sens.correct(&mut w.linear, c, 1.0, error_part(k), &guess[n..], &psi[n..], &mut corr[n..], &per[n..]);
+            }
+            // The error of the columns counts too.
+            if good {
+                for ((y, guess), corr) in w.y1[n..all].iter_mut().zip(&guess[n..]).zip(&corr[n..]) {
+                    *y = guess + corr;
+                }
+                err = larger(err, error_part(k) * worst(&corr, &per, n));
+            } else {
+                err = f64::INFINITY;
+            }
+        }
+        // Too large an error, or none that is a number: try again with a shorter step.
+        if err > 1.0 || err.is_nan() {
+            r.rejected += 1;
+            failures += 1;
+            let by = if failures > 1 { 0.5 } else { (0.85 * err.powf(-1.0 / (k + 1) as f64)).max(0.2) };
+            // Errors that grew because order 6 is not stable need a much shorter step than the estimate says.
+            let by = if k == 6 { by.min(0.5) } else { by };
+            k = ceiling.after_failure(k);
+            rescale(&mut w.k, all, k, by);
+            h *= by;
+            trouble = why_failed(false, err.is_finite());
+            equal = 0;
+            restart = failures % STUCK == 0;
+            continue;
+        }
+
+        // The step is good. Note it.
+        if tape && !save.tape.step(p, &mut w.linear, t_new, dir * h, k, &w.y1) {
+            r.status = Status::NoSensitivities;
+            break;
+        }
+        // Bring the differences to the new time.
+        failures = 0;
+        trouble = Status::StepTooSmall;
+        r.accepted += 1;
+        age += 1;
+        j_age += 1;
+        equal += 1;
+        ceiling.wait = ceiling.wait.saturating_sub(1);
+        for_size!(all, advance::<>(&mut w.k, &corr, k));
+        // Save states, and find the first event in the step, if there is one.
+        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| look_back(x - 1.0, &w.k, k, &w.zero, out) };
+        let (after, at) = track.go_on(p, save, &now);
+        copy(y, track.state(&w.y1));
+        t = at;
+        // An event, a stop or the end may be there.
+        if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
+            break;
+        }
+        if restart {
+            continue;
+        }
+        // The error allowed at the new state.
+        allow(&sens, y, o, &mut per);
+
+        // After `k + 1` equal steps: would another order allow a larger step?
+        if equal <= k {
+            continue;
+        }
+        let (order, best) = next_order(&w.k, &per, n, k, ceiling.now(), err, between);
+        // Change the step only if that is worth it.
+        let mut by = best.min(10.0).min(h_max / h);
+        if by < WORTH && by > 0.9 && order == k {
+            continue;
+        }
+        if by < 1.0 && order == k {
+            by = by.max(0.5);
+        }
+        // Take the new order and step size.
+        k = order;
+        rescale(&mut w.k, all, k, by);
+        h *= by;
+        equal = 0;
+    }
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
+    // Count the work of this solve.
+    r.evals += w.linear.evals - before.0;
+    r.jacobians = w.linear.jacobians - before.1;
+    r.factorisations = w.linear.factorisations - before.2;
+    r.products = w.gmres.products - before.3;
+    r
+}
+
+/// Puts one over the error allowed in each number of `y`, the state and its columns, in `per`.
+pub(crate) fn allow(sens: &Sens, y: &[f64], o: Options<'_>, per: &mut [f64]) {
+    let n = sens.n;
+    for_size!(n, allow_state::<>(&y[..n], o, &mut per[..n]));
+    sens.allowed(&y[n..], o, &mut per[n..]);
+}
+
+/// The part of `allow` for the state.
+pub(crate) fn allow_state<const N: usize>(y: &[f64], o: Options<'_>, per: &mut [f64]) {
+    let n = if N > 0 { N } else { y.len() };
+    let (y, per) = (&y[..n], &mut per[..n]);
+    for i in 0..n {
+        per[i] = 1.0 / (o.floor(i) + o.rtol * y[i].abs());
+    }
+}
+
+/// So many numbers of all differences fit into the first cache.
+const NEAR: usize = 256;
+
+/// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`.
+fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
+    let n = if N > 0 { N } else { corr.len() };
+    let corr = &corr[..n];
+    // Add the correction to the history, then update the lower differences.
+    for i in 0..n {
+        let v = corr[i];
+        d[(k + 2) * n + i] = v - d[(k + 1) * n + i];
+        d[(k + 1) * n + i] = v;
+    }
+    // Some numbers through all differences, then the next: all columns at once would not stay in the cache.
+    let mut from = 0;
+    while from < n {
+        let some = if N > 0 { N } else { NEAR.min(n - from) };
+        for j in (0..=k).rev() {
+            add(d, j * n + from, (j + 1) * n + from, some);
+        }
+        from += some;
+    }
+}
+
+/// The order that allows the largest next step, after a step of order `k` with the error `err`, and how many times as large that step
+/// can be. `between` is the error of the states inside the step, 0 if they were not needed. `n` is the number of states.
+fn next_order(d: &[f64], per: &[f64], n: usize, k: usize, most: usize, err: f64, between: f64) -> (usize, f64) {
+    let all = per.len();
+    // With this order.
+    let mut best = 0.95 * err.max(1e-10).powf(-1.0 / (k + 1) as f64) / 1.2;
+    let mut order = k;
+    // With one order less.
+    if k > 1 {
+        let e = (error_part(k - 1) * worst(&d[k * all..(k + 1) * all], per, n)).max(1e-10);
+        let by = 0.95 * e.powf(-1.0 / k as f64) / 1.3;
+        if by > best {
+            best = by;
+            order = k - 1;
+        }
+    }
+    // With one order more.
+    if k < most {
+        let e = (error_part(k + 1) * worst(&d[(k + 2) * all..(k + 3) * all], per, n)).max(1e-10);
+        let by = 0.95 * e.powf(-1.0 / (k + 2) as f64) / 1.4;
+        if by > best {
+            best = by;
+            order = k + 1;
+        }
+    }
+    // States inside the step limit it too, if they were needed.
+    if between > 0.0 {
+        best = best.min(0.95 * between.powf(-1.0 / (order.min(k) + 1) as f64));
+    }
+    (order, best)
+}
+
+/// `v[to..] += v[from..]` for `n` numbers, where `to` comes before `from`.
+#[inline]
+pub(crate) fn add(v: &mut [f64], to: usize, from: usize, n: usize) {
+    let (low, high) = v.split_at_mut(from);
+    for (a, b) in low[to..to + n].iter_mut().zip(&high[..n]) {
+        *a += b;
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/bdf_tests.rs"]
+mod tests;

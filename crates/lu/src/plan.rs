@@ -4,7 +4,7 @@
 //! Columns with the same rows below them form a block. Each block is eliminated in a small dense
 //! matrix, its front, and what is left of the front is added to the front of its parent.
 
-use super::TINY;
+use crate::tiny::TINY;
 
 /// Stands for "no parent".
 pub(crate) const NONE: usize = usize::MAX;
@@ -468,7 +468,8 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Rng, best_order};
+    use crate::dissect::best_order;
+    use crate::rng::Rng;
 
     /// The rule of `postorder`, column by column: each goes behind the children that are not larger.
     fn simple_postorder(n: usize, parent: &[usize], count: &[usize]) -> Vec<usize> {

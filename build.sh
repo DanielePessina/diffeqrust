@@ -12,4 +12,4 @@ if [ "$(uname -m)" = x86_64 ] && [ -z "${RUSTFLAGS+set}" ] && [ -r /proc/cpuinfo
 fi
 cargo build --release -p bde_capi
 case "$(uname -s)" in Darwin) ext=dylib ;; *) ext=so ;; esac
-cp "target/release/libbde.$ext" python/diffeqrust/
+cp "target/release/libbde_capi.$ext" python/diffeqrust/

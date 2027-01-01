@@ -3,7 +3,9 @@
 //! Every number below is four numbers side by side, so nothing is lost to short rows. Rows are never
 //! swapped, as the four matrices would want different swaps: `solve` needs a check, or Newton's own.
 
-use super::*;
+use crate::factor::{PANEL, assemble};
+use crate::plan::Plan;
+use crate::simd::F64x4;
 
 /// How many matrices a `Batch` takes.
 pub const LANES: usize = 4;

@@ -2,7 +2,7 @@
 import numpy as np
 
 from . import _core
-from .functions import places_of
+from .compile.functions import places_of
 
 MOST_NAMED = 10  # An error names so many numbers that are not finite.
 MOST_CHECKED = 2**20  # Failed solves are looked at together, up to about this many numbers.

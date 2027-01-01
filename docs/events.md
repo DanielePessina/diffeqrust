@@ -1,6 +1,6 @@
 # Events, stops and DAEs
 
-An **event** happens where an event function crosses zero. A **stop** is a time known beforehand, such as a dose. Both may change the state and the model, and the method then starts again from there. The code is in `crates/bde/src/events.rs`, which finds the events, and `track.rs`, which answers them.
+An **event** happens where an event function crosses zero. A **stop** is a time known beforehand, such as a dose. Both may change the state and the model, and the method then starts again from there. The code is in `crates/bde/src/stepping/events.rs`, which finds the events, and `track.rs`, which answers them.
 
 ## What counts
 

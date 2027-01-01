@@ -14,7 +14,7 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 
 ## How it works
 
-- **The method** (`crates/bde/src/gmres.rs`): Y. Saad and M. H. Schultz, SIAM Journal on Scientific and Statistical Computing 7 (1986), 856.
+- **The method** (`crates/bde/src/linear/gmres.rs`): Y. Saad and M. H. Schultz, SIAM Journal on Scientific and Statistical Computing 7 (1986), 856.
 - **When to stop**: at 0.05 of what Newton's method may leave, in the norm of the error test, as in CVODE. P. N. Brown and A. C. Hindmarsh, Applied Mathematics and Computation 31 (1989), 40.
 - **No restarts for lack of directions.** After 30 it gives up, and the same step is made with LU. With `"gmres"` the step gets shorter instead.
 - **Directions in single precision.** On large grids they do not fit into the cache, and half the memory is read in half the time. All else is in double precision: the products, the right side and the solution. N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and Distributed Systems 33 (2022), 1027.
@@ -25,7 +25,7 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 
 ## The rule
 
-In `crates/bde/src/turns.rs`:
+In `crates/bde/src/linear/turns.rs`:
 
 1. GMRES begins, if there are 100 states or more. With a full `J`, 40 are enough.
 2. Two accounts say what GMRES has cost since LU would have made its last factors, and what LU would have cost.

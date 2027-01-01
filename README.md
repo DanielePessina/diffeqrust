@@ -51,7 +51,7 @@ Needs Rust 1.101 and Clang. The tests in Python also need [uv](https://docs.astr
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 ./build.sh                                                   # the library for Python, then its tests
-(cd python && uv run --group dev pytest -q . ../workflows)
+(cd python && uv run --group dev pytest -q tests ../workflows)
 ```
 
 ## Licence
@@ -64,7 +64,7 @@ The coefficients of the adaptive methods come from two other packages, under the
 
 | Tables | From | Licence |
 |---|---|---|
-| `crates/bde/src/tableaus.rs`, and Kvaerno4 in `crates/bde/src/dirk_tableaus.rs` | [Diffrax](https://github.com/patrick-kidger/diffrax) | [Apache-2.0](licenses/Diffrax.txt) |
-| `crates/bde/src/rosenbrock_tableaus.rs`, and the rest of `crates/bde/src/dirk_tableaus.rs` | [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) | [MIT](licenses/OrdinaryDiffEq.jl.md) |
+| `crates/bde/src/methods/tableaus.rs`, and Kvaerno4 in `crates/bde/src/methods/dirk_tableaus.rs` | [Diffrax](https://github.com/patrick-kidger/diffrax) | [Apache-2.0](licenses/Diffrax.txt) |
+| `crates/bde/src/methods/rosenbrock_tableaus.rs`, and the rest of `crates/bde/src/methods/dirk_tableaus.rs` | [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) | [MIT](licenses/OrdinaryDiffEq.jl.md) |
 
 The model and the measurements of the example `python/examples/boehm2014` come from the [Benchmark-Models-PEtab](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) collection, under [BSD-3-Clause](licenses/Benchmark-Models-PEtab.txt).

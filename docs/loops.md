@@ -30,7 +30,7 @@ Each line is one formula, which SymEngine sees once.
 
 ## The steps
 
-**1. The model runs once, and every number gets a row** (`tape.py`, `arrays.py`). The user's function does not see numbers but arrays of *row numbers*. `np.exp(a)` on an array of 4,096 adds 4,096 rows to one table, the *tape*:
+**1. The model runs once, and every number gets a row** (`notes.py`, `arrays.py`). The user's function does not see numbers but arrays of *row numbers*. `np.exp(a)` on an array of 4,096 adds 4,096 rows to one table, the *notes*:
 
 | row | step | from | |
 |---:|---|---|---|
@@ -52,11 +52,11 @@ Sums that are neighbours, such as those of the convolution above, are added up 3
 
 If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
 
-**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). In memory they stay as they are, ready to run. The key is a hash of the table's steps, of our own files that turn them into code (`lanes.py` is one), of the version of llvmlite, and of the processor.
+**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). In memory they stay as they are, ready to run. The key is a hash of the table's steps, of our own files that turn them into code (`arithmetic.py` is one), of the version of llvmlite, and of the processor.
 
 The loops of the Jacobian are found when the model is made, so a warning about them comes at once. Its machine code waits for the first method that needs it: explicit methods never do.
 
-Second derivatives, which Rosenbrock methods need, are more steps on the same tape: `along.py` has one rule for each kind of step.
+Second derivatives, which Rosenbrock methods need, are more steps in the same notes: `along.py` has one rule for each kind of step.
 
 ## Neighbouring sums
 
@@ -107,7 +107,7 @@ The rule looks at the places, not at the model: more than half of all passes are
 
 ## `exp` and others in loops
 
-`exp`, `log`, `sin`, `cos` and `tanh` of the system take one number at a time. `lanes.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
+`exp`, `log`, `sin`, `cos` and `tanh` of the system take one number at a time. `arithmetic.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
 
 | | Largest difference, in units in the last place | The system's function instead |
 |---|---:|---|
@@ -161,4 +161,4 @@ If only a derivative passes a limit, only that function is made in the other way
 
 ## Checks
 
-`python/test_lanes.py` compares `exp` and others in loops with the system's functions, and works out their polynomials again. `python/test_neighbours.py` compares convolutions of many forms with NumPy, and checks that every term is added once. `python/test_written.py` has networks and what is special about them. `python/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
+`python/tests/test_arithmetic.py` compares `exp` and others in loops with the system's functions, and works out their polynomials again. `python/tests/test_neighbours.py` compares convolutions of many forms with NumPy, and checks that every term is added once. `python/tests/test_written.py` has networks and what is special about them. `python/tests/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/tests/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.

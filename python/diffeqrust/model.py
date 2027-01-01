@@ -5,18 +5,19 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import _core, failures, schedules, ways
+from . import _core, failures, schedules
+from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
 from .events import Event
-from .functions import places_of
+from .compile.functions import places_of
 from .handle import Handle
-from .reading import positions
+from .compile.reading import positions
 from .shape import Parts, Shape, inside
 from .simulator import Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
 from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, checked
-from .symbols import Balance, symbols
+from .compile.symbols import Balance, symbols
 from .task import Directions, Task
 
 

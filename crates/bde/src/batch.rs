@@ -1,6 +1,12 @@
 //! Many systems of one model at once: other parameters, other starting states, all cores.
 
-use super::*;
+use crate::choose::{Method, integrate};
+use crate::methods::lanes::work_in_lanes;
+use crate::methods::rosenbrock::Stiff;
+use crate::methods::rosenbrock_tableaus::Rodas5P;
+use crate::options::{Options, Report};
+use crate::problem::Problem;
+use crate::stepping::track::Saves;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -144,5 +150,5 @@ fn share<T: Send>(count: usize, work: impl Fn(&AtomicUsize) -> Vec<(usize, T)> +
 }
 
 #[cfg(test)]
-#[path = "batch_tests.rs"]
+#[path = "tests/batch_tests.rs"]
 mod tests;

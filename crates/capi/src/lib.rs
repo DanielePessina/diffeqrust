@@ -13,8 +13,8 @@ mod prepared;
 #[cfg(test)]
 mod tests;
 
+use bde::{Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Stiff, integrate};
 use border::{Answer, Fill, guard, slice, slice_mut};
-use solver::{Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Stiff, integrate};
 use std::ffi::c_void;
 
 /// 1 if this library was built for x86-64 processors with fused multiply-add and four numbers at once, and runs on no others. See `build.sh`.

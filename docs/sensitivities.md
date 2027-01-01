@@ -1,6 +1,6 @@
 # Sensitivities
 
-A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [Derivatives](derivatives.md). The code of this page is in `crates/bde/src/sens.rs`.
+A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/derivatives/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [Derivatives](derivatives.md). The code of this page is in `crates/bde/src/derivatives/sens.rs`.
 
 ## How to ask for them
 
@@ -36,19 +36,19 @@ Sixteen columns are solved at once (`crates/lu/src/many.rs`), and the last ones 
 
 ### ESDIRK
 
-The code is in `crates/bde/src/dirk_sens.rs`. Each implicit stage has the state `Y = base + h gamma k` with `M k = f(Y)`, so a change of `base` and of the parameters moves it by the solution of one linear system, with `J` at that stage. The same corrector solves it, with the factors that the state used. The tape needs `J` and df/dp of every implicit stage, so it is larger than that of BDF for the same number of steps.
+The code is in `crates/bde/src/derivatives/dirk_sens.rs`. Each implicit stage has the state `Y = base + h gamma k` with `M k = f(Y)`, so a change of `base` and of the parameters moves it by the solution of one linear system, with `J` at that stage. The same corrector solves it, with the factors that the state used. The tape needs `J` and df/dp of every implicit stage, so it is larger than that of BDF for the same number of steps.
 
 **In a DAE, a saved state inside a step is moved onto the constraints**, if derivatives are asked for. A plain solve corrects the slopes there with old factors instead, which has no exact derivative. So the saved values of the two differ a little, within the tolerance.
 
 ### Radau
 
-The code is in `crates/bde/src/radau_sens.rs`. The three stages of a step depend on each other, so their derivatives come from one system three times as large as the state, with `J` at each stage. Nobody factors it: the real and the complex factors that the state used solve it nearly, and a few rounds of correction with the exact `J` do the rest. The way back does the same with the transposed system. The way back needs `J` and df/dp of the three stages.
+The code is in `crates/bde/src/derivatives/radau_sens.rs`. The three stages of a step depend on each other, so their derivatives come from one system three times as large as the state, with `J` at each stage. Nobody factors it: the real and the complex factors that the state used solve it nearly, and a few rounds of correction with the exact `J` do the rest. The way back does the same with the transposed system. The way back needs `J` and df/dp of the three stages.
 
 Inside a step the state is a polynomial through its start and the three stages. That is a fixed sum, also in a DAE, so there saved states need no move onto the constraints.
 
 ### Rosenbrock
 
-The code is in `crates/bde/src/rosenbrock_sens.rs`, with the formulas at the top. These methods have `J` in the formula of the step itself. So the derivative of a step has the derivative of `J` in it, a second derivative of the model. Without it the order falls to 1 or 2, so a model that lacks it is refused.
+The code is in `crates/bde/src/derivatives/rosenbrock_sens.rs`, with the formulas at the top. These methods have `J` in the formula of the step itself. So the derivative of a step has the derivative of `J` in it, a second derivative of the model. Without it the order falls to 1 or 2, so a model that lacks it is refused.
 
 The second derivatives are needed only along known numbers. For `k`, one number for each state, and `tau`, let `D = df/dy k + tau df/dt`. The model gives dD/dy (`curve`) and dD/dp (`curve_by_parameters`). For the reaction A + B -> C with the rate constant `p`, the speed is `v = p A B`, and
 
@@ -61,7 +61,7 @@ Systems with columns are solved one by one, not four at a time in SIMD lanes.
 
 ### Explicit Runge-Kutta
 
-The loop is in `crates/bde/src/explicit.rs`. A stage of these methods is one of ESDIRK with `gamma = 0`: its slope is `f` at a known state, and nothing is solved. So the polynomial inside a step, the tape and the way back are those of ESDIRK. They take no mass matrix, and refuse one with `NotForDaes`.
+The loop is in `crates/bde/src/methods/explicit.rs`. A stage of these methods is one of ESDIRK with `gamma = 0`: its slope is `f` at a known state, and nothing is solved. So the polynomial inside a step, the tape and the way back are those of ESDIRK. They take no mass matrix, and refuse one with `NotForDaes`.
 
 **A recorded solve of a model that is a little stiff takes shorter steps.** If a part of the solution fades fast, a plain solve ends up with steps at the edge of where the method is stable. The state does not suffer: whenever an error grows, the step size gives way. But the derivative takes the step sizes as given, so it does grow. Without a limit, with a decay at rate 900, it was off by 1e38 and more, although it was exact for the steps taken. So a step times the largest eigenvalue of `J` stays below 1.5. The eigenvalue is estimated from `J` at the end of each step, which costs one Jacobian and three products. On that model it takes about 3000 steps instead of 1300. Solves with columns do not need the limit, as the errors of the columns keep the steps short enough.
 
@@ -69,7 +69,7 @@ The loop is in `crates/bde/src/explicit.rs`. A stage of these methods is one of 
 
 A derivative can have fast parts that the state has not. Steps that suit only the state are then too long for it. This happens soon after the start of a diffusion with a conductivity in each cell: with 100 cells and `BDF(rtol=1e-6)`, the gradient was off by 1.5e-3 of its largest entry, while the state was right. The way back is exact for the steps that were taken, so it cannot repair this.
 
-So a recorded solve from Python takes one column along: the derivative by all parameters at once, each times its size and a sign, `sum_j ± |p_j| dy/dp_j`. Its error counts for the steps, times 0.3. What is wrong in any of the derivatives most likely shows in this sum. That a random direction tells the size of many derivatives comes from Kenney and Laub, SIAM Journal on Scientific Computing 15 (1994), 36; Cao and Petzold, the same journal 26 (2004), 359, estimate the error of a finished solve with it. To choose the steps with it is our adaptation. The code is in `crates/bde/src/along.rs`.
+So a recorded solve from Python takes one column along: the derivative by all parameters at once, each times its size and a sign, `sum_j ± |p_j| dy/dp_j`. Its error counts for the steps, times 0.3. What is wrong in any of the derivatives most likely shows in this sum. That a random direction tells the size of many derivatives comes from Kenney and Laub, SIAM Journal on Scientific Computing 15 (1994), 36; Cao and Petzold, the same journal 26 (2004), 359, estimate the error of a finished solve with it. To choose the steps with it is our adaptation. The code is in `crates/bde/src/derivatives/along.rs`.
 
 - **It is a column like the others.** It starts with `dy0/dp` in this direction. It jumps at events and doses, also with their times and amounts, and in a DAE it starts on the constraints. If the derivatives by the first state are wanted, as always with `r.backward` and PyTorch, they are in the sum too. For all of them, the size is the largest number in the first state.
 - **The signs only look random.** The same solve gives the same digits every time, on any number of threads, and in a batch as alone.
@@ -112,7 +112,7 @@ So a column is moved along with the instant, then through the change of the stat
 
 ## Checks
 
-For every method that has derivatives, `crates/bde/src/all_sens_tests.rs` checks:
+For every method that has derivatives, `crates/bde/src/tests/all_sens_tests.rs` checks:
 
 - On a model that is linear in its start and parameters, the derivatives times those give the saved state, to 1e-11, at tolerances from 1e-3 to 1e-7. That holds only for the derivative of the very steps that were taken.
 - Forward and back agree to 1e-8 on Robertson's problem, Van der Pol's oscillator and a DAE with events and doses.
@@ -120,7 +120,7 @@ For every method that has derivatives, `crates/bde/src/all_sens_tests.rs` checks
 - With equal steps, the derivatives have the order of the method. If the problem is very stiff, only order 2 is left for the derivative by the start.
 - Without second derivatives, a Rosenbrock method refuses.
 
-`crates/bde/src/sens_tests.rs`, against exact solutions: a dose with a lag time and an infusion whose end is a parameter, also both at the same instant; events that the state causes; a state that rests while its column grows by 20,000. Robertson's problem agrees with small changes of the parameters to 1e-6.
+`crates/bde/src/tests/sens_tests.rs`, against exact solutions: a dose with a lag time and an infusion whose end is a parameter, also both at the same instant; events that the state causes; a state that rests while its column grows by 20,000. Robertson's problem agrees with small changes of the parameters to 1e-6.
 
 ### What the tape keeps
 
@@ -161,4 +161,4 @@ fn recall(&mut self, from: &[f64]) { self.runs = from[0] > 0.0 }
 
 A dose that only changes the state is no memory: such a model says 0. After the way back the model is as it was before.
 
-`crates/bde/src/tape_tests.rs` goes back with both kinds of tape over the same steps and wants gradients that agree to 1e-12: with events, doses, lag times, a DAE, and a valve that the state opens and shuts.
+`crates/bde/src/tests/tape_tests.rs` goes back with both kinds of tape over the same steps and wants gradients that agree to 1e-12: with events, doses, lag times, a DAE, and a valve that the state opens and shuts.

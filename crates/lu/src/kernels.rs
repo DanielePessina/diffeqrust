@@ -1,7 +1,7 @@
 //! Dense kernels: `C -= A B` on matrices stored row after row.
 //! For large products, A and B are first copied ("packed") into the order in which they are read: that is faster.
 
-use super::*;
+use crate::simd::F64x4;
 
 /// Rows and columns that the kernel computes at once, and the depth of a packed product.
 pub(crate) const TALL: usize = 4;

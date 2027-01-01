@@ -5,7 +5,9 @@
 //! levels, as in G. Karypis and V. Kumar, SIAM Journal on Scientific Computing 20 (1998), 359: shrink
 //! the graph by joining pairs of vertices, cut the small graph, and improve the cut on the way back.
 
-use super::*;
+use crate::order::{eliminate_smallest, minimum_degree, neighbours};
+use crate::plan::{NONE, counts, inverse, tree, upper};
+use crate::rng::Rng;
 use std::collections::BinaryHeap;
 use std::collections::binary_heap::PeekMut;
 

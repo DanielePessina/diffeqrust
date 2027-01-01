@@ -53,7 +53,7 @@ At 1e-9, foodweb counts three methods and nerve two: the others took too long. E
 
 ## When a step is too short
 
-The shortest step depends only on the time: `4 eps |t|`, about what still moves `t` in rounding (`least_step` in `crates/bde/src/solve.rs`). At `t = 0` it is 1e-40, which only ends a solve that fails with every step. The length of the solve has no part in it: Robertson's problem to 1e11 needs steps of 1e-6 at its start.
+The shortest step depends only on the time: `4 eps |t|`, about what still moves `t` in rounding (`least_step` in `crates/bde/src/stepping/size.rs`). At `t = 0` it is 1e-40, which only ends a solve that fails with every step. The length of the solve has no part in it: Robertson's problem to 1e11 needs steps of 1e-6 at its start.
 
 If a solve ends there, the status says why the last attempt failed:
 
@@ -72,7 +72,7 @@ The error estimate of Rodas5 is exactly zero for a term that depends only on the
 ## DAEs
 
 - A mass matrix can be singular without an empty row. We find out by solving with it.
-- At the start, and after each event and dose, the state is moved onto the constraints (`crates/bde/src/start.rs`). What has a derivative keeps its value. If that fails, the status is `Inconsistent`.
+- At the start, and after each event and dose, the state is moved onto the constraints (`crates/bde/src/stepping/start.rs`). What has a derivative keeps its value. If that fails, the status is `Inconsistent`.
 - In BDF, an error that Newton's method leaves in a constraint does not fade with shorter steps, so there the speed of convergence is measured in each step.
 
 - In ESDIRK that speed is measured in every stage, for the same reason. On the food web, at 40 saved times and tolerances from 1e-3 to 1e-7, its errors were up to 43 times the tolerance, and now up to 15; in the middle 6.8 before and 2.1 now. It takes up to 16% more instructions at the same tolerance, and fewer evaluations at equal error (0.77 times).

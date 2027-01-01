@@ -22,7 +22,7 @@ The names are those of Python. In Rust, `BDF` is `Bdf` and `TRBDF2` is `TrBdf2`;
 | Explicit Runge-Kutta | `Bs3` | 3 | only evaluations. Not for stiff models |
 | | `Dopri5`, `Tsit5` | 5 | |
 
-The papers are named in `crates/bde/src/`, at the top of each family's file and next to the coefficients.
+The papers are named in `crates/bde/src/methods/`, at the top of each family's file and next to the coefficients.
 
 All methods have events, saved times, batches and derivatives. `Rosenbrock23` and the explicit methods cannot solve DAEs, which are models with a `balance` or a singular mass matrix.
 

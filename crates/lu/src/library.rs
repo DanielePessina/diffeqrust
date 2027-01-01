@@ -1,7 +1,8 @@
 //! Large full blocks can go to a library on the computer, such as Apple's Accelerate, which is faster there.
 //! This crate does not know which one: whoever uses it says how the three steps are done.
 
-use super::*;
+use crate::factor::Factors;
+use crate::plan::Plan;
 use std::sync::Arc;
 
 /// What a library for full matrices does with one block of `w` columns, which has `r` more columns to its right and `r` rows below.

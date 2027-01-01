@@ -1,6 +1,7 @@
 //! Loops over whole states.
 
-use super::*;
+use crate::options::Options;
+use lu::F64x4;
 
 /// `f::<M, N>(...)`, where `N` is the number of states, if there are few: a loop over five states takes longer to start than to run, and with
 /// a number that the compiler knows it needs no loop. `N = 0` stands for all other numbers.
@@ -159,4 +160,8 @@ pub(crate) fn scaled_norm(x: &[f64], a: &[f64], b: &[f64], o: Options<'_>) -> f6
 #[inline]
 pub(crate) fn copy(to: &mut [f64], from: &[f64]) {
     to[..from.len()].copy_from_slice(from);
+}
+
+pub(crate) fn all_finite(xs: &[f64]) -> bool {
+    xs.iter().all(|x| x.is_finite())
 }
