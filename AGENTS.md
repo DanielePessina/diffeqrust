@@ -15,7 +15,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 
 | Folder | What |
 |---|---|
-| `crates/bde/` | The solver. One loop per family (`bdf`, `rosenbrock`, `dirk`, `radau`, `explicit`), shared parts in `track`, `linear`, `start`, `solve`. Derivatives: forwards in `sens`, backwards in `tape`, and `*_sens` for each family |
+| `crates/bde/` | The solver. One loop per family (`bdf`, `rosenbrock`, `dirk`, `radau`, `explicit`), shared parts in `track`, `events`, `linear`, `start`, `solve`. Derivatives: forwards in `sens`, backwards in `tape`, and `*_sens` for each family |
 | `crates/lu/` | Sparse LU: ordering, plan, factorisation, batches of four |
 | `crates/models/` | Test problems |
 | `crates/capi/`, `python/` | C interface and Python package |

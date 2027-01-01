@@ -297,7 +297,7 @@ pub(crate) fn radau_with<P: Problem>(
     // Nothing to solve: only save.
     if t0 == t1 {
         save.tape.start(p, &mut w.linear, t0, y, false);
-        track.restart(p, save, dir, t0, y, o);
+        track.restart(p, save, t0, y, o);
         return r;
     }
     // Largest step, the counters before this solve, and memory.
@@ -382,10 +382,8 @@ pub(crate) fn radau_with<P: Problem>(
             if sens.m > 0 {
                 x.begin(&w.linear, &sens);
             }
-            track.restart(p, save, dir, t, y, o);
-            // A stop at the very start, such as a first dose: answer it, and start again from there.
-            if t == t0 && p.next_stop(t) == t {
-                track.stop(p, save, t, y);
+            // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
+            if track.begin(p, save, t0, t, y, o) {
                 restart = true;
                 have_f = false;
                 continue;
@@ -447,11 +445,11 @@ pub(crate) fn radau_with<P: Problem>(
                 w.y1[i] = y[i] + s.z[2 * n + i];
             }
             // Where a state inside the step is needed, that has to be good enough too.
-            let inside = |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at);
+            let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
             let some = |at: f64, which: &[usize], out: &mut [f64]| sum_up_some(which, out, &y[..n], &s.z, &weights(at));
-            if track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
+            if track.inside(p, save, &now, &some) {
                 sum_up(&mut w.r, &w.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
-                track.defect(p, &w.linear, t, signed, &inside, &w.r);
+                track.defect(p, &w.linear, &now, signed, &w.r);
                 r.evals += 1;
                 w.linear.solve(&mut track.d);
                 err = larger(err, BETWEEN * RADAU_D[0].abs() * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));
@@ -497,12 +495,9 @@ pub(crate) fn radau_with<P: Problem>(
         }
         // Save states, and find the first event in the step, if there is one.
         r.accepted += 1;
-        let inside = |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at);
-        let (after, here) = track.go_on(p, save, dir, t, t_new, &w.y1, &inside);
+        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
+        let (after, here) = track.go_on(p, save, &now);
         copy(y, track.state(&w.y1));
-        if tape && here == t {
-            save.tape.drop_step();
-        }
         x.next();
         copy(&mut w.k[..3 * n], &s.z);
         t = here;

@@ -245,7 +245,7 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
     // Nothing to solve: only save.
     if t0 == t1 {
         save.tape.start(p, &mut w.linear, t0, y, false);
-        track.restart(p, save, dir, t0, y, o);
+        track.restart(p, save, t0, y, o);
         return r;
     }
     // Largest step, and the counters before this solve.
@@ -321,11 +321,8 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
                 r.status = status;
                 break;
             }
-            // Save this state, if its time was asked for.
-            track.restart(p, save, dir, t, y, o);
-            // A stop at the very start, such as a first dose: answer it, and start again from there.
-            if t == t0 && p.next_stop(t) == t {
-                track.stop(p, save, t, y);
+            // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
+            if track.begin(p, save, t0, t, y, o) {
                 restart = true;
                 continue;
             }
@@ -431,11 +428,11 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
             r.evals += 2;
         }
         // Where a state inside the step is needed, that has to be good enough too.
-        let inside = |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out);
+        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out) };
         let some = |x: f64, which: &[usize], out: &mut [f64]| table.some_within(x, signed, &y[..n], &w.k, which, out);
-        if err <= 1.0 && track.inside(p, save, dir, t, t_new, &w.y1, &inside, &some) {
+        if err <= 1.0 && track.inside(p, save, &now, &some) {
             table.slope_within(LOOK, &w.zero[..n], &w.k, &mut w.r);
-            track.defect(p, &w.linear, t, signed, &inside, &w.r);
+            track.defect(p, &w.linear, &now, signed, &w.r);
             r.evals += 1;
             w.linear.solve(&mut track.d);
             err = larger(err, BETWEEN * (signed / (h_of * M::gamma())).abs() * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));
@@ -477,12 +474,9 @@ pub(crate) fn dirk_with<M: Dirk, P: Problem>(
         // Save states, and find the first event in the step, if there is one.
         r.accepted += 1;
         age += 1;
-        let inside = |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out);
-        let (after, at) = track.go_on(p, save, dir, t, t_new, &w.y1, &inside);
+        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out) };
+        let (after, at) = track.go_on(p, save, &now);
         copy(y, track.state(&w.y1));
-        if tape && at == t {
-            save.tape.drop_step();
-        }
         t = at;
         // The Jacobian is now one step old. If Newton's method was slow, ask for a new one.
         have_j = false;

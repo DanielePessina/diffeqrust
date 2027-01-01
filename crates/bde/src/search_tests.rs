@@ -57,7 +57,7 @@ impl Problem for Watched {
 }
 
 /// What `search` says for function `i`, written without groups and without knowing beforehand where there is nothing to find.
-fn plain(s: &mut Track, p: &mut Watched, i: usize, inside: &impl Fn(f64, &mut [f64])) -> Bracket {
+fn plain(s: &mut Track, p: &mut Watched, i: usize, step: &Step<'_, impl Inside>) -> Bracket {
     let way = p.crossing(i);
     let mut known = s.g0[i] != 0.0;
     for j in 0..PARTS {
@@ -70,7 +70,7 @@ fn plain(s: &mut Track, p: &mut Watched, i: usize, inside: &impl Fn(f64, &mut [f
             return Bracket { a, b, ga, gb };
         }
         for middle in (j..=j + 1).filter(|&k| k != 0 && k != PARTS) {
-            let dip = plain_dip(s, p, i, middle, (a, b), inside);
+            let dip = plain_dip(s, p, i, middle, (a, b), step);
             if dip.a <= 1.0 {
                 return dip;
             }
@@ -79,7 +79,7 @@ fn plain(s: &mut Track, p: &mut Watched, i: usize, inside: &impl Fn(f64, &mut [f
     NONE
 }
 
-fn plain_dip(s: &mut Track, p: &mut Watched, i: usize, middle: usize, (low, high): (f64, f64), inside: &impl Fn(f64, &mut [f64])) -> Bracket {
+fn plain_dip(s: &mut Track, p: &mut Watched, i: usize, middle: usize, (low, high): (f64, f64), step: &Step<'_, impl Inside>) -> Bracket {
     let [(mut a, mut ga), (mut b, mut gb), (mut c, mut gc)] = [s.point(i, middle - 1), s.point(i, middle), s.point(i, middle + 1)];
     if !(ga * gb > 0.0 && gb * gc > 0.0) {
         return NONE;
@@ -91,7 +91,7 @@ fn plain_dip(s: &mut Track, p: &mut Watched, i: usize, middle: usize, (low, high
         if !(bend * gb > 0.0 && x > low && x < high && x != a && x != b && x != c) {
             return NONE;
         }
-        s.at(p, x, 2.0, 3.0, inside);
+        s.at(p, x, step);
         let g = s.gm[i];
         if x < b {
             (c, gc) = (b, gb);
@@ -157,10 +157,11 @@ fn many_functions_searched_at_once_give_the_events_of_a_plain_search() {
         }
         shared += m - s.order.chunk_by(|&i, &j| s.group[i] == s.group[j]).count();
         inside(1.0, &mut y);
-        s.look(&mut p, 2.0, 3.0, &y, &inside, &some);
+        let step = Step { t0: 2.0, t1: 3.0, y1: &y, inside };
+        s.look(&mut p, &step, &some);
         let found = s.found.clone();
         for (i, found) in found.iter().enumerate() {
-            let want = plain(&mut s, &mut p, i, &inside);
+            let want = plain(&mut s, &mut p, i, &step);
             assert_eq!(bits(found), bits(&want), "round {round}, function {i}");
             let between_points = (4.0 * want.a).fract() != 0.0 || (4.0 * want.b).fract() != 0.0;
             *if want.a > 1.0 {

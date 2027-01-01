@@ -40,13 +40,13 @@ struct First {
 /// With `plain`, every event is pinned down.
 fn first(functions: Vec<Box<dyn Fn(f64) -> f64>>, way: Crossing, t0: f64, t1: f64, plain: bool) -> First {
     let mut p = Clocks { functions, way, calls: 0 };
-    let inside = |_: f64, _: &mut [f64]| {};
+    let step = Step { t0, t1, y1: &[], inside: |_: f64, _: &mut [f64]| {} };
     let mut s = Track::new(&mut p, t0, &[0.0], Speeds::new(false, t1 - t0, Options::default()));
     for (i, f) in p.functions.iter().enumerate() {
         s.found[i] = bracket(|x| f(t0 + x * (t1 - t0)), way);
     }
     p.calls = 0;
-    let end = if plain { pin_all(&mut s, &mut p, t0, t1) } else { s.first_events(&mut p, t0, t1, &inside) };
+    let end = if plain { pin_all(&mut s, &mut p, &step) } else { s.first_events(&mut p, &step) };
     let events = (0..p.events()).filter(|&i| s.found[i].a <= end).map(|i| (i, s.found[i].b)).collect();
     First { end, events, calls: p.calls }
 }
@@ -58,10 +58,10 @@ fn bracket(g: impl Fn(f64) -> f64, way: Crossing) -> Bracket {
     (0..PARTS).map(between).find(|f| counts(way, f.ga, f.gb)).unwrap_or(NONE)
 }
 
-fn pin_all(s: &mut Track, p: &mut Clocks, t0: f64, t1: f64) -> f64 {
-    let small = 4.0 * f64::EPSILON * (t0.abs().max(t1.abs()) / (t1 - t0).abs()).max(1.0);
+fn pin_all(s: &mut Track, p: &mut Clocks, step: &Step<'_, impl Inside>) -> f64 {
+    let small = 4.0 * f64::EPSILON * (step.t0.abs().max(step.t1.abs()) / step.length()).max(1.0);
     for i in (0..s.found.len()).filter(|&i| s.found[i].a <= 1.0).collect::<Vec<_>>() {
-        s.found[i] = s.pin(p, i, s.found[i], small, t0, t1, &|_, _| {});
+        s.found[i] = s.pin(p, i, s.found[i], small, step);
     }
     let first = s.found.iter().fold(f64::INFINITY, |first, f| first.min(f.b));
     let end = s.found.iter().map(|f| f.b).filter(|&b| b <= first + 8.0 * small).fold(first, f64::max);
