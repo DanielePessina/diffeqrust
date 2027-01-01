@@ -148,6 +148,7 @@ class Model:
         if compile not in ways.COMPILE:
             raise ValueError(f"compile is 'auto', 'quick' or 'optimized', not {compile!r}")
         parameters = {} if parameters is None else parameters
+        self._making = threading.RLock()  # Held by the thread that compiles.
         self._p_shape = Shape(parameters, "parameter")
         self._usual = self._p_shape.rows(parameters)
         self._parameters = positions(self._p_shape)
@@ -180,7 +181,7 @@ class Model:
         # there is no df/dt, and without events and switches there are no conditions.
         timed = way.reads(read.equations, "t")[0]
         self._functions = [self.f, self.f.by_y, self.f.by_t if timed else None, self.conditions if self.conditions.code.size else None, *self.changes.values()]
-        self._ready, self._making = threading.local(), threading.Lock()
+        self._ready = threading.local()
 
     @staticmethod
     def from_function(f, start, *, events=None, jacobian=None, pattern=None, mass=None):

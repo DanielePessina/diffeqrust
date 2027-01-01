@@ -17,6 +17,17 @@ from .symbols import symbols
 from .tape import NoLoops
 
 
+class once(cached_property):
+    """A property of a function that is made when it is first asked for. Threads that ask at the same time wait for the first one: Python's own
+    `cached_property` has no lock since 3.12, and each of them would compile."""
+
+    def __get__(self, function, owner=None):
+        if function is None:
+            return self
+        with function._model._making:
+            return super().__get__(function, owner)
+
+
 class Function:
     """One function of the model as machine code. `model.f(t, y, p)` gives its values.
 
@@ -32,7 +43,7 @@ class Function:
         if pattern is None:
             self.code
 
-    @cached_property
+    @once
     def code(self):
         return code([*self._model._inputs, *self._more], self.formulas, self._model._optimise)
 
@@ -44,11 +55,11 @@ class Function:
         starts, rows = (a.astype(np.int64) for a in self.pattern)
         return zip(rows.tolist(), np.repeat(np.arange(starts.size - 1), np.diff(starts)).tolist(), self.code(x).T)
 
-    @cached_property
+    @once
     def by_t(self):
         return self._each_by(self._model._t)
 
-    @cached_property
+    @once
     def by_amount(self):
         return self._each_by(self._model._amount)
 
@@ -59,11 +70,11 @@ class Function:
             found[int(row)] = derivative
         return Function(self._model, found)
 
-    @cached_property
+    @once
     def by_y(self):
         return self._matrix(self._model._y, self._diagonal)
 
-    @cached_property
+    @once
     def by_p(self):
         return self._matrix(self._model._p)
 
@@ -106,11 +117,11 @@ class LoopFunction(Function):
         """About how many operations one call takes."""
         return self._trace.work()
 
-    @cached_property
+    @once
     def formulas(self):
         return written_out(self._trace, [*self._model._inputs, *self._more])
 
-    @cached_property
+    @once
     def code(self):
         steps, out = self._trace, self._trace.out
         return Numbers(steps.value[out], self._compiled) if (steps.op[out] == T.CONST).all() else self._compiled()
@@ -176,10 +187,10 @@ class LoopSlopes(Function):
     def __init__(self, function, compiled, pattern, usual):
         self._compiled, self.pattern, self._model, self._usual = compiled, pattern, function._model, usual
 
-    @cached_property
+    @once
     def code(self):
         return self._compiled()
 
-    @cached_property
+    @once
     def formulas(self):
         return self._usual().formulas

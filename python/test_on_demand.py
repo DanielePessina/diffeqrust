@@ -76,6 +76,31 @@ def test_two_threads_with_one_model(make):
             np.testing.assert_array_equal(one, right[k])
 
 
+@pytest.mark.parametrize("make", MODELS.values(), ids=MODELS)
+def test_threads_compile_nothing_twice(make, monkeypatch):
+    """Not even what Python asks for itself: outputs, the start and their derivatives, and df/dy after a solve that failed."""
+    made = []
+    for kind in (formulas.Code, functions.Machine):
+        compiled = kind.__init__
+        monkeypatch.setattr(kind, "__init__", lambda self, *given, compiled=compiled, **more: made.append(1) or compiled(self, *given, **more))
+    monkeypatch.setenv("DIFFEQRUST_CACHE", "off")
+
+    def work(m, barrier):
+        barrier.wait()
+        m.solve(TIMES, solver=Tsit5(), sensitivities=True)
+        with pytest.raises(SolveError):
+            m.solve(TIMES, solver=Tsit5(max_steps=1))
+
+    counts = []
+    for count in (1, 6):
+        made.clear()
+        m, barrier = make(), Barrier(count)
+        threads = [Thread(target=work, args=(m, barrier)) for _ in range(count)]
+        [t.start() for t in threads], [t.join() for t in threads]
+        counts.append(len(made))
+    assert counts[0] == counts[1] > 0
+
+
 def test_a_failed_explicit_solve_names_derivatives_too():
     m = Model(lambda t, y, p: {"a": y.a ** 2 + 0 * np.sqrt(y.b), "b": np.sqrt(y.b) * 0 + 1 / y.b}, {"a": 1.0, "b": 0.0})
     with pytest.raises(SolveError, match="the derivative of db/dt with respect to b"):
