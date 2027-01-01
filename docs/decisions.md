@@ -368,3 +368,12 @@ Trials on an M1 Pro, one thread.
 | Not without FMA | | our steps need products that are rounded only once. Without it each one would be a slow call |
 | `pow` keeps the system's function | *open* | ours took one `f` of 1,000 Hill equations from 9.1 to 8.8 us on an M1 Pro, and its first solve from 75 to 84 ms. With four lanes it may pay: it was not measured on x86. The first commit of the pull request has it |
 | Only loops that read neighbours, or every second number | | LLVM does one pass at a time elsewhere. `nerve` then took 10 ms longer to compile, and gained nothing |
+
+## 1 January 2027: neighbouring sums together
+
+| Decision | | Why |
+|---|---|---|
+| The sums of a convolution are added up 32 at a time, `python/diffeqrust/neighbours.py` | *open* | coagulation with 500 sizes takes 8.7 ms with BDF instead of 15.0, with the same steps and errors. Numbers in [loops.md](loops.md) |
+| 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
+| Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
+| The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
