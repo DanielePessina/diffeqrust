@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, Tsit5, _core, add, balance, simulator
+from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, Radau5, Tsit5, _core, add, balance, simulator
 from diffeqrust.solvers import ALL
 from diffeqrust.table import read
 from tables import TIGHT, by_p, each, table, tight
@@ -89,7 +89,7 @@ def test_unknowns_that_never_meet_share_a_column(monkeypatch):
 
 # `gradient="auto"`, the default, goes backward for many unknown numbers.
 
-CHAIN = Model(lambda t, y, p: -p.k * y + p.k * np.roll(y, 1), np.arange(1.0, 25.0), {"k": np.linspace(0.5, 2.0, 24), "scale": 1.0, "own": 0.1},
+CHAIN = Model(lambda t, y, p: -p.k * y + p.k * np.roll(y, 1), np.arange(1.0, 33.0), {"k": np.linspace(0.5, 2.0, 32), "scale": 1.0, "own": 0.1},
               outputs=lambda t, y, p: {"y": p.scale * y + p.own * y[0]})
 sums = lambda values: (np.sum(values**2) / 2, values)
 
@@ -109,11 +109,12 @@ def chain(count, more=(), **options):
 
 
 def test_auto_goes_backward_for_many_sensitivities_of_one_solve(runs):
-    for count, more, back in [(16, (), False), (16, ("scale", "own"), False), (17, (), True)]:  # The outputs alone use the other two.
-        sim, x = chain(count, more)
-        sim.value_and_gradient(x, sums)
-        assert runs.pop() == back and not runs
-    sim, x = chain(24, solver=Tsit5(rtol=1e-6))  # Later with an explicit method.
+    for solver, most in ((BDF(), 24), (Kvaerno5(), 16), (Radau5(), 16)):
+        for count, more, back in [(most, (), False), (most, ("scale", "own"), False), (most + 1, (), True)]:  # The outputs alone use the other two.
+            sim, x = chain(count, more, solver=solver)
+            sim.value_and_gradient(x, sums)
+            assert runs.pop() == back and not runs
+    sim, x = chain(32, solver=Tsit5(rtol=1e-6))  # Later with an explicit method.
     sim.value_and_gradient(x, sums)
     assert not runs.pop()
     # Twenty in all, but each solve has only one of them.
@@ -123,14 +124,14 @@ def test_auto_goes_backward_for_many_sensitivities_of_one_solve(runs):
 
 
 def test_auto_is_the_default(runs):
-    names = [f"k[{i}]" for i in range(17)]
+    names = [f"k[{i}]" for i in range(25)]
     for sim in (CHAIN.simulator([Experiment([0, 1])], names), simulator.Simulator(CHAIN, [Experiment([0, 1])], names)):
-        sim.value_and_gradient(np.ones(17), sums)
+        sim.value_and_gradient(np.ones(25), sums)
         assert runs.pop() and not runs
 
 
 def test_auto_gives_the_digits_of_the_way_it_takes():
-    for count, way in ((16, "forward"), (24, "backward")):
+    for count, way in ((24, "forward"), (32, "backward")):
         (value, gradient), (same, too) = (sim.value_and_gradient(x, sums) for sim, x in (chain(count), chain(count, gradient=way)))
         assert value == same
         np.testing.assert_array_equal(gradient, too)
@@ -140,7 +141,8 @@ def test_auto_gives_the_digits_of_the_way_it_takes():
 @every_model
 def test_auto_always_finds_what_forward_finds(name, method, monkeypatch):
     # Doses, delays, switches, events by the state, balances: whatever has no way back has to go forward by itself.
-    monkeypatch.setattr(simulator, "MANY", 1), monkeypatch.setattr(simulator, "MANY_EXPLICIT", 1)
+    for many in ("MANY", "MANY_BDF", "MANY_EXPLICIT"):
+        monkeypatch.setattr(simulator, many, 1)
     skip_what_it_cannot(name, method)
     m, times, p, plan = MODELS[name]
     one = lambda way: m.simulator([Experiment(times, schedule=plan)], unknown, gradient=way, **tight(method, 1e-7, 1e-7))
@@ -152,7 +154,7 @@ def test_auto_always_finds_what_forward_finds(name, method, monkeypatch):
 
 
 def test_auto_goes_forward_without_room_for_the_steps(runs, monkeypatch):
-    (sim, x), (forward, _) = chain(24), chain(24, gradient="forward")
+    (sim, x), (forward, _) = chain(32), chain(32, gradient="forward")
     monkeypatch.setattr(_core, "room", lambda: 60)
     (value, gradient), (same, too) = sim.value_and_gradient(x, sums), forward.value_and_gradient(x, sums)
     assert runs == [True, False, False] and sim.errors == [None] and value == same
@@ -160,7 +162,7 @@ def test_auto_goes_forward_without_room_for_the_steps(runs, monkeypatch):
 
 
 def test_auto_goes_forward_where_the_way_back_loses_a_number(monkeypatch):
-    (sim, x), (forward, _), calls = chain(24), chain(24, gradient="forward"), []
+    (sim, x), (forward, _), calls = chain(32), chain(32, gradient="forward"), []
     monkeypatch.setattr(simulator.Simulator, "_back", lambda self, raw, x, w: np.full(len(x), np.nan))
     gradient = sim.value_and_gradient(x, lambda values: calls.append(1) or sums(values))[1]
     assert len(calls) == 1
@@ -178,8 +180,31 @@ def test_auto_goes_forward_where_a_recorded_solve_needs_too_many_steps(runs, mon
     assert runs == [True, False] and sim.errors == [None] and np.isfinite([value, *gradient]).all()
 
 
+def test_bdf_and_radau_go_backward_at_a_tenth_of_the_tolerance(monkeypatch):
+    seen, own = [], Model._run
+    monkeypatch.setattr(Model, "_run", lambda self, task, *more: seen.append(task.solver) or own(self, task, *more))
+    for method, part in ((BDF, 0.1), (Radau5, 0.1), (Kvaerno5, 1)):
+        for atol in (1e-7, np.full(32, 1e-7)):
+            sim, x = chain(32, solver=method(rtol=1e-5, atol=atol))
+            sim.value_and_gradient(x, sums), sim.values(x), sim.backward(x, np.ones(64 + 32))
+            for solver, by in zip(seen, (part, 1, part), strict=True):
+                np.testing.assert_allclose(solver.rtol, by * 1e-5)
+                np.testing.assert_allclose(solver.atol, by * np.asarray(atol))
+            seen.clear()
+    # A tolerance by name, and those left out.
+    m = Model(lambda t, y, p: {"a": -p.k * y.a, "b": -y.b}, {"a": np.ones(2), "b": 1.0}, {"k": 1.0})
+    m.simulator([Experiment([0, 1])], "k", solver=BDF(atol={"b": 1e-4})).backward([1.0], np.ones(6))
+    np.testing.assert_allclose([*seen[0].atol["a"], seen[0].atol["b"]], [1e-10, 1e-10, 1e-5])
+
+
+def test_auto_goes_forward_if_only_the_tighter_tolerance_needs_too_many_steps(runs, monkeypatch):
+    monkeypatch.setattr(simulator, "TIGHTER", 1e-4)
+    sim, x = chain(32, solver=BDF(rtol=1e-4, atol=1e-6, max_steps=80))
+    assert np.isfinite(sim.value_and_gradient(x, sums)[1]).all() and runs == [True, False] and sim.errors == [None]
+
+
 def test_auto_does_not_try_a_failed_solve_again(runs, monkeypatch):
-    monkeypatch.setattr(simulator, "MANY", 1)
+    monkeypatch.setattr(simulator, "MANY_BDF", 1)
     blow = Model(lambda t, y, p: {"x": p.k * y.x**2}, {"x": 1.0}, {"k": 1.0}).simulator([Experiment([0, 2])], ["k"], gradient="auto")
     assert np.isnan(blow.value_and_gradient([1.0], sums)[1]).all() and blow.errors[0] and runs == [True]
 

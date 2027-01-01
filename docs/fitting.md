@@ -61,11 +61,11 @@ Each of these gives a list of `Experiment`, for `model.simulator`. The table has
 
 There are two ways to a gradient. Forwards costs more with every unknown. Backwards costs about the same for any number of them, but needs memory for every step: with `BDF`, about 8 bytes for each state. So 1000 steps of 100 states need about 1 MB.
 
-`gradient="auto"` is the default. It goes backwards if one solve needs more than 16 sensitivities, or more than 48 with an explicit method. An unknown that only `outputs` uses needs none, and unknowns that never occur in the same experiment share one. Where there is no way back, such as without room for the steps, it goes forwards. The choice depends on the problem and not on the number of cores. Only the room for the steps depends on the memory of the computer.
+`gradient="auto"` is the default. It goes backwards if one solve needs more than 16 sensitivities, more than 24 with `BDF`, or more than 48 with an explicit method. An unknown that only `outputs` uses needs none, and unknowns that never occur in the same experiment share one. Where there is no way back, such as without room for the steps, it goes forwards. The choice depends on the problem and not on the number of cores. Only the room for the steps depends on the memory of the computer.
 
-**Backwards, use `rtol=1e-5` or smaller.** The default, `1e-6`, is fine. With a loose tolerance, a fit that goes backwards can stop too early: with `BDF` and `rtol=1e-4`, 6 of 60 fits of a diffusion did, and none with `1e-5` or `1e-6`. If the tolerance has to be loose, take `gradient="forward"`. But backwards at `1e-5` was still four times as fast there as forwards at `1e-4`.
+**Backwards, use `rtol=1e-4` or smaller.** The default, `1e-6`, is fine. With a looser tolerance, a fit that goes backwards can stop a little too early: with `BDF` and `rtol=1e-3`, 6 of 60 fits of a diffusion did, and none with `1e-4`.
 
-At the same tolerance, backwards is a little less exact: in our trials the error of the gradient was mostly less than twice as large, and rarely more than 10 times.
+Backwards, `BDF` and `Radau5` solve at a tenth of the tolerance that you give. Otherwise their gradient would be less exact than forwards, as only one sensitivity decides on the steps and not each of them. So the values that `loss` gets are also more exact than those of `sim.values`. In our trials the gradient was then more exact than forwards in most cases. With the other methods its error was two to four times as large as forwards, but seldom above the tolerance.
 
 `jacobian` always goes forwards. To call both ways without a `Simulator`: [Sensitivities](python.md#sensitivities).
 
