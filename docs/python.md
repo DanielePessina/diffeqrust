@@ -156,7 +156,7 @@ start = {"blood": 10.0, "liver": {"drug": 0.0, "layers": np.zeros(20)}}
 # in results: r.y.liver.layers is times x 20
 ```
 
-**Compiled models stay on disk**, so the next session does not compile them again. `diffeqrust.cache.clear()` deletes them, and the environment variable `DIFFEQRUST_CACHE=off` keeps none.
+**Compiled models stay in memory and on disk**, so the same model is not compiled again when it is made again, or in the next session. `diffeqrust.cache.clear()` deletes them, and the environment variable `DIFFEQRUST_CACHE=off` keeps none on disk. Make a number that changes a parameter, not a constant in `rhs`: another constant is another model, and is compiled.
 
 **Sparse matrices.** Write `sparse_dot(A, y.layers)` instead of `A @ y.layers`.
 

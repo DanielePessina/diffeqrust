@@ -48,7 +48,7 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
 
-**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
+**5. Saved.** The object code and the tables have no addresses in them, so they go into the same folder as other compiled models (`cache.py`). In memory they stay as they are, ready to run. The key is a hash of the table's steps, of our own files that turn them into code, of the version of llvmlite, and of the processor.
 
 The loops of the Jacobian are found when the model is made, so a warning about them comes at once. Its machine code waits for the first method that needs it: explicit methods never do.
 

@@ -380,10 +380,14 @@ def _compiled(text, level=2):
 
 
 class Loaded:
-    """A `Machine` that can be called, and has the `address` of its function and of its `data`."""
+    """A `Machine` that can be called, and has the `address` of its function and of its `data`. `pattern`: of the matrix that it gives, if its maker wants
+    that kept. `bytes`: the memory for all this, about."""
 
-    def __init__(self, machine):
+    def __init__(self, machine, pattern=None):
+        self.pattern = pattern
         self.size = machine.size
+        self.bytes = 100_000 + len(machine.code) + machine.ints.nbytes + machine.doubles.nbytes  # LLVM takes the first.
+        self.bytes += sum(part.nbytes for part in pattern or ())
         self._kept = machine, llvm.create_mcjit_compiler(llvm.parse_assembly(""), _machine())
         engine = self._kept[1]
         engine.add_object_file(llvm.ObjectFileRef.from_data(machine.code))

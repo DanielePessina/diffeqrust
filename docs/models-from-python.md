@@ -18,7 +18,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 | `tape.py`, `arrays.py`, `loops.py`, `along.py` | loops: [loops.md](loops.md) |
 | `together.py`, `written.py` | the same without loops, for networks: [loops.md](loops.md#networks) |
 | `functions.py` | the functions of a model with their derivatives, made in either way |
-| `cache.py` | compiled code on disk |
+| `cache.py` | compiled code in memory and on disk |
 | `shape.py` | how a dictionary of numbers and arrays becomes one long row, and back |
 | `simulator.py` | plain tables for an optimiser |
 | `jax.py`, `sbml.py`, `petab.py` | the ways to and from other packages |
@@ -38,12 +38,18 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 - `compile="auto"` is the default: large models with equal formulas keep their loops, see [loops.md](loops.md), and small ones get a formula for each value. The compiler takes care with `f`, which is called most. It only translates the Jacobian and the other functions, as careful code for them would make a solve hardly faster.
 - `compile="optimized"` asks for all that LLVM can do (level 2) and a search for shared subexpressions, in every function. "quick" only translates (level 0), without that search. Both work out equal parts of formulas once.
 
-**Compiled models stay on disk**, in `~/Library/Caches/diffeqrust`, on Linux in `~/.cache/diffeqrust` (`cache.py`). The same model in another session loads its code. What is left to do is running and differentiating the function.
+**Compiled functions stay in memory.** A model that is made again, such as in a function that a fit calls, compiles nothing (`cache.remembered`). Its equations are still read and differentiated.
+
+- Two functions share their code only if their formulas are the same to the last digit, and the inputs and the option too. `1` is not `1.0`, and `0.0` is not `-0.0`. A large model with loops is found by the hash that its file has.
+- A constant that changes at each call gives new code at each call, so make it a parameter. Beyond about 100 MB, what was not used for the longest time goes. Models that are in use keep their code.
+- Threads that make the same model at once compile it once.
+
+**Compiled models also stay on disk**, in `~/Library/Caches/diffeqrust`, on Linux in `~/.cache/diffeqrust` (`cache.py`). The same model in another session loads its code. What is left to do is running and differentiating the function.
 
 - Code is found by a hash of the formulas with all digits of their numbers, the option, the processor, our own files that make the code, and the versions of Python, SymEngine and llvmlite. So a changed model never gets old code.
 - Only what a solve calls is compiled. The Jacobian is, at the first solve with an implicit method, with sensitivities or with `record=True`. A start that is only numbers never is.
 - What compiles in less than 0.01 s is not saved. Beyond 1 GB, what was not used for the longest time goes.
-- `diffeqrust.cache.clear()` deletes all. The variable `DIFFEQRUST_CACHE` names another folder, and `off` keeps nothing.
+- `diffeqrust.cache.clear()` deletes all, also in memory. The variable `DIFFEQRUST_CACHE` names another folder, and `off` keeps nothing on disk.
 - The files are machine code that is run as it is. So a folder that belongs to another user is not read, and you should not copy files from others into it.
 
 Parts can be ordinary functions, which do not know where they are used:

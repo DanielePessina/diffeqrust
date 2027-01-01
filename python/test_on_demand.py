@@ -4,7 +4,7 @@ from threading import Barrier, Thread
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, SolveError, Tsit5, add, formulas, functions
+from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, SolveError, Tsit5, add, cache, formulas, functions
 from test_written import network
 
 TIMES = np.linspace(0, 1, 5)
@@ -93,7 +93,7 @@ def test_threads_compile_nothing_twice(make, monkeypatch):
 
     counts = []
     for count in (1, 6):
-        made.clear()
+        made.clear(), cache.recent.clear()
         m, barrier = make(), Barrier(count)
         threads = [Thread(target=work, args=(m, barrier)) for _ in range(count)]
         [t.start() for t in threads], [t.join() for t in threads]

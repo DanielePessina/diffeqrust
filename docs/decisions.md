@@ -28,6 +28,19 @@ The cause: on egfr with 62 unknowns the way back took two thirds of the time. Ea
 
 Value and gradient with BDF at 1e-6 take 33 instead of 44 ms on egfr, and 6.9 instead of 9.8 ms on the network. Kvaerno5 is 1.5 times as fast on both. On a diffusion with 1,000 cells it is only 1.05: there the time goes into the many steps.
 
+## 1 January 2027: compiled code stays in memory
+
+Trials on an M1 Pro, nothing on disk, model made and solved again in the same process. All results stay the same to the last bit. No public name is new.
+
+| Decision | | Why |
+|---|---|---|
+| Code that is ready to run stays in memory, under the formulas it was made from: `cache.remembered` | *open* | a loss function often makes its model at each call. With BDF, 4 states take 1.1 instead of 9.1 ms, and 64 states 4.3 instead of 36. The files on disk do not help here: they have nothing that compiles in less than 0.01 s |
+| Loops too, under the hash that their file has | | a ring of 400 states takes 7 instead of 66 ms |
+| The key has the formulas and their texts | | SymEngine compares all digits, but takes 0.0 and -0.0 as equal. Its texts tell these apart, but round. Its hashes are the same for some numbers that differ in the last digit, so a hash is no key |
+| About 100 MB, then what was not used for the longest time goes. No limit on the number | | LLVM needs 0.1 MB for the smallest function, and that counts, so there are never more than 1,000. A constant that changed 9,000 times left the process at 230 MB, where it stayed |
+| One lock while something is compiled | | LLVM has one of its own. So threads that make the same model compile it once |
+| The `Model` itself is not kept, so its equations are read and differentiated again: most of the 1 ms that is left | | two functions in Python cannot be compared, and a model belongs to its user |
+
 ## 31 December 2026: one writer of machine code
 
 Trials on an M1 Pro, median of 5, in a new process with the import, on top of compiling only what a solve calls. *mixed-20* and *mixed-80* are made-up models of 20 and 80 states, in which every state reads every other. No public name is new.

@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Model, Rodas5P, Tsit5, add, functions, ways
+from diffeqrust import BDF, Event, Model, Rodas5P, Tsit5, add, cache, functions, ways
 from diffeqrust.loops import Trace, values
 from diffeqrust.machine import Machine
 from diffeqrust.reading import Reading
@@ -37,6 +37,7 @@ def one_loop(monkeypatch):
     """Without written code, as another way to the same numbers."""
     def off():
         monkeypatch.setattr(functions, "irregular", lambda loops: False)
+        cache.recent.clear()  # It has the same model, written out.
     return off
 
 
