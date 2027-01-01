@@ -124,7 +124,7 @@ class Numbers:
     data = property(lambda self: self._code.data)
 
     def __call__(self, x):
-        return np.tile(self._values, (len(x), 1)) if x.ndim == 2 else self._values.copy()
+        return self._values[None].repeat(len(x), axis=0) if x.ndim == 2 else self._values.copy()
 
 
 def code(inputs, formulas, level):
