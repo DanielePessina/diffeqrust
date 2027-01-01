@@ -301,7 +301,7 @@ The cause: several steps before and after a solve looked through all names once 
 | Decision | | Why |
 |---|---|---|
 | `.github/workflows/tests.yml` runs the checks before a commit on Linux with x86-64, for `main` and each pull request | | they ran only on a Mac with Arm, and the package also promises Linux. The first run found one test that depended on rounding, and no fault in the package |
-| Without `bench/quick.py` | | it counts instructions only on a Mac, and the machines of GitHub differ from run to run |
+| Without the quick benchmark | | it counts instructions only on a Mac, and the machines of GitHub differ from run to run |
 | No job for macOS or Linux on Arm | *open* | the first is where we work |
 
 ## 1 January 2027: the plan of the LU, for large models
@@ -487,3 +487,9 @@ Trials on an M1 Pro, one thread.
 | 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
 | Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
 | The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
+
+## 1 January 2027: benchmarks move out
+
+| Decision | | Why |
+|---|---|---|
+| `bench/` and `crates/quick` are in a repository of their own | | they time this package against its older versions and against other packages, with data and programs that no user needs. The tests here keep small copies of eleven models, in `python/loop_models.py` |

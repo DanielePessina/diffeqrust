@@ -1,5 +1,4 @@
 # The checks before a commit, on Linux with an x86-64 processor. By hand, those checks mostly run on a Mac with Arm.
-# The quick benchmark is not among them: its counts of instructions are for a Mac.
 name: Tests
 
 on:

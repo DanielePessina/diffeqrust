@@ -66,7 +66,7 @@ The rule looks at the places that the passes read: neighbouring sums with at lea
 
 The terms are added in another order than before, so the last digits of a solve can change. Loops were always allowed to do that.
 
-1 January 2027, M1 Pro, one thread, [coagulation](../bench/models/coagulation.py) with its number of sizes changed, at a tolerance of 1e-6. Steps and errors are the same before and after:
+1 January 2027, M1 Pro, one thread, coagulation with different numbers of sizes, at a tolerance of 1e-6. Steps and errors are the same before and after:
 
 | Sizes | one f | Tsit5 | BDF | error of BDF |
 |---|---:|---:|---:|---:|

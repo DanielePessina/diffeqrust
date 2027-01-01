@@ -27,11 +27,3 @@ version = "0.0.1"
 dependencies = [
  "bde",
 ]
-
-[[package]]
-name = "quick"
-version = "0.0.1"
-dependencies = [
- "bde",
- "models",
-]
