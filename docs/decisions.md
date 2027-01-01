@@ -2,6 +2,14 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: tests on Linux
+
+| Decision | | Why |
+|---|---|---|
+| `.github/workflows/tests.yml` runs the checks before a commit on Linux with x86-64, for `main` and each pull request | | they ran only on a Mac with Arm, and the package also promises Linux. The first run found one test that depended on rounding, and no fault in the package |
+| Without `bench/quick.py` | | it counts instructions only on a Mac, and the machines of GitHub differ from run to run |
+| No job for macOS or Linux on Arm | *open* | the first is where we work |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |
