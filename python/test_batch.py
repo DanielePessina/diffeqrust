@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, Tsit5
+from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, Tsit5, add
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand
@@ -104,6 +104,25 @@ def test_recorded_solves_that_end_early(method, used_memory):
     came = GROWN[GROWN <= 5 / 9]
     np.testing.assert_allclose(by_k[:2], [(t / (1 - 0.1 * t) ** 2).sum() for t in (GROWN, came)], rtol=1e-5)
     assert np.isnan(by_k[2])
+
+
+@pytest.mark.parametrize("method, record", [(BDF, False), (Rodas5P, False), (BDF, True)])
+def test_a_fault_in_a_batch_gives_no_results(method, record, monkeypatch):
+    """Here one solve makes a jump that the model does not have."""
+    m = Model(lambda t, y, p: -p.k * y, np.ones(2), {"k": 1.0}, events={"dose": Event(add(0))})
+    solve = lambda: m.solve_many([0, 1], {"k": np.linspace(1, 2, 99)}, schedule={"dose": [(0.5, 1.0)]}, solver=method(), record=record)
+    before, plans = solve(), m._plans
+
+    def wrong(task, columns):
+        begin, stops, which, *more = plans(task, columns)
+        which[50] = 7
+        return begin, stops, which, *more
+
+    with monkeypatch.context() as patched:
+        patched.setattr(m, "_plans", wrong)
+        with pytest.raises(SolveError, match="internal error: index out of bounds"):
+            solve()
+    np.testing.assert_array_equal(solve().y, before.y)
 
 
 def test_outputs_in_pieces(monkeypatch):

@@ -796,12 +796,12 @@ struct Recorded {
     count: usize,
 }
 
-/// The jumps of a solve, and when they happened.
-type Jumps = (Vec<usize>, Vec<f64>);
+/// What is kept of a solve until the batch is done: its jumps, when they happened, and the rest if it is recorded.
+type Kept = (Vec<usize>, Vec<f64>, Option<Box<Recorded>>);
 
 impl Places<'_> {
-    /// Fills the place of solve `i`, with NaN for the states that it did not come to. If it is recorded, `RECORDED` keeps the rest.
-    fn fill(&self, i: usize, mut live: Live, solved: Solved) -> Jumps {
+    /// Fills the place of solve `i`, with NaN for the states that it did not come to.
+    fn fill(&self, i: usize, mut live: Live, solved: Solved, record: bool) -> Kept {
         let Solved { y, report, mut saves } = solved;
         let place = self.take(i);
         place.y.copy_from_slice(&y);
@@ -809,18 +809,16 @@ impl Places<'_> {
         let (saved, missed) = place.states.split_at_mut(count);
         saved.copy_from_slice(&saves.states);
         missed.fill(f64::NAN);
-        *place.code = tell(&report, place.end, place.counters);
+        let code = tell(&report, place.end, place.counters);
         place.counters[5] = count / y.len().max(1);
         place.counters[6] = live.switches;
         place.counters[7] = live.jumped.len();
-        let jumps = (mem::take(&mut live.jumped), mem::take(&mut live.jumped_at));
-        if let [number] = place.recorded
-            && matches!(report.status, Status::Success | Status::Stopped)
-        {
-            saves.states = vec![];
-            *number = RECORDED.add(Recorded { live, saves, count });
-        }
-        jumps
+        // At last: now it is a result.
+        *place.code = code;
+        let (jumped, jumped_at) = (mem::take(&mut live.jumped), mem::take(&mut live.jumped_at));
+        saves.states = vec![];
+        let record = record && matches!(report.status, Status::Success | Status::Stopped);
+        (jumped, jumped_at, record.then(|| Box::new(Recorded { live, saves, count })))
     }
 }
 
@@ -862,10 +860,10 @@ struct Batch<'a> {
 
 impl Batch<'_> {
     /// Solves all on all cores, and fills their places. `y` has the first states.
-    fn solve_all(&self, y: &[f64], places: &Places<'_>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> Vec<Jumps> {
+    fn solve_all(&self, y: &[f64], places: &Places<'_>, parts: &Parts, method: Method, o: Options<'_>, work: &mut Stiff) -> Vec<Kept> {
         let count = self.t0s.len();
         let start = |i| self.start(i, part(y, i, y.len() / count).to_vec(), parts);
-        let finish = |i, p: Model<'_>, solved| places.fill(i, p.live, solved);
+        let finish = |i, p: Model<'_>, solved| places.fill(i, p.live, solved, !self.limits.is_empty());
         // Four at once can have no columns, and cannot be recorded.
         let plain = self.limits.is_empty() && self.column_which.is_empty();
         if plain && solver::use_lanes(method, count, work) {
@@ -928,7 +926,7 @@ impl Batch<'_> {
 ///
 /// `states` gets the state at each time, also in blocks, and NaN for those that a solve did not come to: it need not be filled before. `counters` has 9 numbers for each solve:
 /// those of `bde_solve`, with between them how often a switch turned, and how many jumps there were, for `bde_model_jumps`. `codes` gets what `bde_solve`
-/// would return.
+/// would return. After a fault in the library (see `bde_last_trap_code`), solves that did not end have `UNSOLVED`, -1, and NaN.
 ///
 /// `recorded` is empty, or has the most numbers that each solve may remember. Then it gets a number for each solve, for `bde_model_back`: 0 if the
 /// solve failed. Then the columns only say what
@@ -1035,6 +1033,7 @@ pub unsafe extern "C" fn bde_model_solve(
         };
         let Some(method) = method_of(method) else {
             states.fill(f64::NAN);
+            ends.fill(f64::NAN);
             codes.fill(5);
             return;
         };
@@ -1054,7 +1053,7 @@ pub unsafe extern "C" fn bde_model_solve(
         let library = unsafe { dense::library(slice(library, library_len)) };
         // Its place gets the last states.
         let first = y.to_vec();
-        let places = Places::new(y, states, ends, counters, codes, recorded);
+        let places = Places::new(y, states, ends, counters, codes);
         MODELS.with(handle, |ready| {
             let Prepared { work, parts, jumped, jumped_at } = ready;
             // The first time, for all threads and all later solves.
@@ -1062,9 +1061,12 @@ pub unsafe extern "C" fn bde_model_solve(
             work.set_library(library);
             jumped.clear();
             jumped_at.clear();
-            for (which, at) in batch.solve_all(&first, &places, parts, method, o, work) {
+            for (i, (which, at, kept)) in batch.solve_all(&first, &places, parts, method, o, work).into_iter().enumerate() {
                 jumped.extend(which);
                 jumped_at.extend(at);
+                if let Some(one) = kept {
+                    recorded[i] = RECORDED.add(*one);
+                }
             }
         });
     });
