@@ -49,7 +49,7 @@ impl Along {
             return false;
         }
         out.fill(0.0);
-        for (j, by) in along.iter().enumerate() {
+        for (j, by) in along.iter().enumerate().take(own.filled()) {
             for e in own.column(j) {
                 if all[e].is_finite() {
                     out[own.rows[e]] += by * all[e];
@@ -79,6 +79,17 @@ impl Along {
         ask(&mut all);
         copy(&mut out[..before], &all[..before]);
         out[before] = all[before..].iter().zip(along).map(|(v, by)| v * by).filter(|v| v.is_finite()).sum();
+    }
+
+    /// Takes the columns through the answer to a stop at `t`, before which the state is `y`.
+    pub(crate) fn through_stop<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
+        if let Some(by) = &self.by {
+            let mut moved = columns.to_vec();
+            if p.after_stop_along(t, y, by, shift[0], &mut moved) && all_finite(&moved) {
+                return copy(columns, &moved);
+            }
+        }
+        self.through(shift, columns, |shift, columns| p.after_stop(t, y, shift, columns));
     }
 
     /// Takes the columns through a jump with `jump(shift, columns)`, which wants one for each parameter. It is linear, so the one we have

@@ -74,6 +74,17 @@ impl Columns {
         self.starts.len() - 1
     }
 
+    /// The columns from this one on are those of jumps, without parameters.
+    fn filled(&self) -> usize {
+        self.starts.partition_point(|&start| start < self.which.len())
+    }
+
+    /// The one column that goes along all of these at once, at the speeds `by`.
+    fn together(&self, by: &[f64]) -> Columns {
+        let speeds = self.starts.windows(2).zip(by).flat_map(|(own, by)| self.weights[own[0]..own[1]].iter().map(move |weight| by * weight));
+        Columns { starts: vec![0, self.which.len()], which: self.which.clone(), weights: speeds.collect(), sizes: vec![] }
+    }
+
     /// Adds how fast each parameter moves, if the columns go along `by` together.
     fn add_speeds(&self, by: &[f64], out: &mut [f64]) {
         for (own, by) in self.starts.windows(2).zip(by) {
@@ -125,7 +136,7 @@ impl Matrix {
     fn each_wanted(&self, x: &[f64], wanted: &Columns, mut add: impl FnMut(usize, usize, f64)) {
         let v = self.entries(x);
         let Pattern { starts, rows } = &self.pattern;
-        for j in 0..wanted.count() {
+        for j in 0..wanted.filled() {
             for e in wanted.starts[j]..wanted.starts[j + 1] {
                 let one = wanted.which[e];
                 for k in starts[one]..starts[one + 1] {
@@ -264,6 +275,8 @@ struct Live {
     curve_pattern: Pattern,
     curve_place: Option<Vec<usize>>,
     plan: Plan,
+    /// All columns as one, for `after_stop_along`. None until the solver asks for it.
+    together: Option<Columns>,
     /// The array that the functions read. `flags` is where the flags start.
     x: Vec<f64>,
     flags: usize,
@@ -295,6 +308,7 @@ impl Live {
             curve_pattern,
             curve_place,
             plan,
+            together: None,
             x,
             flags,
             moving: vec![],
@@ -596,6 +610,22 @@ impl Problem for Model<'_> {
                 columns[own * n + i] += change[i];
             }
         }
+    }
+    fn after_stop_along(&mut self, t: f64, y: &[f64], by: &[f64], shift: f64, column: &mut [f64]) -> bool {
+        let (l, slopes, n) = (&mut self.live, &self.parts.slopes, self.parts.n);
+        let next = l.plan.given;
+        let (which, own) = (l.plan.which[next], l.plan.by_amount[next]);
+        l.at_jump(t, y, l.plan.amounts[next]);
+        let together = l.together.get_or_insert_with(|| l.wanted.together(by));
+        slopes.changes[which].through(n, &l.x, together, &[shift], column);
+        if let Some(speed) = by.get(own) {
+            let mut change = vec![0.0; n];
+            slopes.by_amount[which].call(&l.x, &mut change);
+            for (v, change) in column.iter_mut().zip(&change) {
+                *v += speed * change;
+            }
+        }
+        true
     }
 
     fn back_event(&mut self, i: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
@@ -1195,3 +1225,7 @@ pub unsafe extern "C" fn bde_model_jumps(handle: u64, which: *mut usize, which_l
         });
     });
 }
+
+#[cfg(test)]
+#[path = "prepared_tests.rs"]
+mod tests;
