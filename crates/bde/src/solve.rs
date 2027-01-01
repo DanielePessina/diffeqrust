@@ -3,6 +3,7 @@
 use crate::methods::tableaus::Tableau;
 use crate::options::{Options, Report, Status, valid, why_failed};
 use crate::problem::Problem;
+use crate::stepping::adaptive_atol::AdaptiveAtol;
 use crate::stepping::size::{Control, initial_step, least_step};
 use crate::vector::{all_finite, for_size};
 use lu::F64x4;
@@ -202,10 +203,12 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
         r.status = Status::NonFinite;
         return r;
     }
+    let mut adaptive_atol = AdaptiveAtol::new(o, y, AdaptiveAtol::default());
+    adaptive_atol.start(y, o.rtol);
     // The first step size: as asked, or chosen from the slopes.
     let mut h = o.h0;
     if h == 0.0 {
-        h = initial_step(f, t0, dir, span, M::order(), y, &mut w.k, &mut w.y1, o);
+        h = initial_step(f, t0, dir, span, M::order(), y, &mut w.k, &mut w.y1, adaptive_atol.options_for_first_size(o));
         r.evals += 1;
     }
     h = h.min(h_max);
@@ -214,8 +217,10 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     let mut t = t0;
+    let asked = o;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
+        let o = adaptive_atol.options(asked);
         // Do not step past the end.
         let left = (t1 - t).abs();
         let last = h >= left * (1.0 - 1e-14);
@@ -237,6 +242,7 @@ pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f
             // The step is good: go on to the new state.
             t = if last { t1 } else { t + dir * h };
             y.copy_from_slice(&w.y1);
+            adaptive_atol.update(y, asked.rtol, &mut []);
             r.accepted += 1;
             r.t = t;
             if last {

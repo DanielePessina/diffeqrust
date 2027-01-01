@@ -16,10 +16,12 @@ use crate::methods::tableaus::Tableau;
 use crate::options::{Options, Report, Status, valid, why_failed};
 use crate::problem::{Pattern, Problem};
 use crate::solve::{attempt, error_norm};
+use crate::stepping::adaptive_atol::AdaptiveAtol;
 use crate::stepping::size::{Control, fit_step, initial_step, least_step, next_goal};
 use crate::stepping::start::ready;
 use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
 use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up};
+use std::mem::take;
 
 pub(crate) fn explicit_table<M: Tableau>() -> Table {
     let stages = M::stages();
@@ -190,8 +192,14 @@ pub(crate) fn explicit_with<M: Tableau, P: Problem>(
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     r.status = Status::MaxSteps;
+    let mut adaptive_atol = AdaptiveAtol::new(o, &y[..n], take(&mut save.adaptive_atol));
+    let asked = o;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
+        if restart {
+            adaptive_atol.start(&y[..n], asked.rtol);
+        }
+        let o = adaptive_atol.options(asked);
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, t1, dir);
         // Start afresh: at the beginning, and after an event or a stop.
@@ -224,7 +232,17 @@ pub(crate) fn explicit_with<M: Tableau, P: Problem>(
             }
             h = o.h0;
             if h == 0.0 {
-                h = initial_step(&mut |t, y, out| p.rhs(t, y, out), t, dir, left, M::order(), &y[..n], &mut w.k, &mut w.y1[..n], o);
+                h = initial_step(
+                    &mut |t, y, out| p.rhs(t, y, out),
+                    t,
+                    dir,
+                    left,
+                    M::order(),
+                    &y[..n],
+                    &mut w.k,
+                    &mut w.y1[..n],
+                    adaptive_atol.options_for_first_size(asked),
+                );
                 r.evals += 1;
             }
             h = h.min(h_max);
@@ -298,12 +316,15 @@ pub(crate) fn explicit_with<M: Tableau, P: Problem>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        adaptive_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
         // Is the model stiff here? After an event, look again later. If not even as many steps are left as were made, a change is not worth its start: staying
         // can at most double the steps.
         if let Some(watch) = &mut watch {
             if restart {
                 watch.restart();
-            } else if (t1 - t).abs() > r.accepted as f64 * step && watch.step(p, t, signed, y, &w.k[(s - 1) * n..s * n], o, r.evals) {
+            } else if (t1 - t).abs() > r.accepted as f64 * step
+                && watch.step(p, t, signed, y, &w.k[(s - 1) * n..s * n], adaptive_atol.options(asked), r.evals)
+            {
                 (r.status, r.stiff_from) = (Status::Success, Some(t));
                 break;
             }
@@ -315,8 +336,11 @@ pub(crate) fn explicit_with<M: Tableau, P: Problem>(
         h = (step * control.grow(err, 10.0)).min(h_max);
         trouble = Status::StepTooSmall;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, o);
+    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, adaptive_atol.options(o));
     r.jacobians = w.linear.jacobians - before;
+    if r.stiff_from.is_some() {
+        save.adaptive_atol = adaptive_atol;
+    }
     r.evals += watch.map_or(0, |watch| watch.evals);
     r
 }

@@ -13,7 +13,8 @@ class Solver:
 
     rtol       How large the error of a step may be, relative to the state.
     atol       The same as a number of its own, for states close to zero. One for all, or arranged as the state; those left
-               out have 1e-9. `np.inf` leaves a state out of the error control.
+               out have 1e-9. `np.inf` leaves a state out of the error control. "auto": for each state a thousandth of `rtol` times its
+               largest value so far, found during the solve.
     max_step   The largest step. Two events closer than a quarter of a step can be missed; this makes steps shorter.
     max_steps  More steps than this are an error.
     check_gradient  Whether the steps of a recorded solve must also be short enough for its gradient. False is faster, but for some models the gradient
@@ -30,7 +31,10 @@ class Solver:
         name = type(self).__name__
         if not (np.isfinite(self.rtol) and self.rtol >= 0):
             raise ValueError(f"{name}: rtol is a number from 0 on, not {self.rtol!r}")
-        if not np.all(flat(self.atol, 0) >= 0):
+        if isinstance(self.atol, str):
+            if self.atol != "auto" or self.rtol == 0:
+                raise ValueError(f"{name}: atol is a number, one for each state, or 'auto' with an rtol above 0, not {self.atol!r}")
+        elif not np.all(flat(self.atol, 0) >= 0):
             raise ValueError(f"{name}: atol cannot be negative or NaN")
         if not self.max_step > 0:
             raise ValueError(f"{name}: max_step is a time above 0, not {self.max_step!r}")

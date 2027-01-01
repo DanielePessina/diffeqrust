@@ -148,7 +148,7 @@ fn method_of(name: &[u8]) -> (Method, Option<Method>) {
 /// pattern, and `event` the event functions; `on_event` may change `y`, and ends the solve if it returns 0. It is also
 /// called at each of `stops`, with the number of event functions plus that of the stop, and cannot end the solve there.
 /// `starts` and `rows` are the pattern by columns; empty: every entry. `mass`, `ways` and `stops` are as in `Model`.
-/// `atols` is empty, or has a tolerance for each state instead of `atol`. `max_order` is for BDF, from 1 to 6. `keep_jacobian` is as in `kept`. `before` is not
+/// `atol` and `atols` are as in `atol_of`. `max_order` is for BDF, from 1 to 6. `keep_jacobian` is as in `kept`. `before` is not
 /// 0: a state saved at the instant of an event is the one before it.
 ///
 /// `linear` is as in `linear_of`, and `library` as in `dense::library`.
@@ -255,9 +255,15 @@ pub unsafe extern "C" fn bde_solve(
     })
 }
 
-/// `atols` if there are any, otherwise `atol`.
+/// `atols` if there are any, otherwise `atol`, where -1 stands for `Atol::Auto`.
 fn atol_of(atol: f64, atols: &[f64]) -> Atol<'_> {
-    if atols.is_empty() { atol.into() } else { atols.into() }
+    if !atols.is_empty() {
+        atols.into()
+    } else if atol == -1.0 {
+        Atol::Auto
+    } else {
+        atol.into()
+    }
 }
 
 /// The numbers and the code that `bde_solve` describes.

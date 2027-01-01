@@ -372,6 +372,8 @@ def _parts(blocks, solves):
 def _tighter(solver, shape):
     """`solver` for a recorded solve, with `TIGHTER` times its tolerances. `atol` may be one number, or arranged as the state."""
     atol = solver.atol
+    if isinstance(atol, str):  # A part of `rtol`.
+        return replace(solver, rtol=TIGHTER * solver.rtol)
     if np.ndim(atol) or isinstance(atol, dict):
         atol = shape.over(atol, np.full((1, shape.size), 1e-9))[0]  # Those left out have 1e-9.
         return replace(solver, rtol=TIGHTER * solver.rtol, atol=shape.arrange(TIGHTER * atol))

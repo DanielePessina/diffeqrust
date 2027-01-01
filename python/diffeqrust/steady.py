@@ -130,8 +130,11 @@ def _not_at_rest(model, runs, raw, k):
         return f"the steady start: {raw.errors[k]}"
     y = raw.y_end[k, :n]
     atol, each = model._tolerances(runs.solver.atol)
-    allowed = (each[:n] if len(each) else atol) + runs.solver.rtol * np.abs(y)
-    if code == 0 and (np.abs(raw.saved[k, :, :n] - y) <= allowed).all():
+    allowed = (each[:n] if len(each) else max(atol, 0.0)) + runs.solver.rtol * np.abs(y)
+    still = lambda: code == 0 and (np.abs(raw.saved[k, :, :n] - y) <= allowed).all()
+    if atol == -1 and not still():  # "auto"
+        allowed += 1e-3 * runs.solver.rtol * np.maximum(_largest(model, runs, k), 1e-9)
+    if still():
         return None
     ran = f"by t_max = {runs.t1[k] - runs.t0[k]:g}" if code == 0 else f"in {runs.solver.max_steps} steps, which took it to t = {raw.ends[k] - runs.t0[k]:g}"
     rates = model.plain(raw.ends[k], raw.y_end[k], runs.p[k])[:n]
@@ -139,6 +142,14 @@ def _not_at_rest(model, runs, raw, k):
     most = int(np.argmax(np.abs(rates) / np.maximum(allowed, np.finfo(float).tiny)))
     return (f"the steady start did not come to rest {ran}: {list(model._states)[most]!r} still changes the most, at a rate of {rates[most]:.2g}. "
             "A model that oscillates or keeps growing has no state of rest. If it is only slow, give a larger t_max")
+
+
+def _largest(model, runs, k):
+    """How large each state gets in run `k`, from one more solve that saves many times."""
+    one = runs.of_rows([k])
+    at = one.t0 + (one.t1 - one.t0) * np.append(0.0, np.geomspace(1e-12, 1, 500))
+    raw = model._run_once(Task.of(at[None], one.t0, one.p, one.y0, one.named, {}, one.solver), model._columns(None, 1))
+    return np.fmax.reduce(np.abs(raw.saved[0, :, :one.y0.shape[1]]))
 
 
 class Through:
