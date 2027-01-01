@@ -6,7 +6,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import _core, failures, schedules, ways
-from .columns import NO_COLUMNS, Columns, signs
+from .columns import NO_COLUMNS, Columns, random_signs
 from .events import Event
 from .functions import places_of
 from .handle import Handle
@@ -457,7 +457,7 @@ class Model:
         column[:, :self.shape.size][task.named] = 0.0
         if columns.first:
             largest = np.abs(y).max(axis=1, initial=0.0)
-            column += signs("first state", y.shape[1]) * np.where(largest > 0, largest, 1.0)[:, None]
+            column += random_signs("first state", y.shape[1]) * np.where(largest > 0, largest, 1.0)[:, None]
         return np.concatenate([y, column], axis=1)
 
     def _inputs_for(self, p):

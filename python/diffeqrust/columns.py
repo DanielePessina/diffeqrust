@@ -65,8 +65,8 @@ class Columns:
     def directions(self, sizes):
         """For a recorded solve: how far each column goes in the sum of all, which decides on the steps: by its size, forwards or backwards. The signs only
         have to look random. Each depends on what the column stands for and not on the other solves, so that a solve gives the same digits in any batch."""
-        signs = [signs("parameters", self._first_state)]
-        signs += [signs(f"{what} of {name}", len(own)) for (name, what), own in self._planned.items()]
+        signs = [random_signs("parameters", self._first_state)]
+        signs += [random_signs(f"{what} of {name}", len(own)) for (name, what), own in self._planned.items()]
         return sizes * np.concatenate(signs)
 
     def add_sum(self, by_p, x, directions, out):
@@ -98,7 +98,7 @@ class Columns:
             out[:, :self._moves.shape[2]] += np.swapaxes(self._moves, 1, 2)
 
 
-def signs(name, count):
+def random_signs(name, count):
     """`count` times 1 or -1. They look random, but are always the same for a name, and more of them begin with the same ones. This is SplitMix64: G. L. Steele,
     D. Lea and C. H. Flood, Fast splittable pseudorandom number generators, OOPSLA 2014, 453."""
     z = np.arange(1, count + 1, dtype=np.uint64) * np.uint64(0x9E3779B97F4A7C15) + np.uint64(zlib.crc32(name.encode()))
