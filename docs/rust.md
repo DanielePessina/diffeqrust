@@ -14,7 +14,7 @@ cargo add --git https://github.com/DanielePessina/diffeqrust bde
 
 Put one of the programs below in `src/main.rs`, and start it with `cargo run --release`. Without `--release`, Cargo leaves the solver slow.
 
-On a processor of the kind x86-64, begin with `RUSTFLAGS="-C target-cpu=native"`: without it, solves take up to several times as long. There, the solver is not tested yet.
+On a processor of the kind x86-64, begin with `RUSTFLAGS="-C target-cpu=native"`: without it, solves take up to several times as long.
 
 There are two ways to solve:
 

@@ -4,7 +4,15 @@ What was decided about the design and the public names, newest first. *Open*: ma
 
 ## 1 January 2027: fast instructions on x86-64
 
-Rust's default for x86-64 has no instruction for a multiply-add, so each one was a call of a function, one number at a time. No x86-64 processor was at hand. On an M1 Pro, with the loops of x86-64 and each multiply-add made a call on purpose, solves took 1.4 to 5 times as long as with it in place, at the same errors: egfr with BDF 5.0 instead of 2.6 ms, with Rodas5P 116 instead of 24, a brusselator of 2,048 states with BDF 16.8 instead of 5.5.
+Rust's default for x86-64 has no instruction for a multiply-add, so each one was a call of a function, one number at a time. With the instruction, and four numbers at once, these solves are 1.5 to 15 times as fast, at the same errors. 1 January 2027, one thread of an AMD EPYC 7763, a machine of GitHub with Linux, medians of three rounds in turns:
+
+| Solve | before, ms | now, ms |
+|---|---:|---:|
+| robertson, BDF 1e-6 | 0.14 | 0.092 |
+| egfr, BDF 1e-4 | 9.8 | 3.5 |
+| egfr, BDF 1e-6, all sensitivities | 2,350 | 155 |
+| brusselator, 2,048 states, BDF 1e-4 | 43 | 6.5 |
+| the same, Radau5 1e-4 | 2,940 | 192 |
 
 | Decision | | Why |
 |---|---|---|
@@ -13,6 +21,14 @@ Rust's default for x86-64 has no instruction for a multiply-add, so each one was
 | `RUSTFLAGS`, if set, is used as it is | | for anybody who needs something else |
 | `import diffeqrust` is an error on a processor without these instructions | | otherwise the first solve would end Python without a word |
 | No choice while it runs, with the code for both | *open* | every loop would exist twice, and nobody ships wheels yet |
+
+## 1 January 2027: tests on Linux
+
+| Decision | | Why |
+|---|---|---|
+| `.github/workflows/tests.yml` runs the checks before a commit on Linux with x86-64, for `main` and each pull request | | they ran only on a Mac with Arm, and the package also promises Linux. The first run found one test that depended on rounding, and no fault in the package |
+| Without `bench/quick.py` | | it counts instructions only on a Mac, and the machines of GitHub differ from run to run |
+| No job for macOS or Linux on Arm | *open* | the first is where we work |
 
 ## 31 December 2026: documentation for the public
 

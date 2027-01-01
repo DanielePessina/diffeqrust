@@ -22,7 +22,7 @@ This compiles the solver on your computer, which takes about a minute the first 
 |---|---|
 | macOS 15 or later, Apple silicon | works, and is tested |
 | Linux, arm64 | should build, but is not tested |
-| Linux, x86-64 | the same. See [below](#linux-on-x86-64) for processors from before about 2013, and for several computers |
+| Linux, x86-64 | works, and is tested. See [below](#linux-on-x86-64) for processors from before about 2013, and for several computers |
 | Intel Macs, Windows | no |
 
 For a newer version: `uv lock --upgrade-package diffeqrust`, then `uv sync`.
