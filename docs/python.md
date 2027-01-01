@@ -68,7 +68,7 @@ Every solve gives a `Solution`, whether it is one solve or thousands.
 | `r.ok`, `r.error` | whether the solve worked, and if not, why |
 | `r.stopped` | whether an event ended the solve |
 | `r.t_end`, `r.y_end` | where it ended, and the state there. A next solve can start with them |
-| `r.stats` | a dictionary: `accepted` and `rejected` steps, `evals` of the equations, `jacobians`, `factorisations`, `products`, and `condition_changes`: how often an `np.where` or a comparison in the model changed side |
+| `r.stats` | a dictionary: `accepted` and `rejected` steps, `evals` of the equations, `jacobians`, `factorisations`, `products`, and `condition_changes`: how often an `np.where` or a comparison in the model changed side. With `Auto` also `stiff_from`: since when its stiff method was used, or `None`, and NaN in a batch |
 | `r.to_pandas()` | a table with a row for each time. Needs pandas |
 
 At the time of an event, the results hold the value just **after** it. `at_events="before"` gives the one before.

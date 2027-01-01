@@ -117,7 +117,7 @@ fn next_stop(stops: &[f64], given: usize) -> f64 {
 }
 
 /// How many numbers `counters` has for each solve.
-const COUNTERS: usize = 9;
+const COUNTERS: usize = 10;
 
 /// `keep_jacobian` as Python gives it: below 0, the solver decides.
 fn kept(steps: i64) -> Option<usize> {
@@ -133,14 +133,17 @@ fn linear_of(which: i32) -> LinearSolver {
     }
 }
 
-fn method_of(name: &[u8]) -> Method {
-    std::str::from_utf8(name).ok().and_then(Method::named).expect("no such method")
+/// Two with a `+` between them are an explicit one and the one for `Options::stiff`.
+fn method_of(name: &[u8]) -> (Method, Option<Method>) {
+    let name = std::str::from_utf8(name).expect("no such method");
+    let named = |name| Method::named(name).expect("no such method");
+    name.split_once('+').map_or_else(|| (named(name), None), |(first, stiff)| (named(first), Some(named(stiff))))
 }
 
 /// Integrates `y` in place from `t0` to `t1`. Returns 0 on success, or the code of the `Status`, see `tell`. After a 0,
 /// `bde_last_trap_code()` must also be 0: a trap returns zero.
 ///
-/// `method` is a name as in `Method::named`; the explicit ones do not use the Jacobian and its pattern. The functions are
+/// `method` is a name as in `Method::named`, or two as in `method_of`; the explicit ones do not use the Jacobian and its pattern. The functions are
 /// described at `Fill` and `Answer`. `f` puts the derivative in `out`, `jac` the entries of the Jacobian in the order of the
 /// pattern, and `event` the event functions; `on_event` may change `y`, and ends the solve if it returns 0. It is also
 /// called at each of `stops`, with the number of event functions plus that of the stop, and cannot end the solve there.
@@ -218,10 +221,10 @@ pub unsafe extern "C" fn bde_solve(
                 slice_mut(counters, counters_len),
             )
         };
-        let method = method_of(method);
+        let (method, stiff) = method_of(method);
         let n = y.len();
         // An explicit method needs no Jacobian here, so no pattern either.
-        let pattern = if method.is_explicit() && mass.is_empty() {
+        let pattern = if method.is_explicit() && stiff.is_none() && mass.is_empty() {
             Pattern::empty(n)
         } else if starts.is_empty() {
             Pattern::full(n)
@@ -237,6 +240,7 @@ pub unsafe extern "C" fn bde_solve(
             max_steps,
             max_order,
             keep_jacobian: kept(keep_jacobian),
+            stiff,
             linear: linear_of(linear),
             before: before != 0,
             ..Options::default()
@@ -257,5 +261,6 @@ fn tell(r: &Report, end: &mut f64, counters: &mut [usize]) -> i32 {
     *end = r.t;
     counters[..5].copy_from_slice(&[r.evals, r.accepted, r.rejected, r.jacobians, r.factorisations]);
     counters[8] = r.products;
+    counters[9] = r.stiff_from.unwrap_or(f64::NAN).to_bits() as usize;
     r.status as i32
 }

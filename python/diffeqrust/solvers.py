@@ -39,6 +39,10 @@ class Solver:
         if not isinstance(self.check_gradient, bool):
             raise ValueError(f"{name}: check_gradient is True or False, not {self.check_gradient!r}")
 
+    def for_all(self):
+        """The method for what not every method can do: derivatives, and models with a `balance` or a mass matrix. Only `Auto` has another one for that."""
+        return self
+
 
 @dataclass(frozen=True, kw_only=True)
 class _Implicit(Solver):
@@ -203,6 +207,34 @@ class Dopri5(Solver):
 class Tsit5(Solver):
     """Explicit Runge-Kutta, order 5, for models that are not stiff."""
     code = "tsit5"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Auto(Solver):
+    """Begins with a method for models that are not stiff, and goes on with one for stiff models if the steps show that the model is stiff. It then stays with that.
+
+    nonstiff  The first method: `Tsit5` or `Dopri5`.
+    stiff     The second one: any implicit method. It solves everything if derivatives are asked for, or if the model has a `balance` or a mass matrix.
+
+    Both are classes, as the tolerances and limits are those of `Auto`. `stats["stiff_from"]` is the time of the change, or None.
+    """
+    nonstiff: type = Tsit5
+    stiff: type = BDF
+    accelerate = True  # As the implicit methods have it by themselves.
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.nonstiff not in (Tsit5, Dopri5):
+            raise ValueError(f"Auto: nonstiff is Tsit5 or Dopri5, without brackets, not {self.nonstiff!r}")
+        if self.stiff not in STIFF:
+            raise ValueError(f"Auto: stiff is an implicit method such as BDF, without brackets, not {self.stiff!r}")
+
+    @property
+    def code(self):
+        return f"{self.nonstiff.code}+{self.stiff.code}"
+
+    def for_all(self):
+        return self.stiff(rtol=self.rtol, atol=self.atol, max_step=self.max_step, max_steps=self.max_steps, check_gradient=self.check_gradient)
 
 
 STIFF = (BDF, Radau5, Rosenbrock23, Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P, TRBDF2, Kvaerno3, Kvaerno4, Kvaerno5, KenCarp4, KenCarp5)

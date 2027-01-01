@@ -7,6 +7,7 @@
 | Stiff, or you are not sure | `BDF` | it was the fastest on most stiff models that we timed, small and large |
 | Small and stiff, at a tight tolerance | `Rodas5P` | it has no iterations in a step, and was as fast as `BDF` there |
 | Not stiff | `Tsit5` | a step only evaluates the equations, so it costs little |
+| Sometimes stiff, or many different ones | `Auto` | it begins with `Tsit5`, and goes on with `BDF` if the model is stiff |
 
 If speed matters, time two or three methods on your model. Compare their errors too, since the same tolerance gives a different error with each method. [Timings](timings.md) has the times of five methods on 17 models.
 
@@ -32,6 +33,29 @@ Tsit5 2887 steps
 ```
 
 If `Tsit5` ends with "too many steps", the model is stiff too.
+
+## Let the solver decide
+
+`Auto` begins with `Tsit5` and watches its steps. If the model turns out to be stiff, it goes on with `BDF` from there, and stays with it until the end. `stats["stiff_from"]` is the time of that change, or `None`:
+
+```python
+from diffeqrust import Auto
+
+for rate in (1.0, 1000.0):
+    r = model.solve([0, 10], {"rate": rate}, solver=Auto())
+    print(rate, r.stats["stiff_from"] is not None)
+```
+
+```text
+1.0 False
+1000.0 True
+```
+
+In a batch, each solve decides for itself. This helps in a fit too, where some parameters make a model stiff and others do not.
+
+You can choose both methods: `Auto(rtol=1e-8, nonstiff=Dopri5, stiff=Rodas5P)`. The tolerances belong to `Auto`, and the methods stand there without brackets.
+
+Derivatives, and models with a `balance` or a mass matrix, get the stiff method from the start. So `Auto` makes no difference for a gradient.
 
 ## Models with constraints
 

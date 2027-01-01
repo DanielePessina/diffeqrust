@@ -367,7 +367,7 @@ impl Batch<'_> {
 ///
 /// `linear` is as in `linear_of`, and `library` as in `dense::library`.
 ///
-/// `states` gets the state at each time, also in blocks, and NaN for those that a solve did not come to: it need not be filled before. `counters` has 9 numbers for each solve:
+/// `states` gets the state at each time, also in blocks, and NaN for those that a solve did not come to: it need not be filled before. `counters` has 10 numbers for each solve:
 /// those of `bde_solve`, with between them how often a switch turned, and how many jumps there were, for `bde_model_jumps`. `codes` gets what `bde_solve`
 /// would return. After a fault in the library (see `bde_last_trap_code`), solves that did not end have `UNSOLVED`, -1, and NaN.
 ///
@@ -474,7 +474,7 @@ pub unsafe extern "C" fn bde_model_solve(
                 limits: &limits,
             }
         };
-        let method = method_of(method);
+        let (method, stiff) = method_of(method);
         let o = Options {
             rtol,
             atol,
@@ -483,6 +483,7 @@ pub unsafe extern "C" fn bde_model_solve(
             max_steps,
             max_order,
             keep_jacobian: kept(keep_jacobian),
+            stiff,
             linear: linear_of(linear),
             before: before != 0,
             ..Options::default()

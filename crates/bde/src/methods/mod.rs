@@ -1,5 +1,6 @@
 //! The methods: one loop for each family, and their coefficients, which are data.
 
+pub(crate) mod auto;
 pub(crate) mod bdf;
 pub(crate) mod dirk;
 #[rustfmt::skip] // One line for each table.

@@ -16,7 +16,7 @@ from .shape import Parts, Shape, inside
 from .simulator import Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
-from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, checked
+from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, Auto, checked
 from .compile.symbols import Balance, symbols
 from .task import Directions, Task
 
@@ -249,6 +249,9 @@ class Model:
     def _run(self, task, wanted, record=False):
         """The solves themselves. Returns a `_Raw`. With `record`, `wanted` is what the way back is for."""
         columns, kept = wanted.of_the_solve(self._matters)
+        derived = columns.count > 0 or record
+        if derived or self._without_rates:
+            task = task._replace(solver=task.solver.for_all())
         self._check_solver(task.solver)
         first = self._first(task, None if record else columns)
         n = len(self._y) if record else first.shape[1]
@@ -257,7 +260,6 @@ class Model:
         saved = np.empty((count, times, n))
         ends, counters, codes = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32)
         numbers = np.full(count, max(_core.room() // max(count, 1), 1), np.uint64) if record else np.empty(0, np.uint64)
-        derived = columns.count > 0 or record
         curved, explicit = derived and isinstance(task.solver, ROSENBROCK), isinstance(task.solver, EXPLICIT)
         check = record and task.solver.check_gradient
         a, handle, method = _core.arrays, self._handle(derived, curved, derived or not explicit, check and explicit), task.solver.code.encode()
@@ -326,8 +328,21 @@ class Model:
             times = Parts({name: pick(each) for name, each in self._event_times(raw).items()})
         codes, ends, counters = (raw.codes, raw.ends, raw.counters.T) if many else (int(raw.codes[0]), float(raw.ends[0]), raw.counters[0].tolist())
         stats = {name: counters[k] for name, k in _core.COUNTERS.items()}
+        if isinstance(task.solver, Auto):
+            stats["stiff_from"] = self._stiff_from(raw, task, wanted, many)
         return Solution(task.at[0], self.shape.arrange(pick(y)), outputs, sensitivities, times, (codes == 0) | (codes == _core.STOPPED), pick(raw.errors),
                         codes == _core.STOPPED, ends, self.shape.arrange(pick(raw.y_end)), stats, Past(self, task, many, raw.recorded))
+
+    @property
+    def _without_rates(self):
+        """Whether some equations have no rate of change, so that only an implicit method can solve them."""
+        return bool(self.balanced)
+
+    def _stiff_from(self, raw, task, wanted, many):
+        """Since when `Auto` used its stiff method. In one solve None if it did not, in many NaN."""
+        always = self._without_rates or wanted.count > 0 or raw.recorded is not None
+        since = task.t0 if always else raw.counters[:, _core.STIFF_FROM].copy().view(np.float64)
+        return since if many else None if np.isnan(since[0]) else float(since[0])
 
     def _event_times(self, raw):
         """When each event happened: for its name, an array for each solve."""
@@ -427,6 +442,7 @@ class Model:
 
     def _check_solver(self, solver):
         """Finds out before the solve what a method cannot do."""
+        solver = solver.for_all() if self._without_rates else solver
         name = type(solver).__name__
         if self.balanced and isinstance(solver, ONLY_ODES):
             raise ValueError(f"{name} cannot solve a model with a `balance`; the implicit methods can, but for Rosenbrock23")

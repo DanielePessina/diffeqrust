@@ -42,6 +42,10 @@ class PlainModel(Model):
     def plain(self, t, y, p=None):
         return np.ravel(self._f(t, self._state(y).reshape(self.shape.shape)))
 
+    @property
+    def _without_rates(self):
+        return self._masses.size > 0
+
     def _columns(self, asked, count):
         if asked:
             raise ValueError("a model from a function has no sensitivities: write it as Model(rhs, start, parameters)")
@@ -56,7 +60,9 @@ class PlainModel(Model):
         first = np.where(task.named, task.y0, self._start.ravel())
         begin, stops, which, amounts, *_ = in_order(self.events, self._delay, task, wanted)
         at, t0, solver = task.at[0], task.t0[0], task.solver
-        if isinstance(solver, EXPLICIT) and self._masses.size:
+        if self._without_rates:
+            solver = solver.for_all()
+        if isinstance(solver, EXPLICIT) and self._without_rates:
             raise ValueError(f"{type(solver).__name__} cannot solve a model with a mass matrix: use another method")
         one = lambda i: self._one_solve(at, t0, first[i], [v[int(begin[i]):int(begin[i + 1])] for v in (stops, which, amounts)], solver, task.before)
         solves = [one(i) for i in range(len(first))]
