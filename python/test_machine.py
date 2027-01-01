@@ -79,6 +79,32 @@ def test_a_formula_may_be_deep(level):
     np.testing.assert_allclose(Code(inputs, [symbols.formula(f)], level)(x), right, rtol=1e-13)
 
 
+@pytest.mark.parametrize("level", LEVELS)
+def test_formulas_that_share_parts_come_out_in_their_places(level):
+    """Shared parts are written where they are first needed, and the long sum, which is the first formula, after all others."""
+    def formulas(y):
+        flows = [y[i] * y[i + 1] / (1 + y[i] * y[i + 1]) - np.exp(-y[i + 1]) for i in range(39)]
+        return [sum(flows), *(a - b for a, b in zip(flows, flows[1:])), flows[5], y[0], np.where(flows[3] > flows[4], flows[3] - flows[4], 2.0)]
+    inputs, seen = symbols.symbols(40, "y")
+    rows = RNG.uniform(0.1, 2, (20, 40))
+    found = Code(inputs, [symbols.formula(f) for f in formulas(seen)], level)(rows)
+    np.testing.assert_allclose(found, np.transpose(formulas(rows.T)), rtol=1e-12, atol=1e-13)
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_shared_parts_may_be_a_long_chain(level):
+    """Each part needs the one before it, and the first formula needs all of them."""
+    inputs, seen = symbols.symbols(400, "y")
+    x, sums = RNG.uniform(0, 1, 400), [seen[0]]
+    for y in seen[1:]:
+        sums.append(np.sin(sums[-1]) + y)
+    right = [x[0]]
+    for y in x[1:]:
+        right.append(np.sin(right[-1]) + y)
+    found = Code(inputs, [symbols.formula(f) for f in reversed(sums)], level)(x)
+    np.testing.assert_allclose(found, right[::-1], rtol=1e-12)
+
+
 def test_nothing_to_compute():
     inputs, _ = symbols.symbols(2, "y")
     assert Code(inputs, [])(PAIRS).shape == (len(PAIRS), 0) and Code(inputs, [])(PAIRS[0]).shape == (0,)

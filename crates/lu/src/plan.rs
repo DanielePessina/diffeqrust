@@ -173,22 +173,23 @@ pub(crate) fn counts(n: usize, a: &Upper, parent: &[usize]) -> Vec<usize> {
 
 /// The columns ordered so that each comes right after its subtree, the child with the most rows last.
 fn postorder(n: usize, parent: &[usize], count: &[usize]) -> Vec<usize> {
+    // The columns with the same count are a list, the last one first.
+    let mut with_count = vec![NONE; n];
+    let mut same_count = vec![NONE; n];
+    for i in 0..n {
+        same_count[i] = with_count[count[i]];
+        with_count[count[i]] = i;
+    }
+    // Put each column at the front of its parent's list, the largest first: then each list ends with its largest.
+    // Column n stands for the root of all trees.
     let mut head = vec![NONE; n + 1];
     let mut next = vec![NONE; n];
-    // Column n stands for the root of all trees. Children are taken from the front of the list.
-    for i in 0..n {
-        let p = if parent[i] == NONE { n } else { parent[i] };
-        if head[p] != NONE && count[head[p]] <= count[i] {
-            // Keep the largest child at the end.
-            let mut x = head[p];
-            while next[x] != NONE && count[next[x]] <= count[i] {
-                x = next[x];
-            }
-            next[i] = next[x];
-            next[x] = i;
-        } else {
+    for mut i in with_count.into_iter().rev() {
+        while i != NONE {
+            let p = if parent[i] == NONE { n } else { parent[i] };
             next[i] = head[p];
             head[p] = i;
+            i = same_count[i];
         }
     }
     // Walk through the tree, children before parents.
@@ -226,6 +227,43 @@ struct Block {
     begin: usize,
     last: usize,
     zeros: usize,
+}
+
+/// Where each block leaves its `sizes[b]` numbers for its parent, and the length of that memory.
+/// Each takes the lowest gap that is large enough. Once a block is done, the parts of its children are free again.
+fn scratch(sizes: &[usize], kids_at: &[usize], kids: &[usize]) -> (Vec<usize>, usize) {
+    // The gaps, by place: (begin, end). The last one has no end.
+    let mut gaps = vec![(0, usize::MAX)];
+    let mut at = vec![0; sizes.len()];
+    let mut len = 0;
+    for (b, &size) in sizes.iter().enumerate() {
+        if size > 0 {
+            let g = gaps.iter().position(|(begin, end)| end - begin >= size).expect("the last gap has no end");
+            at[b] = gaps[g].0;
+            len = len.max(at[b] + size);
+            gaps[g].0 += size;
+            if gaps[g].0 == gaps[g].1 {
+                gaps.remove(g);
+            }
+        }
+        for &kid in &kids[kids_at[b]..kids_at[b + 1]] {
+            free(&mut gaps, at[kid], at[kid] + sizes[kid]);
+        }
+    }
+    (at, len)
+}
+
+/// Adds a gap, and joins it with those that touch it.
+fn free(gaps: &mut Vec<(usize, usize)>, begin: usize, end: usize) {
+    let g = gaps.partition_point(|gap| gap.0 < begin);
+    // There is always a gap behind it: the last one.
+    let (before, behind) = (g > 0 && gaps[g - 1].1 == begin, gaps[g].0 == end);
+    match (before, behind) {
+        (true, true) => gaps[g - 1].1 = gaps.remove(g).1,
+        (true, false) => gaps[g - 1].1 = end,
+        (false, true) => gaps[g].0 = begin,
+        (false, false) => gaps.insert(g, (begin, end)),
+    }
 }
 
 /// Plans the factorisation of an `n` by `n` matrix whose column `j` has the rows
@@ -393,31 +431,8 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
         }
     }
 
-    // Scratch memory: a block's part is free again once its parent is done. Lowest gap that fits.
-    let mut s_at = vec![0; blocks];
-    let mut s_len = 0;
-    // The parts in use, by place: (begin, end, block).
-    let mut live: Vec<(usize, usize, usize)> = Vec::new();
-    for b in 0..blocks {
-        let r = rows_at[b + 1] - rows_at[b];
-        // Find the first gap that is large enough.
-        let mut at = 0;
-        let mut slot = live.len();
-        for (i, &(begin, end, _)) in live.iter().enumerate() {
-            if begin >= at + r * r {
-                slot = i;
-                break;
-            }
-            at = end;
-        }
-        s_at[b] = at;
-        s_len = s_len.max(at + r * r);
-        // Add this block, and free the memory of its children.
-        if r > 0 {
-            live.insert(slot, (at, at + r * r, b));
-        }
-        live.retain(|&(_, _, block)| up[block] != b);
-    }
+    let sizes: Vec<usize> = rows_at.windows(2).map(|at| (at[1] - at[0]).pow(2)).collect();
+    let (s_at, s_len) = scratch(&sizes, &kids_at, &kids);
     let full = rows.len() == n * n && rows.iter().enumerate().all(|(e, &row)| row == e % n) && blocks == 1 && perm.iter().copied().eq(0..n);
     Plan {
         n,
@@ -440,5 +455,111 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
         widest,
         tallest,
         full,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Rng, best_order};
+
+    /// The rule of `postorder`, column by column: each goes behind the children that are not larger.
+    fn simple_postorder(n: usize, parent: &[usize], count: &[usize]) -> Vec<usize> {
+        let mut children = vec![Vec::new(); n + 1];
+        for i in 0..n {
+            let list: &mut Vec<usize> = &mut children[if parent[i] == NONE { n } else { parent[i] }];
+            let place = list.iter().take_while(|&&x| count[x] <= count[i]).count();
+            list.insert(place, i);
+        }
+        fn walk(x: usize, children: &[Vec<usize>], out: &mut Vec<usize>) {
+            for &child in &children[x] {
+                walk(child, children, out);
+                out.push(child);
+            }
+        }
+        let mut out = Vec::new();
+        walk(n, &children, &mut out);
+        out
+    }
+
+    /// The rule of `scratch`, with a list of the parts in use: (begin, end, block).
+    fn simple_scratch(sizes: &[usize], kids_at: &[usize], kids: &[usize]) -> (Vec<usize>, usize) {
+        let mut live: Vec<(usize, usize, usize)> = Vec::new();
+        let (mut places, mut len) = (Vec::new(), 0);
+        for (b, &size) in sizes.iter().enumerate() {
+            let (mut at, mut slot) = (0, 0);
+            while slot < live.len() && live[slot].0 < at + size {
+                at = live[slot].1;
+                slot += 1;
+            }
+            places.push(at);
+            len = len.max(at + size);
+            if size > 0 {
+                live.insert(slot, (at, at + size, b));
+            }
+            live.retain(|(_, _, block)| !kids[kids_at[b]..kids_at[b + 1]].contains(block));
+        }
+        (places, len)
+    }
+
+    /// The pattern with both entries of each pair, and the diagonal.
+    fn pattern(n: usize, pairs: &[(usize, usize)]) -> (Vec<usize>, Vec<usize>) {
+        let mut columns: Vec<Vec<usize>> = (0..n).map(|j| vec![j]).collect();
+        for &(i, j) in pairs {
+            columns[i].push(j);
+            columns[j].push(i);
+        }
+        let (mut starts, mut rows) = (vec![0], Vec::new());
+        for column in &mut columns {
+            column.sort_unstable();
+            column.dedup();
+            rows.extend_from_slice(column);
+            starts.push(rows.len());
+        }
+        (starts, rows)
+    }
+
+    fn same_as_simple(n: usize, pairs: &[(usize, usize)], shuffled: &mut Rng) {
+        let (starts, rows) = pattern(n, pairs);
+        let mut any: Vec<usize> = (0..n).collect();
+        shuffled.shuffle(&mut any);
+        // A good order, and a bad one that fills the factors.
+        for order in [best_order(n, &starts, &rows), any] {
+            let a = upper(n, &starts, &rows, &inverse(&order));
+            let parent = tree(n, &a);
+            let count = counts(n, &a, &parent);
+            assert_eq!(postorder(n, &parent, &count), simple_postorder(n, &parent, &count));
+
+            let p = plan(n, &starts, &rows, &order);
+            let sizes: Vec<usize> = (0..p.blocks).map(|b| p.block(b).2.len().pow(2)).collect();
+            assert_eq!((p.s_at, p.s_len), simple_scratch(&sizes, &p.kids_at, &p.kids));
+        }
+    }
+
+    #[test]
+    fn order_and_scratch_memory_follow_the_simple_rules() {
+        let (n, side) = (400, 20);
+        let mut rng = Rng { state: 1 };
+        let chain: Vec<_> = (1..n).map(|i| (i - 1, i)).collect();
+        let ring = (0..n / 2).flat_map(|i| [(i, (i + 1) % 200), (200 + i, 200 + (i + 1) % 200), (i, 200 + i)]).collect();
+        let grid = (0..n).flat_map(|i| [(i, if i % side + 1 < side { i + 1 } else { i }), (i, if i + side < n { i + side } else { i })]).collect();
+        let hub: Vec<_> = (1..n).flat_map(|i| [(0, i), (i - 1, i)]).collect();
+        let cells = (10..n).flat_map(|i| (0..10).map(move |shared| (shared, i))).collect();
+        let full = (0..60).flat_map(|i| (0..i).map(move |j| (i, j))).collect();
+        let network = (0..3 * n).map(|_| (rng.below(n), rng.below(n))).collect();
+        for (n, pairs) in [(n, chain), (n, ring), (n, grid), (n, hub), (n, cells), (60, full), (n, network)] {
+            same_as_simple(n, &pairs, &mut rng);
+        }
+        // Random ones, from empty to nearly full. Some columns have many more entries than others.
+        for _ in 0..300 {
+            let n = 1 + rng.below(80);
+            let pairs: Vec<_> = (0..rng.below(4 * n))
+                .map(|_| {
+                    let most = 1 + rng.below(n);
+                    (rng.below(n), rng.below(most))
+                })
+                .collect();
+            same_as_simple(n, &pairs, &mut rng);
+        }
     }
 }
