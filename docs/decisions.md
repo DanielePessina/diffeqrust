@@ -82,6 +82,8 @@ Trials on an M1 Pro, one thread, at equal error. The table and the paper are in 
 |---|---|---|
 | The directions of GMRES are in single precision, the products, the right side and the solution in double | | 1.35 times as fast on brusselator-128 at 1e-6, and 1.8 on brusselator-256. Fewer passes over the memory alone, in double precision, gave 1.03 |
 | It adds up what the rounding can be. If that is too much, or more than five digits are asked for, it computes what is left in double precision and starts again from there | | so the solution is as good as asked, and no option is needed. It costs one more product, and hardly ever happens |
+| A direction of which less than a tenth is new is made perpendicular twice | | of 240,000 random systems, 87 were less well solved than GMRES said, up to 4.6 times. Now none is. In double precision there were 112, all far from normal |
+| No second try with directions in double precision | | a system that is too hard for single precision goes to LU, in the same step. Two versions of each loop would be needed |
 | No LU in single precision | *open* | on top of this 1.15 to 1.27 on bcr and cahn_hilliard, but mostly nothing on foodweb, and nothing on nerve. It needs all kernels twice, and three more functions of Accelerate |
 | No threads inside one solve | *open* | on top of this 1.2 on brusselator-128 and 1.5 on brusselator-256. In the LU, the longest path through the tree allows at most 1.5 on cahn_hilliard and 1.25 on bcr |
 | `_LARGE`, from which blocks go to Accelerate, stays 32 | | the best choice for each block would save 1 to 4 % of the factorisation on bcr and cahn_hilliard, 6 to 10 % on foodweb and the brusselators |

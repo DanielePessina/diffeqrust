@@ -21,6 +21,10 @@ pub(crate) const DIRECTIONS: usize = 30;
 /// less perpendicular the directions.
 const DEEPEST: f64 = 1e-5;
 
+/// If less than this part of a product is new, most of the new direction is rounding, and not perpendicular to the others. Then what lies along them is
+/// taken away once more: J. W. Daniel, W. B. Gragg, L. Kaufman and G. W. Stewart, Mathematics of Computation 30 (1976), 772.
+const AGAIN: f64 = 0.1;
+
 /// `J` by rows, which makes a product faster than by columns.
 #[derive(Clone, Default)]
 pub(crate) struct ByRows {
@@ -335,16 +339,26 @@ impl Gmres {
             }
             self.multiply(near, per);
         }
-        self.pairs += k + 1;
         let mut along = [0.0; DIRECTIONS + 1];
-        dots(&self.v, &self.product, c, &mut along[..=k]);
-        let mut back = [0.0; DIRECTIONS + 1];
-        for j in 0..=k {
-            along[j] *= by[j];
-            back[j] = (-along[j] * by[j]) as f32;
-        }
         let (old, new) = self.v.split_at_mut((k + 1) * n);
-        along[k + 1] = without(&mut new[..n], &self.product, c, old, &back[..=k]);
+        let new = &mut new[..n];
+        for c in [c, 1.0] {
+            self.pairs += k + 1;
+            let (mut more, mut back) = ([0.0; DIRECTIONS + 1], [0.0; DIRECTIONS + 1]);
+            dots(old, &self.product, c, &mut more[..=k]);
+            for j in 0..=k {
+                more[j] *= by[j];
+                along[j] += more[j];
+                back[j] = (-more[j] * by[j]) as f32;
+            }
+            along[k + 1] = without(new, &self.product, c, old, &back[..=k]);
+            if along[k + 1] >= AGAIN * length(&along[..=k]) {
+                break;
+            }
+            for (product, new) in self.product.iter_mut().zip(&*new) {
+                *product = f64::from(*new);
+            }
+        }
         along
     }
 
