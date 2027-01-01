@@ -25,6 +25,12 @@ void diffeqrust_call(double *out, const double *x, void *data) {
 """
 
 
+# clang on Linux otherwise leaves `exp` in a loop that needs it once, and takes one root at a time, since each call may set `errno`.
+_OPTIONS = ("-O3", "-fPIC", "-fno-math-errno")
+# Behind the source: many linkers only take from a library what something before it has asked for.
+_LIBRARIES = ("-lm",)
+
+
 class _Data(ctypes.Structure):
     _fields_ = [("f", ctypes.c_void_p), ("states", ctypes.c_long)]
 
@@ -124,11 +130,11 @@ def _library(file):
         raise RuntimeError("Model.from_c needs a C compiler: on a Mac, `xcode-select --install`; on Linux, gcc or clang. Or name one in CC")
     if not file.is_file():
         raise FileNotFoundError(f"there is no file {file}")
-    command = [*compiler.split(), "-x", "c", "-O3", "-mcpu=native" if platform.machine() in ("arm64", "aarch64") else "-march=native", "-fPIC", "-I", str(file.parent)]
+    command = [*compiler.split(), "-x", "c", *_OPTIONS, "-mcpu=native" if platform.machine() in ("arm64", "aarch64") else "-march=native", "-I", str(file.parent)]
     source = f'#include "{file}"\n{_BETWEEN}'
 
-    def run(*more):
-        done = subprocess.run([*command, *more, "-"], input=source.encode(), capture_output=True)
+    def run(*more, libraries=()):
+        done = subprocess.run([*command, *more, "-", *libraries], input=source.encode(), capture_output=True)
         if done.returncode:
             raise ValueError(f"{file.name} does not compile:\n{done.stderr.decode(errors='replace')[:4000]}")
         return done.stdout
@@ -137,11 +143,11 @@ def _library(file):
         made = Path(folder) / "model.so"
 
         def compile():
-            run("-shared", "-o", str(made), "-lm")
+            run("-shared", "-o", str(made), libraries=_LIBRARIES)
             return made.read_bytes()
 
-        # With all headers in it, this text says everything about the code.
-        key = [cache.FORM, cache.machine(), command[:-2], subprocess.run([*compiler.split(), "--version"], capture_output=True, text=True).stdout, run("-E", "-P").decode(errors="replace")]
+        # With all headers in it, this text says everything about the code. Of the command, only the folder is left out.
+        key = [cache.FORM, cache.machine(), command[:-2], _LIBRARIES, subprocess.run([*compiler.split(), "--version"], capture_output=True, text=True).stdout, run("-E", "-P").decode(errors="replace")]
         made.write_bytes(cache.kept(hashlib.sha256(json.dumps(key).encode()).hexdigest(), compile))
         library = ctypes.CDLL(str(made))  # Stays loaded when the file is gone.
     if not hasattr(library, "rhs"):

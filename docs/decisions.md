@@ -386,6 +386,25 @@ Trials on an M1 Pro: two states, four saved times, best of 15,000 solves. The so
 | An array goes to the library by trying the quick way, and not by asking first whether it can | | 0.28 instead of 0.43 us for each of about 13 arrays. Arrays with gaps are refused as before |
 | No separate way for one solve, and no results that are made late | | one solve and many share all code, and nothing has to stay in memory for a result that somebody may read later |
 
+## 1 January 2027: C models on Linux, and what does not help there
+
+Times of `Model.from_c` with Tsit5 at 1e-6, on an AMD EPYC 7763, a machine of GitHub with Linux. clang 18, one thread, the best of five:
+
+| A loop over 400 to 2,000 states with | before, ms | now, ms | error, both |
+|---|---:|---:|---:|
+| two `exp` of the temperature, the same for all states | 4.9 | 0.62 | 3e-6 |
+| a `cos` that the inner loop does not change | 104 | 14.2 | 6e-9 |
+| a `sqrt` for each state | 2.7 | 1.1 | 3e-4 |
+
+| Decision | | Why |
+|---|---|---|
+| C models are compiled with `-fno-math-errno` | | on Linux, clang otherwise keeps each call in its place, as it may set `errno`. On a Mac this is the default. The results have the same bits. Four other models and all models with gcc take as long as before |
+| `-lm` comes behind the source | | before it, the linker left the library out, and `CC="gcc -ffast-math"` ended in "undefined symbol" |
+| Not `-ffast-math` by default | | it changes the results, and who wants it has `CC` |
+| No threads that stay between two calls | *open* | 1.4 times as fast for 8 solves that take 0.2 ms together, 1.1 times for a small fit, and nothing for more. A process after `fork` would wait for threads that it does not have |
+| No other allocator, no huge pages | | jemalloc, mimalloc and other limits of glibc gain at most 1.15 times, huge pages nothing |
+| Written-out code stays at LLVM's level 0 on x86-64 too | | levels 1 and 2 take 4 to 14 times as long to compile, for the same speed |
+
 ## 31 December 2026: fast networks
 
 Trials on an M1 Pro, one thread. No public name is new. What was measured: [loops.md](loops.md#networks).
