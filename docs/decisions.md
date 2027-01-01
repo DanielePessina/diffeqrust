@@ -2,6 +2,22 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: faster columns
+
+Forward sensitivities with BDF on an M1 Pro, one thread, 1e-6, medians of five. Every bit of the results stays. egfr has 62 parameters, and the network has 100 states and 200 parameters.
+
+Before, egfr took 128 ms: 47 % solved columns, 17 % multiplied them by `J`, 12 % was their history, 9 % the rest of the residual, the corrections and their norms, and 4 % factors. `J` and df/dp took 1 %. The network took 116 ms: 35, 11, 24, 15 and at most 1 %. So there was no work to leave out, only loops to make faster.
+
+| Decision | | Why |
+|---|---|---|
+| `solve_many` takes 4, 8 or 16 right sides, and the columns come in sixteens. The last eight or four come in a block of that size | | alone: egfr 115 ms, the network 104. With eight places for the three columns of `robertson`, it took 3 % longer than before |
+| `J` times the columns goes by rows | | alone: 118 and 108 ms. Each row is summed up in registers, and written once |
+| The differences of BDF move on 256 numbers at a time | | alone: 123 and 108 ms. All columns together do not fit into the first cache |
+| The correction of a column is copied out first, then added and measured | | alone: 126 and 112 ms. The sum of squares waited for one addition after the other. All four together: 94 and 84 ms |
+| No factors in single precision | *open* | alone they give 97 and 96 ms, and with the rest about 83 and 82. But that takes a second solver, and care with the range: states near 1e-50 gave wrong columns until each column was scaled |
+| The change of the step size in the differences, and the prediction, stay as they were | | going through the columns in parts gave at most 1 % there |
+| Columns that are zero are solved too | | with 200 parameters 1 % of the numbers are zero, in egfr none. Only the network with 50 parameters has many, 61 % |
+
 ## 31 December 2026: documentation for the public
 
 | Decision | | Why |

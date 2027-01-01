@@ -15,7 +15,7 @@ pub(crate) const DIRECTIONS: usize = 30;
 
 /// `J` by rows, which makes a product faster than by columns.
 #[derive(Clone, Default)]
-struct ByRows {
+pub(crate) struct ByRows {
     starts: Vec<usize>,
     columns: Vec<u32>,
     values: Vec<f64>,
@@ -48,6 +48,33 @@ impl ByRows {
         let mut runs: Vec<usize> = (0..n).filter(|&i| i == 0 || starts[i + 1] - starts[i] != starts[i] - starts[i - 1]).collect();
         runs.push(n);
         ByRows { starts, columns, values: vec![0.0; from.len()], from, runs }
+    }
+
+    /// Takes over the Jacobian in `l`.
+    pub(crate) fn renew(&mut self, l: &Linear) {
+        if self.starts.len() != l.n + 1 || self.from.len() != l.jac.len() {
+            *self = ByRows::new(l.n, &l.model);
+        }
+        for (v, &e) in self.values.iter_mut().zip(&self.from) {
+            *v = l.jac[e as usize];
+        }
+    }
+
+    /// `out = J x` for `4 Q` columns side by side. Each row is summed up in registers.
+    pub(crate) fn times_many<const Q: usize>(&self, x: &[lu::Row<Q>], out: &mut [[[f64; 4]; Q]]) {
+        for (ends, out) in self.starts.windows(2).zip(out) {
+            let row = ends[0]..ends[1];
+            let mut sums = [F64x4::splat(0.0); Q];
+            for (&j, &v) in self.columns[row.clone()].iter().zip(&self.values[row]) {
+                let (v, x) = (F64x4::splat(v), &x[j as usize]);
+                for q in 0..Q {
+                    sums[q] = F64x4::fma(v, x[q], sums[q]);
+                }
+            }
+            for (sum, out) in sums.iter().zip(out) {
+                sum.write(out);
+            }
+        }
     }
 
     /// `out = J x`, each row multiplied by its number in `by`.
@@ -211,12 +238,7 @@ impl Gmres {
             self.full.extend_from_slice(&l.jac);
             return;
         }
-        if self.jac.starts.len() != l.n + 1 || self.jac.from.len() != l.jac.len() {
-            self.jac = ByRows::new(l.n, &l.model);
-        }
-        for (v, &e) in self.jac.values.iter_mut().zip(&self.jac.from) {
-            *v = l.jac[e as usize];
-        }
+        self.jac.renew(l);
     }
 
     /// Solves `(I / c - J) x = b` in place, until what is left of the right side of `(I - c J) x = c b` is below `enough`. That is measured as the error

@@ -31,7 +31,7 @@ The column of a parameter follows `s' = J s + df/dp`. This is linear, and its ma
 2. The Jacobian is computed at the new state. The columns are then corrected with the factors that the state used, although these belong to a slightly older Jacobian. The residual has the exact one, so the result is right, and mostly one or two rounds do. If not, new factors are made. This is the *staggered corrector* of Feehery, Tolsma and Barton, Applied Numerical Mathematics 25 (1997), 41.
 3. The error of every column counts for the step size, each by itself. Otherwise a state that rests would allow huge steps while its columns grow. The absolute tolerance of a column is that of the state divided by the size of the parameter, as in CVODES.
 
-Eight columns are solved at once (`crates/lu/src/many.rs`), because one solve alone leaves most of the processor waiting.
+Sixteen columns are solved at once (`crates/lu/src/many.rs`), and the last ones eight or four at once if they fit, because one solve alone leaves most of the processor waiting. Their products by `J` go row by row, so that each sum stays in a register.
 
 ### ESDIRK
 

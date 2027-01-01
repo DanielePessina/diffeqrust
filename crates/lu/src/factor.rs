@@ -22,8 +22,8 @@ pub struct Factors {
     pub(crate) x: Vec<f64>,
     pub(crate) y: Vec<f64>,
     /// The same for `solve_many`, empty until then.
-    pub(crate) many_x: Vec<[f64; SIDES]>,
-    pub(crate) many_y: Vec<[f64; SIDES]>,
+    pub(crate) many_x: Vec<F64x4>,
+    pub(crate) many_y: Vec<F64x4>,
     /// The square part of a large block on its way to a `Library` and back, empty until then.
     pub(crate) square: Vec<f64>,
 }

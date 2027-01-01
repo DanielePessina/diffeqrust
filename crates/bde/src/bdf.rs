@@ -473,7 +473,7 @@ pub(crate) fn bdf_with<P: Problem>(
             // Newton's method, with the factors of a nearby `c`.
             let relax = if iterative { 1.0 } else { relaxation(c, c_of) };
             let mut solved = true;
-            corr.fill(0.0);
+            corr[..n].fill(0.0);
             copy(&mut w.y1[..n], &guess[..n]);
             let mut previous = 0.0;
             for round in 0..4 {
@@ -597,8 +597,8 @@ pub(crate) fn bdf_with<P: Problem>(
             }
             // The error of the columns counts too.
             if good {
-                for i in n..all {
-                    w.y1[i] = guess[i] + corr[i];
+                for ((y, guess), corr) in w.y1[n..all].iter_mut().zip(&guess[n..]).zip(&corr[n..]) {
+                    *y = guess + corr;
                 }
                 err = larger(err, error_part(k) * worst(&corr, &per, n));
             } else {
@@ -725,6 +725,9 @@ pub(crate) fn allow_state<const N: usize>(y: &[f64], o: Options<'_>, per: &mut [
     }
 }
 
+/// So many numbers of all differences fit into the first cache.
+const NEAR: usize = 256;
+
 /// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`.
 fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
     let n = if N > 0 { N } else { corr.len() };
@@ -735,8 +738,14 @@ fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
         d[(k + 2) * n + i] = v - d[(k + 1) * n + i];
         d[(k + 1) * n + i] = v;
     }
-    for j in (0..=k).rev() {
-        add(d, j * n, (j + 1) * n, n);
+    // Some numbers through all differences, then the next: all columns at once would not stay in the cache.
+    let mut from = 0;
+    while from < n {
+        let some = if N > 0 { N } else { NEAR.min(n - from) };
+        for j in (0..=k).rev() {
+            add(d, j * n + from, (j + 1) * n + from, some);
+        }
+        from += some;
     }
 }
 
