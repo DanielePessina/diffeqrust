@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "bde"
 crate-type = ["cdylib"]
 
 [lints]
@@ -13,4 +12,4 @@ workspace = true
 
 [dependencies]
 lu = { path = "../lu" }
-solver = { package = "bde", path = "../bde" }
+bde = { path = "../bde" }

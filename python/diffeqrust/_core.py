@@ -31,7 +31,7 @@ def _array(dtype):
 
 
 def _library():
-    own = Path(__file__).parent / ("libbde.dylib" if sys.platform == "darwin" else "libbde.so")
+    own = Path(__file__).parent / ("libbde_capi.dylib" if sys.platform == "darwin" else "libbde_capi.so")
     path = Path(os.environ.get("DIFFEQRUST_LIBRARY") or own)
     try:
         library = ctypes.CDLL(str(path))

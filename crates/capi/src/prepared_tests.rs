@@ -1,7 +1,7 @@
 use super::*;
 use crate::matrices::dot;
 use crate::tests::{addresses, decaying, minus_p, minus_y, more, one, rate};
-use solver::Problem;
+use bde::Problem;
 
 /// A wrong column of a recorded solve changes only the steps, so no gradient would show it.
 #[test]

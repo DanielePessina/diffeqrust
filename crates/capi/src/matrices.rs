@@ -1,7 +1,7 @@
 //! The derivatives of a model as compiled code, and the columns that are made of them.
 
 use super::border::Code;
-use solver::Pattern;
+use bde::Pattern;
 
 /// Code for the entries of a sparse matrix, by columns.
 #[derive(Default)]

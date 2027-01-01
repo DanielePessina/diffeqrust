@@ -3,7 +3,7 @@
 use super::border::Code;
 use super::matrices::{Columns, Matrix, Slopes, dot};
 use super::{crossing, next_stop, put_mass};
-use solver::{Crossing, Pattern, Problem};
+use bde::{Crossing, Pattern, Problem};
 
 /// What only sensitivities need. See docs/sensitivities.md.
 #[derive(Default)]
