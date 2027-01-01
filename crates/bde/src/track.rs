@@ -889,10 +889,16 @@ impl Search {
     }
 }
 
+/// Whether `reads` says for each of `m` event functions what it reads, in order, among `n` states and the time.
+fn fits(reads: &Pattern, n: usize, m: usize) -> bool {
+    let rows = |w: &[usize]| reads.rows.get(w[0]..w[1]).is_some_and(|own| own.is_sorted_by(|a, b| a < b) && own.last().is_none_or(|&last| last <= n));
+    reads.starts.len() == m + 1 && reads.starts.windows(2).all(rows)
+}
+
 /// A group for each of `m` event functions, so that those of one group read different things: `reads` is that of the model with `n` states. If it
-/// does not say, each has its own.
+/// does not say, or nothing that fits, each has its own. Then `reads` is never used.
 fn groups(reads: &Pattern, n: usize, m: usize) -> Vec<usize> {
-    if reads.starts.is_empty() {
+    if !fits(reads, n, m) {
         return (0..m).collect();
     }
     // For each state and the time, the first group in which nobody reads it.

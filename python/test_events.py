@@ -1,11 +1,12 @@
 """Events and switches of a `Model`, against solutions by hand."""
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, Tsit5, add, functions, safe_where, ways
+from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, Tsit5, add, balance, functions, integral, safe_where, ways
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table, tight
 
@@ -249,3 +250,58 @@ def test_a_condition_that_reads_many_states_is_not_told():
     m = Model(lambda t, y, p: -y, np.ones(60), events={"all": Event(when=lambda t, y, p: np.sum(y) - 6), "one": Event(when=lambda t, y, p: y[0] - 0.5)})
     assert m._condition_reads is None
     np.testing.assert_allclose([m.solve([0, 5], solver=BDF(rtol=1e-8, atol=1e-10)).event_times[name][0] for name in ("all", "one")], np.log([10, 2]), rtol=1e-6)
+
+
+def random_model(r):
+    """Waves, switches that read each other, an integral or a balance, and conditions of every kind: many just reach zero, or just do not."""
+    n, w, top = 6, r.uniform(1, 4, 6), r.uniform(0.5, 2, 6)
+    kinds = [
+        lambda i, j, c, t, y, p: y[i % n] - (1 + 1e-3 * c) * top[i % n] * p.one,
+        lambda i, j, c, t, y, p: y[i] + y[j] - c,
+        lambda i, j, c, t, y, p: np.where(y[i] > y[j], y[i - 1], np.sin(t)) - c,
+        lambda i, j, c, t, y, p: y[i] * np.cos(3 * t) + np.maximum(y[j], 0) - c,
+        lambda i, j, c, t, y, p: np.sin(5 * t + c) - 0.99,
+    ]
+    conditions = [partial(kinds[r.integers(5)], *r.integers(0, 2 * n + 1, 2).tolist(), r.uniform(-1, 1)) for _ in range(20)]
+    balanced, last = r.random() < 0.5, lambda y: y[2 * n]
+
+    def rhs(t, y, p):
+        first = np.where(conditions[0](t, y, p) > 0, 0.2, 0.0)
+        second = np.where(conditions[1](t, y, p) + first > 0, 0.1, 0.0)  # A switch that another one turns.
+        rates = np.concatenate([w * y[n:2 * n], -w * y[:n]]) + second
+        return np.append(rates, balance(last(y) + last(y) ** 3, y[0] + y[1]) if balanced else -last(y) + first)
+
+    def outputs(t, y, p):  # Here a switch reads an integral, which is a state that the user does not see.
+        return [integral(np.where(integral(y[i]) > c, 1.0, y[i])) for i, c in enumerate(0.3 * top[:3] / w[:3])]
+
+    events = {f"e{i}": Event(lambda t, y, p: 0.99 * y if i % 9 == 0 and not balanced else y, when=f, way=("up", "down", "both")[i % 3]) for i, f in enumerate(conditions[2:])}
+    return Model(rhs, np.concatenate([np.zeros(n), top, [0.0]]), {"one": 1.0}, events=events, outputs=outputs)
+
+
+@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByLoops])
+@pytest.mark.parametrize("seed", range(4))
+def test_random_conditions_read_what_the_solver_is_told(monkeypatch, way, seed):
+    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByLoops else 10**6)
+    monkeypatch.setattr(ways, "ALIKE", 0)
+    r = np.random.default_rng(seed)
+    m = random_model(r)
+    starts, rows = told = m._condition_reads
+    # With NaN in every other place, the compiled function gives the same.
+    n, x = len(m._y), r.uniform(0, 1, (1, len(m._inputs)))
+    for i, (a, b) in enumerate(zip(starts, starts[1:])):
+        other = np.setdiff1d(np.arange(n + 1), rows[int(a):int(b)])
+        hidden = x.copy()
+        hidden[0, (other + 1) % (n + 1)] = np.nan
+        assert m.conditions.code(hidden)[0, i] == m.conditions.code(x)[0, i]
+    # And a solver that is not told finds the same events.
+    for solver in (BDF(rtol=1e-3), KenCarp4(rtol=1e-4), Radau5(rtol=1e-4), Rodas5P(rtol=1e-3)):
+        for end in (6, -6):
+            found = []
+            for m._condition_reads in (told, None):
+                m._ready.__dict__.clear()  # A new solver.
+                found.append(m.solve([0, end / 2, end], solver=solver))
+            a, b = found
+            np.testing.assert_array_equal(table(a), table(b))
+            assert a.stats == b.stats and sum(map(len, a.event_times.values())) > 20
+            for name, times in a.event_times.items():
+                np.testing.assert_array_equal(times, b.event_times[name])
