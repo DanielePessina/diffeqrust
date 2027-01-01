@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, add, balance, simulator
 from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, Tsit5, _core, add, balance, simulator
 from diffeqrust.solvers import ALL
 from diffeqrust.table import read
@@ -116,10 +115,20 @@ def test_a_jacobian_in_parts_is_that_of_one_solve(experiments, monkeypatch):
     assert sim.errors == [None] * len(experiments)
 
 
+def test_the_values_of_parts_are_as_exact_as_those_of_values():
+    sim, x = ring(RINGS, solver=BDF(rtol=1e-4, atol=1e-6))
+    exact = ring(RINGS)[0].values(x)
+    off = [np.abs(v - exact).max() for v in (sim._values_and_jacobian(x)[0], sim.values(x))]
+    assert off[0] < off[1]
+
+
 def test_solves_are_made_in_parts_only_where_there_are_few_with_many_columns():
     parts = lambda count, unknown: RING.simulator([Experiment([0, 1])] * count, ALL_K[:unknown])._parts
     # `scale` is only for the outputs, and costs no column.
     assert [parts(1, 1), parts(1, 41), parts(1, 42), parts(4, 61), parts(5, 61), parts(100, 61)] == [1, 1, 2, 2, 1, 1]
+    # Nor where the state costs as much as many columns.
+    small = Model(lambda t, y, p: -np.array([p.k[:30].sum(), p.k[30:].sum()]) * y, [1.0, 2.0], {"k": np.ones(60)})
+    assert RING.simulator(RINGS, ALL_K, solver=Tsit5())._parts == small.simulator(Experiment([0, 1]), "k")._parts == 1
 
 
 def test_the_parts_of_a_failed_solve(monkeypatch):

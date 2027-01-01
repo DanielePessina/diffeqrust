@@ -10,7 +10,8 @@ from .task import Directions, Task
 
 # For a Jacobian with few solves, each is made several times, with a part of the columns, so that more cores have work. There are at most `JOBS` solves
 # in all. The solver takes columns in blocks of `SIDES`, and each part has at least `BLOCKS` of them, as it solves the state once more.
-SIDES, BLOCKS, JOBS = 8, 3, 8
+# That costs too much with explicit methods, and with fewer than `STATES` states.
+SIDES, BLOCKS, JOBS, STATES = 8, 3, 8, 16
 # From how many columns of sensitivities on "auto" goes backward. They are solved eight at a time, so this is where the third eight begin. Explicit
 # methods take shorter steps in a recorded solve, so for them it pays later. Measured in docs/decisions.md.
 MANY, MANY_EXPLICIT = 17, 49
@@ -82,6 +83,7 @@ class Simulator:
         at, t0 = _all_times(experiments)
         self._task = Task.of(at, t0, self._fixed, np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
                              model._schedules([e.schedule or {} for e in experiments]), checked(solver))
+        self._split_columns(len(experiments))
         # Which places in the table solves x times are filled. The values are these rows of the table, one after another.
         self._filled = ~np.isnan(at)
         self._solve_of, _ = np.nonzero(self._filled)
@@ -177,7 +179,6 @@ class Simulator:
         self._columns = len(used)
         # Those that the solver has to find. The unknown numbers that only `outputs` uses cost it nothing.
         self._solver_columns = len(np.unique(self._column[number[self._model._matters[place]]]))
-        self._split_columns(solves)
 
     def _split_columns(self, solves):
         """Each solve is made `_parts` times for a Jacobian, with `_width` columns each. `_part` and `_slot` say where that of each unknown number is."""
@@ -185,7 +186,8 @@ class Simulator:
         solved = np.unique(self._column[number[self._model._matters[place]]])
         rest = np.setdiff1d(np.arange(self._columns), solved)  # Only `outputs` uses these, and they cost the solver nothing: all in the first part.
         blocks = -(-len(solved) // SIDES)
-        self._parts = _parts(blocks, solves)
+        whole = isinstance(self._task.solver, EXPLICIT) or self._model.shape.size < STATES
+        self._parts = 1 if whole else _parts(blocks, solves)
         width = max(1, len(solved) if self._parts == 1 else SIDES * -(-blocks // self._parts))
         rank = np.argsort(np.append(solved, rest))[self._column]
         alone = rank >= len(solved)
@@ -232,9 +234,8 @@ class Simulator:
         speeds[self._slot[number], self._part[number] * solves + solve, place] = self._slopes(x)[number]
         raw, task = self._solved(x, wanted := self._model._columns(Directions(list(speeds)), parts * solves), parts=parts)
         values, columns = self._table(raw, task, wanted)
-        # The values are those of the first part. If another one failed, they are not to be trusted either.
-        lost = np.isnan(values).reshape(parts, solves, *values.shape[1:]).any(axis=0)
-        values = np.where(lost, np.nan, values[:solves])
+        # Each part has its own steps, so also values of its own. Their mean is nearly as exact as one solve with all columns, and NaN if a part failed.
+        values = values.reshape(parts, solves, *values.shape[1:]).mean(axis=0)
         found = columns.reshape(parts, solves, *columns.shape[1:])[:, self._filled]
         found = np.moveaxis(found[self._part, :, :, self._slot], 0, -1)
         jacobian = np.where(self._active[self._solve_of][:, None], found, 0.0)

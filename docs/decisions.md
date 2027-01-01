@@ -167,9 +167,12 @@ Trials on an M1 Pro with `BDF(rtol=1e-6)`.
 | Decision | | Why |
 |---|---|---|
 | For `Simulator.jacobian`, fewer than five solves with 41 columns or more are made several times, each with a part of the columns. There are at most eight solves in all | *open* | one experiment kept one core busy: 100 states with 200 unknowns take 30 instead of 118 ms on eight threads |
-| How many parts there are follows from the problem, not from the number of cores | | a fit gives the same digits everywhere. On one thread the 13 trials took between 9 % less time and 8 % more |
+| How many parts there are follows from the problem, not from the number of cores | | a fit gives the same digits everywhere. On one thread, 97 trials with 16 to 356 states took between 15 % less time and 7 % more |
+| Explicit methods, and models with fewer than 16 states, keep one solve for each experiment | *open* | there the state costs as much as many columns. In parts, one thread took up to 2.4 times as long with Tsit5, and up to 1.4 times with Rodas5P on 3 states |
 | A part has at least 24 columns, and is split only where nearly all parts are full, in blocks of eight | *open* | with parts of 16, one thread takes up to 17 % longer. With parts that are not full, up to 37 %: 50 columns stay together for this reason |
-| The values belong to the first part | | one solve gives them all. With fewer columns it takes fewer steps, so their error can be up to three times larger, but is still that of `values` at the same tolerance |
+| The values are the mean over the parts | | each part has steps and values of its own. In 391 random Jacobians the error of the mean was 1.03 times that of one solve with all columns in the median, and mostly a third of that of `values`. The values of the first part alone had 1.11 times the error, and more often three times |
+| A part chooses its steps for its own columns only | | so the error of the Jacobian was 1.16 times that of one solve in the median, up to 3 times in 95 % of them, and 11 times at most. 14 instead of 12 of the 391 were above the tolerance |
+
 ## 31 December 2026: the way to a gradient
 
 Trials on an M1 Pro with `rtol=1e-6`, on random reaction networks of 3 to 300 states and ten other models.
