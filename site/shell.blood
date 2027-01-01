@@ -1,0 +1,114 @@
+/// What is around the text of a page: the bar at the top, the menu of the section, and the links to other pages.
+namespace site
+
+/// What a search engine shows below the title.
+priv const ABOUT: str = "An ODE solver for Python, written in Rust: stiff models, events and discontinuities, constraints, many solves at once, and exact derivatives."
+
+/// Runs before anything is drawn, so that a page never flashes in the wrong colours.
+priv const THEME: str = "document.documentElement.dataset.theme=localStorage.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')"
+
+/// `name` is empty for the front page.
+fn page(name: str, body: str) -> str {
+    let home = name.is_empty()
+    let title = if home { "diffeqrust" } else { "${without_tags(between(body, "<h1", "</h1>") ?? "").split(">")[1]} – diffeqrust" }
+    let links = contents(body)
+    let menu = section_menu(name)
+    let side = if menu.is_empty() { "" } else { "<nav class=\"side\" aria-label=\"Pages\">$menu</nav>\n<details class=\"folded\"><summary>All pages of this section</summary><nav aria-label=\"Pages\">$menu</nav></details>\n" }
+    let here = if links.is_empty() { "" } else { "<nav class=\"here\" aria-label=\"On this page\"><p>On this page</p>\n$links</nav>\n" }
+    let kind = if home { "home" } else if menu.is_empty() { "page alone" } else { "page" }
+    let text = body.replace("<table>", "<div class=\"wide\"><table>").replace("</table>", "</table></div>")
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <meta name="description" content="$ABOUT">
+    <link rel="icon" href="assets/icon.svg">
+    <title>$title</title>
+    <script>$THEME</script>
+    <link rel="preload" href="assets/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="assets/style.css">
+    <script type="module" src="assets/site.js"></script>
+    <script type="module" src="assets/plots.js"></script>
+    <script type="module" src="assets/${web.runtime.BOOT_PROD_HASHED_NAME}"></script>
+    </head>
+    <body>
+    <a class="skip" href="#text">Skip to the text</a>
+    ${top(name)}<div class="$kind">
+    $side<main id="text">
+    $text${neighbours(name)}</main>
+    $here</div>
+    ${search_box()}
+    </body>
+    </html>
+    """
+}
+
+fn top(current: str) -> str {
+    let now = section_of(current)
+    let out = "<header class=\"top\">\n<a class=\"name\" href=\"index.html\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M2 20C3 4 5 3 7 9s3 8 6 9V9c2 5 4 8 9 9\"/></svg>diffeqrust</a>\n<nav aria-label=\"Sections\">\n"
+    for i in 0..MENU.len() {
+        if !is_section(i) { continue }
+        let label = MENU[i].1[2..]
+        let first = i + 1
+        while MENU[first].0.is_empty() { first += 1 }
+        let here = if label == now { " aria-current=\"true\"" } else { "" }
+        out.push("<a href=\"${MENU[first].0}.html\"$here>$label</a>\n")
+    }
+    out.push("</nav>\n<button class=\"find\" popovertarget=\"docs_search\">Search <kbd>/</kbd></button>\n<button class=\"theme\" aria-label=\"Light or dark\" title=\"Light or dark\"></button>\n<a href=\"https://github.com/DanielePessina/diffeqrust\">GitHub</a>\n</header>\n")
+    out
+}
+
+fn is_section(i: u64) -> bool { MENU[i].0.is_empty() && MENU[i].1.starts_with("# ") }
+
+fn section_of(name: str) -> str {
+    let section = ""
+    for i in 0..MENU.len() {
+        if is_section(i) { section = MENU[i].1[2..].clone() }
+        if !name.is_empty() && MENU[i].0 == name { return section }
+    }
+    ""
+}
+
+/// The pages of the section that `current` is in. Nothing if it is the only one.
+fn section_menu(current: str) -> str {
+    let (out, pages, section) = ("", 0u64, "")
+    for i in 0..MENU.len() {
+        let (name, label) = MENU[i]
+        if is_section(i) { section = label[2..].clone(); continue }
+        if section != section_of(current) { continue }
+        if name.is_empty() { out.push("<p>$label</p>\n"); continue }
+        pages += 1
+        let here = if name == current { " aria-current=\"page\"" } else { "" }
+        out.push("<a href=\"$name.html\"$here>$label</a>\n")
+    }
+    if pages > 1 { out } else { "" }
+}
+
+/// Links to the pages before and after this one in its section.
+fn neighbours(current: str) -> str {
+    let pages: Vec<(str, str)> = []
+    for (name, label) in MENU { if !name.is_empty() && section_of(name) == section_of(current) { pages.push((name.clone(), label.clone())) } }
+    if current.is_empty() || pages.len() < 2 { return "" }
+    let out = "<nav class=\"neighbours\" aria-label=\"Previous and next page\">"
+    for i in 0..pages.len() {
+        if i + 1 < pages.len() && pages[i + 1].0 == current { out.push("<a rel=\"prev\" href=\"${pages[i].0}.html\">${pages[i].1}</a>") }
+        if i > 0 && pages[i - 1].0 == current { out.push("<a rel=\"next\" href=\"${pages[i].0}.html\">${pages[i].1}</a>") }
+    }
+    out.push("</nav>\n")
+    out
+}
+
+/// Links to the headings of a page, if it has a few.
+fn contents(body: str) -> str {
+    let parts = body.split("<h2 id=\"")
+    if parts.len() < 3 { return "" }
+    let out = ""
+    for part in parts[1..] {
+        let id = part.split("\"")[0].clone()
+        let label = between(part, ">", "</h2>") ?? id.clone()
+        out.push("<a href=\"#$id\">${without_tags(label)}</a>\n")
+    }
+    out
+}

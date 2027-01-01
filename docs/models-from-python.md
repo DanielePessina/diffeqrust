@@ -184,7 +184,7 @@ jax.vmap(loss)(many_p)                        # one batch, on all threads
 - Name only the parameters and start values that differ. The others keep their usual values, and cost nothing.
 - Derivatives by `parameters` and `start`, with `jacfwd`, `jacrev` or `grad`. `jacfwd` needs one solve with a column for each number that moves. So do `jvp` and `grad` for up to 30 numbers. If more move, all three solve twice: `jvp` with one column along its direction, `jacfwd` with one for each number that it is by, however many parameters are made of these, and `grad` with a record, to go back through the steps. If a time or an amount of a dose is among them, `jvp` and `jacfwd` keep a column for each number that moves. `jacrev` goes back once for each number in the result, on all cores.
 - Derivatives by the amounts and times of doses. Each number costs as much as a parameter. In a list, as in `schedule={"dose": [(0.0, a), (12.0, b)]}` or `list(zip(times, amounts))`, only what depends on JAX is computed. In one array, times and amounts both are.
-- `jax.hessian` through a solve is an error, see [the limits](jax-and-pytorch.md#limits-in-both).
+- `jax.hessian` through a solve is an error, see [the limits](jax-and-pytorch.md#what-can-be-in-the-program).
 - `solver=` takes any method of `Model.solve`. `BDF` is the default.
 - `t` is fixed when JAX compiles. So is the number of doses: give those that are not used the time `inf`. An event before the start makes the solve fail, as JAX cannot raise an error there.
 

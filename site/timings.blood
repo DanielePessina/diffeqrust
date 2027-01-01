@@ -1,0 +1,96 @@
+/// Turns the tables of docs/timings.md into charts. Each row stays readable as numbers: it opens.
+namespace site
+
+/// The left and right end of the axis, in milliseconds.
+priv const LEFT: f64 = 0.1
+priv const RIGHT: f64 = 200000.0
+priv const TICKS: [(f64, str); 7] = [(0.1, "0.1 ms"), (1.0, "1 ms"), (10.0, "10 ms"), (100.0, "100 ms"), (1000.0, "1 s"), (10000.0, "10 s"), (100000.0, "100 s")]
+
+/// A table whose first column is "Kind" becomes a chart. The bold line before it names it.
+/// Its columns: the kind, the model with what it is, its states, the error, and then one for each method or package.
+fn draw_timings(body: str) -> str {
+    let parts = body.split("<table>")
+    let out = parts[0].clone()
+    for part in parts[1..] {
+        let table = part[..(part.find("</table>") ?? 0)].clone()
+        let rest = part[table.len()..]
+        if !table.contains(">Kind</th>") { out.push("<table>$table$rest"); continue }
+        let before = std.text.rfind(out, "<p><strong>") ?? 0
+        let title = between(out[before..], "<strong>", "</strong>") ?? ""
+        out = out[..before].clone()
+        out.push(chart(title, rows(table)))
+        out.push(rest["</table>".len()..])
+    }
+    out
+}
+
+priv fn rows(table: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for row in table.split("<tr>")[1..] {
+        let cells: Vec<str> = []
+        for cell in row.split(if out.is_empty() { "</th>" } else { "</td>" }) {
+            if cell.contains("<th") || cell.contains("<td") { cells.push(cell[(cell.find_from(">", cell.find("<t") ?? 0) ?? 0) + 1..].clone()) }
+        }
+        out.push(move cells)
+    }
+    out
+}
+
+priv fn chart(title: str, table: [Vec<str>]) -> str {
+    let out = "<div class=\"chart\" data-tab=\"$title\">\n${key(table[0])}${axis()}"
+    for row in table[1..] {
+        if !row[0].is_empty() { out.push("<p class=\"kind\">${row[0]}</p>\n") }
+        let (marks, numbers) = ("", "")
+        for i in 4..row.len() {
+            let (method, text) = (without_tags(table[0][i]), without_tags(row[i]))
+            let number = text.replace(",", "").replace("*", "")
+            let time: Option<f64> = try std.num.parse_f64(number)
+            let said = match time {
+                .Some(ms) => {
+                    marks.push("<i class=\"${method.lower()}\" style=\"left:${place(ms)}%\"></i>")
+                    "$number ms</td><td>${if text.contains("*") { "more accurate than this row asks" } else { "" }}"
+                }
+                .None => if text == "–" { "no time at this error</td><td>" } else { "does not reach this error</td><td>" }
+            }
+            numbers.push("<tr><th>$method</th><td>$said</td></tr>\n")
+        }
+        let model = without_tags(row[1])
+        let comma = model.find(", ") ?? model.len()
+        let what = if comma < model.len() { "${model[comma + 2..]}, " } else { "" }
+        out.push("<details><summary><span>${model[..comma]} <small>$what${row[2]} states</small></span><span class=\"line\">$marks</span><span class=\"error\">${row[3]}</span></summary>\n<table>$numbers</table></details>\n")
+    }
+    out.push("${axis()}</div>\n")
+    out
+}
+
+priv fn key(head: [str]) -> str {
+    let out = "<p class=\"key\">"
+    for method in head[4..] {
+        let name = without_tags(method)
+        out.push("<span><i class=\"${name.lower()}\"></i>$name</span> ")
+    }
+    out.push("</p>\n")
+    out
+}
+
+priv fn axis() -> str {
+    let out = "<div class=\"axis\" aria-hidden=\"true\"><span></span><span class=\"line\">"
+    for (ms, label) in TICKS { out.push("<span style=\"left:${place(ms)}%\">$label</span>") }
+    out.push("</span><span class=\"error\">Error</span></div>\n")
+    out
+}
+
+/// Where a time is between the two ends, in percent to one decimal, on a logarithmic axis.
+priv fn place(ms: f64) -> f64 { (std.f64.ln(ms / LEFT) / std.f64.ln(RIGHT / LEFT) * 1000.0).round() / 10.0 }
+
+test "a time is placed on a logarithmic axis" {
+    assert place(LEFT) == 0.0 && place(RIGHT) == 100.0
+    assert place(1.0) == 15.9
+}
+
+test "a table of times becomes a chart, and another stays" {
+    let source = "**Loose**\n\n| Kind | Model | States | Error | `BDF` | `Tsit5` |\n|---|---|---:|---:|---:|---:|\n| Small | `a`, a thing | 3 | 1e-5 | **1,000** | 2\\* |\n\n| x |\n|---|\n| y |\n"
+    let html = draw_timings(md.to_html_with(source, md.Options.plain()))
+    assert html.contains("data-tab=\"Loose\"") && html.contains("class=\"bdf\" style=\"left:63.5%\"") && html.contains("1000 ms")
+    assert html.contains("more accurate") && html.contains("<small>a thing, 3 states</small>") && html.contains(">y</td>") && !html.contains("<strong>Loose") && !html.contains("<i class=\"\">")
+}

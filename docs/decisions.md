@@ -2,6 +2,22 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: new documentation
+
+Agreed with mock-ups before it was written.
+
+| Decision | | Why |
+|---|---|---|
+| Five sections: Guide, Examples, Timings, Reference, Inside. Each has its own menu | | one menu of 20 pages mixed what a user needs with how the code works |
+| Every guide stands on its own, with a complete first program and what it prints | | the examples went on from a model on another page |
+| What is missing is said once, on the page for installing | | it was repeated on many pages, where it does not help |
+| The front page solves its model in the browser, with our solver as WebAssembly. Its numbers can be dragged | | it shows what the package does before one installs it. The solver compiles for the browser without a change, to 135 kB compressed |
+| The site has JavaScript of its own, without a library, and needs a server on the own computer | | for the plots, the search, copying, and choices that stay. It was "no server and no JavaScript". The text can be read without it |
+| The search comes from [blood-web](https://github.com/anomalyco/blood-web), at a fixed commit | | it runs in the browser with an index made from our pages, so no service gets what people search for |
+| The times have a page of their own, drawn from a table in Markdown | | the same numbers can be read on GitHub, and compared at a glance on the web |
+| `docs/timings.md` compares each method with the same method of six other packages, at equal error, and lists every model where another package was faster | | a ratio between different methods says nothing about the packages |
+| The guides use two water tanks, and call an event or a switch a discontinuity. One example has doses of a drug | | the solver is for every field. Drug models were on nearly all pages |
+
 ## 1 January 2027: a model is read with fewer calls
 
 No public name is new. The steps, and so the code, are the same as before.

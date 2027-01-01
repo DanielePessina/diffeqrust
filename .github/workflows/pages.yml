@@ -5,7 +5,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "site/**", ".github/workflows/pages.yml"]
+    paths: ["docs/**", "site/**", "crates/bde/**", "crates/lu/**", ".github/workflows/pages.yml"] # The front page runs the solver.
   workflow_dispatch:
 
 permissions:
@@ -19,8 +19,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BLOOD: "0.0.26" # As in site/workspace.blood.
-  BLOOD_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+  BLOOD: "0.0.30" # As in site/workspace.blood.
+  BLOOD_SHA256: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
 
 jobs:
   pages:
@@ -39,6 +39,11 @@ jobs:
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
 
       - name: Build the pages
         run: site/build.sh

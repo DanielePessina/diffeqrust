@@ -35,25 +35,23 @@ To see what went wrong, solve again up to just before the time in the message, a
 
 ## Reasons
 
-In Rust, the reason is `report.status`.
+The message begins with one of these:
 
-| Python says | Status in Rust | Usual reason | Try |
-|---|---|---|---|
-| too many steps | `MaxSteps` | a stiff model with an explicit method, or two events that keep causing each other | `BDF` |
-| no step was short enough | `StepTooSmall` | the solution goes to infinity or jumps, or the tolerance is too tight | look at the state at the time where it stopped |
-| became NaN or infinite | `NonFinite` | the equations gave NaN or infinity, such as the logarithm of a negative state | guard that expression |
-| the matrix of the method is singular | `Singular` | the matrix of the method cannot be factored, often because an equation is missing | check the equations |
-| no state in which every balance holds | `Inconsistent` | no state near the start, or after an event, satisfies the constraints | a better first guess |
-| takes more than half of the memory | | `record=True` remembers every step | a larger `rtol`, fewer solves at once, or `sensitivities=` |
-
-The rest is in [solve.rs](../crates/bde/src/solve.rs).
+| Message | Usual reason | Try |
+|---|---|---|
+| too many steps | a stiff model with an explicit method, or two events that keep causing each other | `BDF` |
+| no step was short enough | the solution goes to infinity or jumps, or the tolerance is too tight | look at the state at the time where it stopped |
+| became NaN or infinite | the equations gave NaN or infinity, such as the logarithm of a negative state | guard that expression |
+| the matrix of the method is singular | the equations do not determine every state, for example two balances that say the same | check that each state has its own rate or `balance` |
+| no state in which every balance holds | no state near the start, or after an event, satisfies the constraints | a better first guess |
+| takes more than half of the memory | `record=True` remembers every step | a larger `rtol`, fewer solves at once, or `sensitivities=` |
 
 ## The numbers are there, but look wrong
 
 | What you see | Usual reason | Try |
 |---|---|---|
 | a small state is jagged, or negative | it is below `atol` | a smaller `atol` for that state |
-| a dose is missing | it is at the last time in `t`, or later | one more time after it |
+| an event at a given time is missing | it is at the last time in `t`, or later | one more time after it |
 | an event is missing | the function crossed zero and came back within a part of a step | `max_step` |
 | a short pulse in a rate is missing | it is written as a smooth formula, and a step went over it | `np.where`, where the solver stops, or `max_step` |
 | results change with the tolerance | the errors of the steps add up | smaller `rtol` and `atol`, until they no longer change |

@@ -1,0 +1,43 @@
+/// Links between the Markdown files become links between the pages. A link to a word of glossary.md also shows what the word means.
+namespace site
+
+/// The words that glossary.md explains: the name of each heading in a link, and the text below it.
+fn read_words(source: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let body = md.to_html_with(source, md.Options.plain())
+    for part in body.split("<h2 id=\"")[1..] {
+        out.push((part.split("\"")[0].clone(), without_tags(between(part, "<p>", "</p>") ?? "")))
+    }
+    out
+}
+
+/// A link to a file in the menu goes to its page, one to another file to the source.
+fn point_links(body: str, words: [(str, str)]) -> str {
+    let parts = body.split("href=\"")
+    let out = parts[0].clone()
+    for part in parts[1..] {
+        let to = part.split("\"")[0].clone()
+        out.push("href=\"${target(to)}\"")
+        if to.starts_with("glossary.md#") {
+            for (word, meaning) in words { if to["glossary.md#".len()..] == word { out.push(" class=\"word\" data-meaning=\"$meaning\"") } }
+        }
+        out.push(part[to.len() + 1..])
+    }
+    out
+}
+
+fn target(to: str) -> str {
+    if to.starts_with("#") || to.contains(":") { return to.clone() }
+    if to.starts_with("../") { return "$SOURCE${to[3..]}" }
+    if to == "README.md" { return "index.html" }
+    let parts = to.split("#")
+    let file = parts[0].clone()
+    if !file.ends_with(".md") || !is_page(file[..file.len() - 3]) { return "${SOURCE}docs/$to" }
+    let there = "${file[..file.len() - 3]}.html"
+    if parts.len() > 1 { "$there#${parts[1]}" } else { there }
+}
+
+fn is_page(wanted: str) -> bool {
+    for (name, _) in MENU { if !name.is_empty() && name == wanted { return true } }
+    false
+}

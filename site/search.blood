@@ -1,0 +1,43 @@
+/// The search of blood-web: an index of all pages, and a small program in WebAssembly that looks things up in it.
+namespace site
+
+/// A page as the index wants it: without its title, which goes in front.
+fn searchable(name: str, label: str, source: str) -> web.docs.Page fails { web.docs.BadPage } {
+    let body = source[(source.find("\n") ?? 0)..].trim()
+    let first = without_tags(md.to_html_with(body.split("\n\n")[0], md.Options.plain()))
+    web.docs.parse(name, "---\ntitle: $label\nnav: $label\ndescription: ${plain(first).trim().replace("\n", " ")}\n---\n$body")?
+}
+
+/// The names of the headings below the title, in order.
+fn heading_ids(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in body.split("<h")[1..] {
+        if !part.starts_with("2 id=\"") && !part.starts_with("3 id=\"") { continue }
+        let id = part[6..].clone()
+        out.push(id.split("\"")[0].clone())
+    }
+    out
+}
+
+/// The index has one entry for a page, and then one for each of its headings. `md` and the index name headings differently,
+/// so the addresses come from the pages.
+fn search_index(pages: [web.docs.Page], anchors: [Vec<str>]) -> web.docs.Index {
+    let index = web.docs.Index.build(pages)
+    let at: u64 = 0
+    for i in 0..pages.len() {
+        index.entries[at].path = "${pages[i].slug}.html"
+        for id in anchors[i] {
+            at += 1
+            index.entries[at].path = "${pages[i].slug}.html#$id"
+        }
+        at += 1
+    }
+    assert at == index.entries.len()
+    index
+}
+
+/// The box that `/` opens. The program starts when the browser has nothing else to do.
+fn search_box() -> str {
+    let html = web.render_chunk({ mut v => v.mount(web.docs.search.app("assets/search.bin"), src: "assets/search.wasm", boot: .Idle) })
+    std.text.from_utf8_lossy(html)
+}

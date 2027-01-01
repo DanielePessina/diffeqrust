@@ -1,6 +1,6 @@
 # Sensitivities
 
-A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [The Python package](python.md#sensitivities). The code of this page is in `crates/bde/src/sens.rs`.
+A **sensitivity** says how the solution changes with a parameter: `s = dy/dp`. Fitting needs it. This page is about **forward** sensitivities, which are solved next to the state. They suit few parameters. For many, from about 20 on, `crates/bde/src/tape.rs` goes **backward**: one way back gives the derivative of one number by all parameters. Both work with every method of `integrate`: BDF, the six ESDIRK methods, Radau, the eight Rosenbrock methods, and the explicit Bs3, Dopri5 and Tsit5. From Python they are `sensitivities=` and `record=True`, see [Derivatives](derivatives.md). The code of this page is in `crates/bde/src/sens.rs`.
 
 ## How to ask for them
 
@@ -79,6 +79,18 @@ So a recorded solve from Python takes one column along: the derivative by all pa
 - **An event function that only touches zero** has no derivative. The column then goes on as if the time of the event were fixed, and the way back says so.
 
 In Rust the direction is `saves.tape.along`, with one number for each parameter, and the column stands behind the state. Without it, the steps suit only the state. The time and the errors: [decisions.md](decisions.md).
+
+## How a simulator chooses
+
+A [`Simulator`](fitting.md#what-a-simulator-gives) in Python has both ways, and `gradient="auto"` chooses for `value_and_gradient`. It goes backwards if one solve needs more than 16 sensitivities, more than 24 with `BDF`, or more than 48 with an explicit method. An unknown that only `outputs` uses needs none, and unknowns that never occur in the same experiment share one. Where there is no way back, such as without room for the steps, it goes forwards. The choice depends on the problem and not on the number of cores. Only the room for the steps depends on the memory of the computer.
+
+Backwards needs, with `BDF`, about 8 bytes for each state and step. So 1,000 steps of 100 states need about 1 MB.
+
+Backwards, `rtol` should be `1e-4` or smaller. With a looser tolerance, a fit that goes backwards can stop a little too early: with `BDF` and `rtol=1e-3`, 6 of 60 fits of a diffusion did, and none with `1e-4`.
+
+Backwards, `BDF` and `Radau5` solve at a tenth of the tolerance that you give. Otherwise their gradient would be less exact than forwards, as only one sensitivity decides on the steps and not each of them. So the values that `loss` gets are also more exact than those of `sim.values`. In our trials the gradient was then more exact than forwards in most cases. With the other methods its error was two to four times as large as forwards, but seldom above the tolerance.
+
+`jacobian` always goes forwards. Where there are fewer than five experiments with many unknowns, it also spreads the unknowns over the cores, with implicit methods and from 16 states on.
 
 ## At events and doses
 
