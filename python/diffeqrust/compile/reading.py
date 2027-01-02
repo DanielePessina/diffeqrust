@@ -1,6 +1,6 @@
 """The functions that a user wrote for a model, run once with symbols: what they say about the equations, events and outputs."""
 
-from ..events import add, of
+from ..events import TABLES, Event, add, of
 from ..shape import Shape
 from .symbols import noting
 
@@ -10,7 +10,8 @@ class Reading:
 
     `states` has the position of each state by name, and `constrained` those without a rate of change: their equations have to be zero.
     Behind the states come what `outputs` integrates, `integrals` of them. `switches` are the comparisons at which the solver stops:
-    functions that are above zero where they hold, and `at_equal`, whether they also hold at zero.
+    functions that are above zero where they hold, and `at_equal`, whether they also hold at zero. It also stops at the times in `tables`, lists of
+    formulas of the parameters.
     """
 
     def __init__(self, way, rhs, start, p_shape, events, outputs):
@@ -42,10 +43,13 @@ class Reading:
         self.integrals = len(more)
         self.equations = equations + rates
         self.switches, self.at_equal = way.found_switches(self.equations)
+        self.tables = way.tables
         with noting(None):
             self.whens = self._whens({name: e.when for name, e in events.items() if e.when is not None}, t, y, p)
             self.start = self._listed(first, "start") + way.formulas([0.0] * len(more))[0]
             self.changes = {name: self._changed(name, e, t, flat, p, amount) + more for name, e in events.items()}
+            if self.tables:
+                self.changes[TABLES] = self._changed(TABLES, Event(), t, flat, p, amount) + more
             self.delays = {name: way.formulas([of(e.delay, p)])[0] for name, e in events.items() if e.delay is not None}
             self.outputs, self.o_shape = None, None
             if outputs is not None:

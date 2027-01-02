@@ -236,7 +236,7 @@ All of these still work, except the last two rows, which no way can do:
 | `A @ B` of two matrices of the state with more than 170 rows, `np.cumsum(y)` of more than 3,000 numbers: every product or term has a row, and 5 million is the limit | a formula for each value, which at this size is slow |
 | 300 states with 300 different equations | [each step once](#each-step-once): there is nothing to repeat |
 | `if y[0] > 1:`, `math.exp(y[0])`, `max(y)`, `np.max(y)`, `np.sort(y)`, `np.sign(y)`, `np.clip(y, 0, 1)` | an error, as before, which names `np.where` and `np.maximum` where they help |
-| `np.linalg.solve(A, y)`, `np.interp(t, times, values)`, functions of SciPy | an error, as before |
+| `np.linalg.solve(A, y)`, functions of SciPy | an error, as before |
 
 
 ## Checks

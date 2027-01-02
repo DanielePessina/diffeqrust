@@ -131,12 +131,9 @@ RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/Dan
 
 There are no releases yet, and names can change until there is one.
 
-Equations cannot contain `np.interp` or other tables of measured values. [`Model.from_function`](python.md#models-from-other-code) solves models with them, without derivatives.
-
 ## Future plans
 
 - Releases on PyPI
-- More of PEtab, the format for fitting problems
-- Tables of measured values in the equations
+- Version 2 of PEtab, the format for fitting problems
 - Results as xarray
 - Later: ready-made infusions and second derivatives

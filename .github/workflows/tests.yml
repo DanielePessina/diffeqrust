@@ -38,3 +38,4 @@ jobs:
       - name: Python
         working-directory: python
         run: uv run --group dev pytest -q tests ../workflows
+      - run: uvx pyright -p python --pythonpath python/.venv/bin/python

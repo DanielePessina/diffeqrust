@@ -2,6 +2,37 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: events and rates in SBML
+
+The last three problems of the benchmark collection can be read, which makes all 35.
+
+| Decision | Why |
+|---|---|
+| A parameter with a `rateRule`, or that an event changes, is a state and not in `model.parameters` | it changes during a solve, and only states do |
+| An event of SBML is an `Event` with `when`, also if its trigger reads only the time | the solver finds a time as exactly as it finds a state, and the schedule stays free for the user |
+| A trigger that holds at the start makes no event there | that is the default of SBML. A file that asks for the other is an error |
+| A delay, a priority, and a trigger of several comparisons are errors | no problem of the collection has one |
+| A value in the table of conditions comes before an `initialAssignment` | PEtab says so, and Liu needs it |
+
+## 2 January 2027: tables of measured values
+
+| Decision | Why |
+|---|---|
+| `np.interp` in the equations, and no name of our own. Only straight lines, and the ends hold | it is what people write in NumPy already |
+| The solver stops at each point of a table that the time reads | each line then has steps of its own, and no peak is missed. The points are known before, so the event of the schedule serves for it, and nothing new is in Rust |
+| A number that changes otherwise, such as a state, reads the table through `np.where` | the stops are worth it: with one state that falls through 25 points, at a tolerance of 1e-6, the error of Rodas5P was 80,000 times smaller for half the evaluations, and that of Radau5 9 times for two thirds |
+| No stops for an array of states | a grid of 100 cells made 1,500 stops, and BDF needed 2,703 steps in place of 242, at the same error. `np.maximum` does not stop either |
+| The table is a sum over its lines, and not a search | it works with the loops and the derivatives that are there |
+
+## 2 January 2027: types in the Python package
+
+| Decision | | Why |
+|---|---|---|
+| The public functions and results have types, and the package says so with `py.typed` | | `Solution.y` was an `object`, so an editor marked `r.y.blood` as a mistake |
+| `Arranged` is the type of a state, parameters and outputs, and it allows everything | | only the model knows how they are arranged |
+| Pyright checks the package at its level "basic", on GitHub, but not yet `compile/` | | it found a check for models from C that nothing called any more, and so an error that named derivatives these models do not have. Its level "strict" wants about 2,000 more types, most of them on functions of our own |
+| The outputs of a model always have a `Shape`, which is empty without any | | callers asked each time whether there was one |
+
 ## 2 January 2027: the state at rest as the last time
 
 It is for PEtab, where three more problems of the benchmark collection can be read, which makes 31 of 35.

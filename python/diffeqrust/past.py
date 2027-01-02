@@ -34,7 +34,7 @@ class Past:
         if outputs is not None and model.outputs is None:
             raise ValueError("the model has no outputs")
         weights = [None if given is None else shape.table(given, lead, what).reshape(1, *self._task.at.shape, shape.size)
-                   for given, shape, what in ((y, model.shape, "y"), (outputs, getattr(model, "_o_shape", None), "outputs"))]
+                   for given, shape, what in ((y, model.shape, "y"), (outputs, model._o_shape, "outputs"))]
         return self.backward_all(*weights)[0]
 
     def backward_all(self, y, outputs):

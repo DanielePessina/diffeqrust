@@ -89,6 +89,8 @@ class BySymbols:
         self._switches = Switches(self._own["t"] + self._own["y"])
         return self._switches
 
+    tables = property(lambda self: self._switches.tables)
+
     def found_switches(self, equations):
         flags = self._switches.flags
         return self._switches.functions(), [at_equal for _, _, at_equal in flags]
@@ -163,6 +165,7 @@ class ByNotes:
     def __init__(self, notes_lines=False):
         self.notes, self.levels = Recorder(notes_lines), QUICK  # For what cannot be done with loops.
         self._count, self._traces = {}, {}
+        self.tables = []  # As in `Switches`.
         self.again = None  # Reads the model once more, with the line of each step.
         self.loops = True  # False: few formulas are equal, so each step is written once.
 
@@ -174,6 +177,16 @@ class ByNotes:
 
     def switches(self):
         return self
+
+    def add_table(self, x, points):
+        """As that of `Switches`."""
+        if not isinstance(x, Value) or x.rows != self.notes.inputs(N.TIME, 1)[0]:
+            return False
+        rows = np.asarray(self.notes.rows(points))
+        if _moving(self.notes)[rows].any():
+            return False
+        self.tables.append(rows.tolist())
+        return True
 
     def constraints(self, values):
         """Which of these values are a constraint, and the values with what has to be zero in place of each constraint."""

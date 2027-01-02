@@ -148,6 +148,7 @@ How to use them: [Derivatives](derivatives.md).
 |---|---|
 | `constraint(a, b)` | in place of a rate, for a state that follows from an equation. `a` equals `b` at all times; it is not a limit such as `a >= b`: [Constraints](constraints.md) |
 | `np.where(condition, a, b)` | a choice, where the solver stops: [Rates that switch](discontinuities.md#rates-that-switch) |
+| `np.interp(t, hours, measured)` | a table of measured values: [Rates from measured values](discontinuities.md#rates-from-measured-values) |
 | `safe_where(condition, a, b)` | a choice that protects a formula, where it does not stop |
 | `sparse_dot(A, y.c)` | `A @ y.c` for a sparse matrix of SciPy: [Large models](large-models.md#write-whole-arrays) |
 | `Model(..., compile="quick")` | one formula for each state in place of [loops](loops.md), compiled quickly. With `"optimized"`, compiled for longer. Keep the default unless you have timed your model |
@@ -155,7 +156,7 @@ How to use them: [Derivatives](derivatives.md).
 
 ## Models from other code
 
-**Functions that cannot be traced,** such as a table or compiled code. Each evaluation is then a call to Python, and there are no derivatives:
+**Functions that cannot be traced,** such as compiled code. Each evaluation is then a call to Python, and there are no derivatives:
 
 ```python
 def f(t, y):
