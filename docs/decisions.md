@@ -23,6 +23,7 @@ With `y' = -y^2` and `u' = K (y^2 - u (1 + y))`, `Rodas5P` at 1e-12 needed 887 s
 | If the residual of a stage looks too large, the stage is corrected, and the size of the correction decides | | the residual was turned into an error of the state with the step size alone. Rounding in a fast rate then looked like a large error, although the state was right to the last digit, and only a much shorter step passed |
 | The cheap test with the residual stays first | | it costs no solve, and what passes there is good |
 | The same for four solves at once, and for derivatives | | they had the same rule |
+
 ## 2 January 2027: what it costs to watch for events
 
 | Decision | | Why |
@@ -41,6 +42,7 @@ A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones 
 |---|---|---|
 | `bind_slope` measures how fast the constraints change over a thousandth of the step, to both sides, and no longer over a millionth ahead | | the difference enlarged rounding a million times, however short the step. So at a tight tolerance no step with a saved time or an event in it was good enough, and steps shrank to nothing there. What the new one leaves out is a millionth of `h^3`, for as many calls |
 | At the start of a solve it only looks forwards, with one call more | | the model may have no value before, as `sqrt(t)` at 0 |
+
 ## 2 January 2027: grids, and the steps of explicit methods
 
 | Decision | | Why |
@@ -62,7 +64,6 @@ Measured on 500 sizes of particles that stick together, where each pair is share
 | The weights of a loop that follows no rule are kept in the order in which it reads them | | each is read once, so nobody needs a table of their places. `J` takes 0.39 ms in place of 0.44, for 4 more bytes for each weight |
 | Long sums are four that take turns, `AT_ONCE` | | with LLVM's two, each addition waited for the one before. With the row above, one `f` takes 89 us in place of 147. Eight were not faster |
 | Only stored values that are added to begin at zero | | nobody read the zeros under all others |
-| GMRES takes over a Jacobian once | | it did so again when only the step size changed, which it does not need |
 | Short sums are still added up before they are written | | added to the matrix one by one, `J` took twice as long |
 | Products are not stored in the order in which the sums read them | | in C, both took the same time |
 
@@ -447,6 +448,7 @@ Trials on an M1 Pro, 8 threads, median of 10 calls.
 | `solve_many` works out the schedules, the event times and the error texts of all solves together, as arrays, and no longer one solve after another | | 10,000 solves with two doses each take 104 instead of 224 ms. 10,000 that all fail after 20 steps take 27 instead of 280 ms. No result and no text changes |
 | Failed solves are looked at in groups of about a million numbers: `MOST_CHECKED` | | the values of a large Jacobian for 10,000 solves would not fit into memory |
 | A list that is wrong goes the old way, one solve after another | | that way knows which solve is wrong, and explains it |
+
 ## 31 December 2026: compile only what a solve calls
 
 Trials on an M1 Pro, import included, nothing on disk. No public name is new, and all results stay the same to the last bit.
@@ -459,6 +461,7 @@ Trials on an M1 Pro, import included, nothing on disk. No public name is new, an
 | Functions whose values are all numbers, as in most starts, are answered by NumPy: `Numbers`. They get machine code only if the solver calls them, as for an event that sets numbers | | the start of a grid of 128 by 128 took a fifth of a second to compile. With BDF, that model takes 1.07 instead of 1.32 s |
 | A lock for each model, held while something of it is made: `once` in `functions.py` | | threads that began on one model compiled its outputs, its start and their derivatives once each. `cached_property` has no lock since Python 3.12 |
 | A Jacobian without entries does get code | | the solver takes a missing one as "take differences", and then gives no derivatives |
+
 ## 31 December 2026: four systems at once from Python
 
 Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same with and without.
@@ -469,6 +472,7 @@ Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same wi
 | The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
 | Not if a full block of the LU has more than 100 columns | | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
 | Not with sensitivities or `record=True` | | lanes have no columns and no tape |
+
 ## 31 December 2026: Jacobians backwards on all cores
 
 Trials on an M1 Pro with 8 threads, for diffusion with a conductivity in each cell.
@@ -489,6 +493,7 @@ Trials on an M1 Pro with BDF at 1e-6, for diffusion with a conductivity in each 
 | The times and amounts of doses keep one sensitivity for each number | | the library has no direction for them, and they are few |
 | The absolute tolerance of a direction is that of the parameter in it that changes fastest for its size. It was the sum over all of them. This also holds for `Solution.forward` and `Simulator.forward` | | with the sum, the tolerance grows with the number of parameters: the error was 2.0e-5 for 1,000 of them, and is 3.0e-7 now. That takes up to twice as many steps. A direction of one parameter stays as it was |
 | `FEW` stays 30, for `jvp` and `grad` | | the best limit depends on the model: more than 30 numbers with 4 states, 10 to 20 with 40 states, and about 5 with 300. One other number would only move the loss |
+
 ## 31 December 2026: a Jacobian with few solves uses more cores
 
 Trials on an M1 Pro with `BDF(rtol=1e-6)`.
