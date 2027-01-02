@@ -6,7 +6,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, Tsit5, add, balance, integral, safe_where
+from diffeqrust import BDF, Event, KenCarp4, Model, Radau5, Rodas5P, SolveError, Tsit5, add, constraint, integral, safe_where
 from diffeqrust.compile import functions, ways
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table, tight
@@ -305,7 +305,7 @@ def test_a_condition_that_reads_many_states_is_not_told():
 
 
 def random_model(r):
-    """Waves, switches that read each other, an integral or a balance, and conditions of every kind: many just reach zero, or just do not."""
+    """Waves, switches that read each other, an integral or a constraint, and conditions of every kind: many just reach zero, or just do not."""
     n, w, top = 6, r.uniform(1, 4, 6), r.uniform(0.5, 2, 6)
     kinds = [
         lambda i, j, c, t, y, p: y[i % n] - (1 + 1e-3 * c) * top[i % n] * p.one,
@@ -315,18 +315,18 @@ def random_model(r):
         lambda i, j, c, t, y, p: np.sin(5 * t + c) - 0.99,
     ]
     conditions = [partial(kinds[r.integers(5)], *r.integers(0, 2 * n + 1, 2).tolist(), r.uniform(-1, 1)) for _ in range(20)]
-    balanced, last = r.random() < 0.5, lambda y: y[2 * n]
+    constrained, last = r.random() < 0.5, lambda y: y[2 * n]
 
     def rhs(t, y, p):
         first = np.where(conditions[0](t, y, p) > 0, 0.2, 0.0)
         second = np.where(conditions[1](t, y, p) + first > 0, 0.1, 0.0)  # A switch that another one turns.
         rates = np.concatenate([w * y[n:2 * n], -w * y[:n]]) + second
-        return np.append(rates, balance(last(y) + last(y) ** 3, y[0] + y[1]) if balanced else -last(y) + first)
+        return np.append(rates, constraint(last(y) + last(y) ** 3, y[0] + y[1]) if constrained else -last(y) + first)
 
     def outputs(t, y, p):  # Here a switch reads an integral, which is a state that the user does not see.
         return [integral(np.where(integral(y[i]) > c, 1.0, y[i])) for i, c in enumerate(0.3 * top[:3] / w[:3])]
 
-    events = {f"e{i}": Event(lambda t, y, p: 0.99 * y if i % 9 == 0 and not balanced else y, when=f, way=("up", "down", "both")[i % 3]) for i, f in enumerate(conditions[2:])}
+    events = {f"e{i}": Event(lambda t, y, p: 0.99 * y if i % 9 == 0 and not constrained else y, when=f, way=("up", "down", "both")[i % 3]) for i, f in enumerate(conditions[2:])}
     return Model(rhs, np.concatenate([np.zeros(n), top, [0.0]]), {"one": 1.0}, events=events, outputs=outputs)
 
 

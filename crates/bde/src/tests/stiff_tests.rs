@@ -753,7 +753,7 @@ fn the_options_of_newtons_method_and_of_the_step_size_do_what_they_say() {
         assert_eq!(solve_pulled(method, SolverOptions { max_newton_iterations: Some(0), ..usual }).0.status, Status::BadInput);
     }
     for method in [Method::Rodas5P, Method::Kvaerno5, Method::Radau5, Method::Tsit5] {
-        let steps = |safety| solve_pulled(method, SolverOptions { safety, ..usual }).0;
+        let steps = |safety_factor| solve_pulled(method, SolverOptions { safety_factor, ..usual }).0;
         assert!(steps(Some(0.5)).accepted > steps(None).accepted, "{method:?}");
         assert_eq!(steps(Some(if method == Method::Kvaerno5 { 0.7 } else { 0.9 })).evals, steps(None).evals, "{method:?}");
         assert_eq!(steps(Some(f64::NAN)).status, Status::BadInput);
@@ -768,7 +768,7 @@ fn auto_gives_each_method_its_own_safety() {
         integrate(Method::Tsit5, &mut p, &mut [1.5, 0.0], 0.0, 100.0, o, &mut cache, &mut SavedStates::none())
     };
     let usual = SolverOptions { stiff: Some(Method::Rodas5P), ..SolverOptions::default() };
-    let (both, second) = (solve(usual), solve(SolverOptions { stiff_safety: Some(0.5), ..usual }));
+    let (both, second) = (solve(usual), solve(SolverOptions { stiff_safety_factor: Some(0.5), ..usual }));
     assert!(both.stiff_from.is_some() && second.stiff_from == both.stiff_from);
     assert!(second.accepted > both.accepted);
 }

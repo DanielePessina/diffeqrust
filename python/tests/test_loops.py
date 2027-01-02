@@ -8,7 +8,7 @@ import pytest
 import symengine as se
 from scipy import sparse
 
-from diffeqrust import BDF, Event, Model, Rodas5P, add, balance, cache, integral, safe_where, sparse_dot
+from diffeqrust import BDF, Event, Model, Rodas5P, add, constraint, cache, integral, safe_where, sparse_dot
 from diffeqrust.compile import formulas, ways, written
 from diffeqrust.compile import notes as N
 from diffeqrust.compile.arrays import Recorder
@@ -183,11 +183,11 @@ CELLS = 30
 
 
 def everything(compile):
-    """A tissue of cells with a switch, doses, a state that follows by a balance, an output with an integral, and an event."""
+    """A tissue of cells with a switch, doses, a state that follows by a constraint, an output with an integral, and an event."""
     def rhs(t, y, p):
         flow = p.spread * (np.roll(y.drug, 1) + np.roll(y.drug, -1) - 2 * y.drug)
         lost = p.lost * y.drug * np.where(t > 2, 2.0, 1.0) / (1 + y.bound)
-        return {"drug": flow - lost + np.where(y.gut > 0.3, 0.1, 0.0) * y.gut, "gut": -p.lost * y.gut, "bound": balance(y.bound, p.binds * y.drug.sum() * y.drug)}
+        return {"drug": flow - lost + np.where(y.gut > 0.3, 0.1, 0.0) * y.gut, "gut": -p.lost * y.gut, "bound": constraint(y.bound, p.binds * y.drug.sum() * y.drug)}
 
     events = {"dose": Event(add("gut")), "wash": Event(lambda t, y, p: {"drug": y.drug * p.stays}, when=lambda t, y, p: y.gut - 0.2)}
     outputs = lambda t, y, p: {"mean": y.drug.mean(), "area": integral(y.drug.sum())}
@@ -286,7 +286,7 @@ def test_steps_are_looked_up_in_any_order():
 
 
 def test_one_wrong_result_among_many_is_found():
-    """A condition or a balance where a number has to be, with loops, where no formula is looked at alone."""
+    """A condition or a constraint where a number has to be, with loops, where no formula is looked at alone."""
     n = 50
     ok, zero = (lambda t, y, p: -p.k * y.x), lambda t, y, p: y.x[3] - p.k
     change = lambda t, y, p: {"x": 2 * y.x}
@@ -302,24 +302,24 @@ def test_one_wrong_result_among_many_is_found():
             return {"x": out}
         return rhs
 
-    flag, held = (lambda y: y.x[2] > 0.5), lambda y: balance(y.x[2], 1.0)
+    flag, held = (lambda y: y.x[2] > 0.5), lambda y: constraint(y.x[2], 1.0)
     for at in (0, 17, n - 1):
         with pytest.raises(TypeError, match=rf"rhs returned a condition for 'x\[{at}\]': write np.where"):
             read(put(at, flag))
-        assert read(put(at, held)).balanced == {f"x[{at}]": at}
+        assert read(put(at, held)).constrained == {f"x[{at}]": at}
         with pytest.raises(TypeError, match=rf"event 'e' returned a condition for 'x\[{at}\]'"):
             read(events={"e": Event(put(at, flag), when=zero)})
-        with pytest.raises(TypeError, match="not Balance"):
+        with pytest.raises(TypeError, match="not Constraint"):
             read(events={"e": Event(put(at, held), when=zero)})
-        with pytest.raises(ValueError, match=rf"event 'e' changes 'x\[{at}\]', which has a balance"):
+        with pytest.raises(ValueError, match=rf"event 'e' changes 'x\[{at}\]', which has a constraint"):
             read(put(at, held), events={"e": Event(put(at, lambda y: y.x[at] + 1), when=zero)})
         with pytest.raises(TypeError, match=rf"outputs returned a condition for 'x\[{at}\]'"):
             read(outputs=put(at, flag))
-        with pytest.raises(TypeError, match="not Balance"):
+        with pytest.raises(TypeError, match="not Constraint"):
             read(outputs=put(at, held))
     with pytest.raises(TypeError, match="`when` of event 'late' has to cross zero: write y.x - p.limit"):
         read(events={"soon": Event(change, when=zero), "late": Event(change, when=lambda t, y, p: flag(y))})
-    with pytest.raises(TypeError, match="not Balance"):
+    with pytest.raises(TypeError, match="not Constraint"):
         read(events={"e": Event(change, when=lambda t, y, p: held(y))})
     with pytest.raises(TypeError):
         read(put(3, lambda y: "text"))

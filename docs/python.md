@@ -146,7 +146,7 @@ How to use them: [Derivatives](derivatives.md).
 
 | | |
 |---|---|
-| `balance(a, b)` | in place of a rate, for a state that follows from an equation: [Constraints](constraints.md) |
+| `constraint(a, b)` | in place of a rate, for a state that follows from an equation. `a` equals `b` at all times; it is not a limit such as `a >= b`: [Constraints](constraints.md) |
 | `np.where(condition, a, b)` | a choice, where the solver stops: [Rates that switch](discontinuities.md#rates-that-switch) |
 | `safe_where(condition, a, b)` | a choice that protects a formula, where it does not stop |
 | `sparse_dot(A, y.c)` | `A @ y.c` for a sparse matrix of SciPy: [Large models](large-models.md#write-whole-arrays) |
@@ -191,4 +191,4 @@ in_c = Model.from_c(
 - It is compiled at the first use, with `clang` or `cc`, and then saved. `CC` in the environment names another compiler, also with options: `CC="gcc -ffast-math"`. Functions such as `exp` and `sqrt` do not set `errno`.
 - The file can also have `jacobian`, `param_jac` and `by_time`, of the same form. They write df/dy, df/dp and df/dt, matrices column after column. Without `jacobian` the solver takes differences. Gradients need the first two, and a method other than the Rosenbrock ones, such as `BDF`.
 - For a large model, `pattern` is a sparse matrix that says which entries `jacobian` writes, and `parameter_pattern` does the same for `param_jac`.
-- `balances=["free"]` names states without a rate. What `rhs` writes for them has to be zero.
+- `constraints=["free"]` names states without a rate. What `rhs` writes for them has to be zero.

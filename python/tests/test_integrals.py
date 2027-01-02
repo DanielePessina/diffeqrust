@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from diffeqrust import Event, Experiment, Model, SolveError, add, balance, integral, safe_where
+from diffeqrust import Event, Experiment, Model, SolveError, add, constraint, integral, safe_where
 from diffeqrust.shape import flat
 from diffeqrust.solvers import ALL, ONLY_ODES
 from tables import TIGHT, by_p, each, table, tight
@@ -84,12 +84,12 @@ def test_at_a_dose_the_area_has_no_jump():
     np.testing.assert_allclose(after.sensitivities.outputs["auc"]["k"], before.sensitivities.outputs["auc"]["k"], atol=1e-8)
 
 
-def test_against_scipy_with_arrays_a_balance_and_integrals_of_integrals():
+def test_against_scipy_with_arrays_a_constraint_and_integrals_of_integrals():
     def outputs(t, y, p):
         area = integral(y.x)
         return {"each": area, "twice": integral(area[0]), "free": integral(y.z * np.sin(t)), "time": integral(1.0)}
 
-    m = Model(lambda t, y, p: {"x": [-p.a * y.x[0] * y.z, y.x[0] - y.x[1]], "z": balance(y.z**2, 1 + y.x[1])}, {"x": [1.0, 0.5], "z": 1.0}, {"a": 0.7}, outputs=outputs)
+    m = Model(lambda t, y, p: {"x": [-p.a * y.x[0] * y.z, y.x[0] - y.x[1]], "z": constraint(y.z**2, 1 + y.x[1])}, {"x": [1.0, 0.5], "z": 1.0}, {"a": 0.7}, outputs=outputs)
     z = lambda y: np.sqrt(1 + y[1])
 
     def by_scipy(p):

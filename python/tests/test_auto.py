@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Auto, Dopri5, Event, Experiment, Model, Radau5, Rodas5P, Rosenbrock23, Tsit5, add, balance
+from diffeqrust import BDF, Auto, Dopri5, Event, Experiment, Model, Radau5, Rodas5P, Rosenbrock23, Tsit5, add, constraint
 
 T = np.linspace(0, 10, 41)
 PREY = Model(lambda t, y, p: {"prey": y.prey * (p.a - y.hunter), "hunter": y.hunter * (y.prey - 1)}, {"prey": 1.0, "hunter": 2.0}, {"a": 1.5})
@@ -51,8 +51,8 @@ def test_derivatives_come_from_the_stiff_method():
     np.testing.assert_array_equal(*(fit.backward([1.4], np.ones(2 * len(T))) for fit in fits))
 
 
-def test_a_balance_or_a_mass_matrix_needs_the_stiff_method():
-    m = Model(lambda t, y, p: {"x": -y.z, "z": balance(y.z, 2 * y.x)}, {"x": 1.0, "z": 2.0})
+def test_a_constraint_or_a_mass_matrix_needs_the_stiff_method():
+    m = Model(lambda t, y, p: {"x": -y.z, "z": constraint(y.z, 2 * y.x)}, {"x": 1.0, "z": 2.0})
     r = m.solve(T, solver=Auto())
     assert r.stats["stiff_from"] == 0.0
     np.testing.assert_allclose(r.y["x"], np.exp(-2 * T), atol=1e-4)

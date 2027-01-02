@@ -101,10 +101,10 @@ def test_a_step_of_an_optimiser_makes_it_better():
     np.testing.assert_allclose(log_ke.exp().item(), GIVEN["ke"], rtol=1e-3)
 
 
-@pytest.mark.parametrize("balanced", [False, True])
-def test_a_dose_that_turns_a_switch_just_after_it(balanced):
+@pytest.mark.parametrize("constrained", [False, True])
+def test_a_dose_that_turns_a_switch_just_after_it(constrained):
     r, at = number(1.5), number([1.0])
-    turning(balanced).to_torch().solve([0.5, 2.5], {"r": r}, schedule={"put": at}, **TIGHT).y.w[-1].backward()
+    turning(constrained).to_torch().solve([0.5, 2.5], {"r": r}, schedule={"put": at}, **TIGHT).y.w[-1].backward()
     np.testing.assert_allclose(r.grad, 1.5, atol=1e-6)
     assert torch.isnan(at.grad).all()
 

@@ -42,8 +42,8 @@ The message begins with one of these:
 | too many steps | a stiff model with an explicit method, or two events that keep causing each other | `BDF` |
 | no step was short enough | the solution goes to infinity or jumps, or the tolerance is too tight | look at the state at the time where it stopped |
 | became NaN or infinite | the equations gave NaN or infinity, such as the logarithm of a negative state | guard that expression |
-| the matrix of the method is singular | the equations do not determine every state, for example two balances that say the same | check that each state has its own rate or `balance` |
-| no state in which every balance holds | no state near the start, or after an event, satisfies the constraints | a better first guess |
+| the matrix of the method is singular | the equations do not determine every state, for example two constraints that say the same | check that each state has its own rate or `constraint` |
+| no state in which every constraint holds | no state near the start, or after an event, satisfies the constraints | a better first guess |
 | the steady start did not come to rest | the model oscillates, keeps growing, or is slow | a larger `t_max`: [Start at rest](steady-starts.md) |
 | takes more than half of the memory | `record=True` remembers every step | a larger `rtol`, fewer solves at once, or `sensitivities=` |
 
@@ -61,4 +61,4 @@ The message begins with one of these:
 
 - **"a model is written once for all values"**: the model has an `if`, `and`, `or` or `max` that depends on a state or a parameter. Use `np.where`, `&`, `|` and `np.maximum`.
 - **A name that the model does not have**, or an option that the method does not have: the message names it.
-- **A `balance` with `Rosenbrock23`** or an explicit method: use another method, such as `BDF`.
+- **A `constraint` with `Rosenbrock23`** or an explicit method: use another method, such as `BDF`.

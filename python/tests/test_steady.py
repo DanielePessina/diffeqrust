@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from diffeqrust import (BDF, Auto, Event, Experiment, Kvaerno5, Model, Radau5, Rodas5P, SolveError, Tsit5, add, balance, integral, steady)
+from diffeqrust import (BDF, Auto, Event, Experiment, Kvaerno5, Model, Radau5, Rodas5P, SolveError, Tsit5, add, constraint, integral, steady)
 from diffeqrust import model as model_file
 
 T = np.linspace(0, 20, 9)
@@ -212,9 +212,9 @@ def test_equations_see_the_time_before_the_start():
         lamp.solve([10.0, 11.0], start=steady())
 
 
-def test_a_model_with_a_balance():
+def test_a_model_with_a_constraint():
     def rhs(t, y, p):
-        return {"total": p.make - p.fade * y.free, "free": balance(y.free * (1 + p.hold), y.total)}
+        return {"total": p.make - p.fade * y.free, "free": constraint(y.free * (1 + p.hold), y.total)}
 
     held = Model(rhs, {"total": 1.0, "free": 0.5}, {"make": 1.0, "fade": 0.5, "hold": 1.0})
     r = held.solve(T, {"hold": 3.0}, start=steady({"hold": 1.0}), sensitivities=["fade", "hold"], solver=Radau5(**FINE))

@@ -138,7 +138,7 @@ def _not_at_rest(model, runs, raw, k):
         return None
     ran = f"by t_max = {runs.t1[k] - runs.t0[k]:g}" if code == 0 else f"in {runs.solver.max_steps} steps, which took it to t = {raw.ends[k] - runs.t0[k]:g}"
     rates = model.plain(raw.ends[k], raw.y_end[k], runs.p[k])[:n]
-    rates[list(model.balanced.values())] = 0.0  # These have none.
+    rates[list(model.constrained.values())] = 0.0  # These have none.
     most = int(np.argmax(np.abs(rates) / np.maximum(allowed, np.finfo(float).tiny)))
     return (f"the steady start did not come to rest {ran}: {list(model._states)[most]!r} still changes the most, at a rate of {rates[most]:.2g}. "
             "A model that oscillates or keeps growing has no state of rest. If it is only slow, give a larger t_max")

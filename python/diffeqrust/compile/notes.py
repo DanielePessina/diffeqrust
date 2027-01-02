@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 # The steps. An INPUT is the time, a state, a parameter and so on. A SUM has its terms in a list of its own.
-(CONST, INPUT, FLAG, SAME, BALANCE, SUM, LESS, LESS_EQUAL, AND, OR, NOT, WHERE, NEG, ADD, SUB, MUL, DIV, POW,
+(CONST, INPUT, FLAG, SAME, CONSTRAINT, SUM, LESS, LESS_EQUAL, AND, OR, NOT, WHERE, NEG, ADD, SUB, MUL, DIV, POW,
  EXP, LOG, SIN, COS, TAN, ASIN, ACOS, ATAN, SINH, COSH, TANH) = range(29)
 CONDITIONS = (LESS, LESS_EQUAL, AND, OR, NOT, FLAG, SAME)  # SAME: a flag at which the solver does not stop, as it stays as it is.
 # The kinds of inputs, in the order in which a compiled function finds them.

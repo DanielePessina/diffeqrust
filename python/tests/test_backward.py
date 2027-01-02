@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 import scipy.sparse
 
-from diffeqrust import BDF, Event, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, SolveError, Tsit5, _core, add, balance, sparse_dot
+from diffeqrust import BDF, Event, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, SolveError, Tsit5, _core, add, constraint, sparse_dot
 from diffeqrust.shape import flat
 from diffeqrust.solvers import ALL, EXPLICIT, ONLY_ODES
 from tables import TIGHT, by_p, each, from_matrices, moved_inputs, table, tight
-from test_balance import AT_START, BOTH, MIXED, READS_AT_START
+from test_constraint import AT_START, BOTH, MIXED, READS_AT_START
 from test_events import DOSES, GIVEN
 from test_model import BOEHM
 from test_outputs import MODEL
@@ -28,9 +28,9 @@ MODELS = {
     "doses, a delay and a switch": (MODEL, TIMES, GIVEN, {"dose": DOSES}),
     "doses at the start": (MODEL, TIMES, {**GIVEN, "lag": 0.0}, {"dose": DOSES}),
     "events by the state": (LIFT, [0.0, 1.0, 2.5, 6.0], LIFTED, {}),
-    "a balance": (BOTH[0], LONG, None, MIXED),
-    "a balance, events at the start": (BOTH[0], LONG, None, AT_START),
-    "a balance that is read at the start": (BOTH[0], LONG, None, READS_AT_START),
+    "a constraint": (BOTH[0], LONG, None, MIXED),
+    "a constraint, events at the start": (BOTH[0], LONG, None, AT_START),
+    "a constraint that is read at the start": (BOTH[0], LONG, None, READS_AT_START),
     "arrays and parts": (Model(own_body, start=OWN_START, parameters=OWN), [0, 1, 3], None, {}),
     "the time and a switch": (FORCED, [0, 0.5, 2, 3], None, {}),
     "boehm": (BOEHM, [0, 2.5, 60, 240], None, {}),
@@ -46,7 +46,7 @@ def test_the_function_of_a_recorded_solve_is_that_of_the_matrices(name):
 
 
 def skip_what_it_cannot(name, method):
-    if MODELS[name][0].balanced and method in ONLY_ODES or name == "boehm" and method in EXPLICIT:
+    if MODELS[name][0].constrained and method in ONLY_ODES or name == "boehm" and method in EXPLICIT:
         pytest.skip("cannot solve it, or needs a million steps, as it is stiff")
 
 
@@ -107,7 +107,7 @@ def test_second_derivatives_are_made_when_a_method_needs_them():
 
 
 @each([BDF, Kvaerno3, Radau5, Rodas5P])
-@pytest.mark.parametrize("name", ["doses, a delay and a switch", "events by the state", "a balance", "the time and a switch"])
+@pytest.mark.parametrize("name", ["doses, a delay and a switch", "events by the state", "a constraint", "the time and a switch"])
 def test_several_numbers_at_once_are_the_same_as_each_alone(name, method):
     """To the last bit: for one solve, and for many, of which one has failed."""
     m, times, p, plan = MODELS[name]
@@ -236,12 +236,12 @@ def test_a_long_life_and_a_short_one():
         np.testing.assert_array_equal(gradient(r), first)
 
 
-def turning(balanced=False, delay=None):
+def turning(constrained=False, delay=None):
     """A dose turns a switch just after it, and `w` grows from then on: `w = r (t - T)`. The dose puts `z` exactly on the threshold, or turns the
-    switch through a balance. Another event follows, which does nothing."""
-    z = (lambda y: balance(y.z, y.x)) if balanced else (lambda y: 1.0)
-    return Model(lambda t, y, p: {"x": 0.0, "z": z(y), "w": np.where(y.z > (2 if balanced else 3), p.r, 0)}, {"x": 0.0, "z": 0.0, "w": 0.0}, {"r": 1.5, "lag": 1.0},
-                 events={"put": Event(lambda t, y, p: {"x": 3.0} if balanced else {"z": 3.0}, delay=delay),
+    switch through a constraint. Another event follows, which does nothing."""
+    z = (lambda y: constraint(y.z, y.x)) if constrained else (lambda y: 1.0)
+    return Model(lambda t, y, p: {"x": 0.0, "z": z(y), "w": np.where(y.z > (2 if constrained else 3), p.r, 0)}, {"x": 0.0, "z": 0.0, "w": 0.0}, {"r": 1.5, "lag": 1.0},
+                 events={"put": Event(lambda t, y, p: {"x": 3.0} if constrained else {"z": 3.0}, delay=delay),
                          "later": Event(lambda t, y, p: {"w": y.w}, when=lambda t, y, p: y.w - p.r / 2)})
 
 
@@ -249,11 +249,11 @@ LATE = turning(delay=lambda p: p.lag)
 
 
 @each(ALL)
-@pytest.mark.parametrize("balanced", [False, True])
-def test_a_dose_that_turns_a_switch_just_after_it(balanced, method):
-    if balanced and method in ONLY_ODES:
+@pytest.mark.parametrize("constrained", [False, True])
+def test_a_dose_that_turns_a_switch_just_after_it(constrained, method):
+    if constrained and method in ONLY_ODES:
         pytest.skip("cannot solve it")
-    r = turning(balanced).solve([0.5, 2.5], schedule={"put": [1.0]}, record=True, **tight(method, 1e-8, 1e-8))
+    r = turning(constrained).solve([0.5, 2.5], schedule={"put": [1.0]}, record=True, **tight(method, 1e-8, 1e-8))
     np.testing.assert_allclose(r.y["w"], [0, 2.25], atol=1e-6)
     g = r.backward({"w": [0, 1]})
     assert np.isnan(g.schedule["put"]).all()
@@ -330,7 +330,7 @@ RODS = {
               {"dose": [(0, 1.0), (0.004, 2.0)]}),
     "an event": (Model(lambda t, y, p: heat(y, p.k) + 0.5, PEAK, {"k": np.ones(CELLS - 1), "at": 0.99},
                        events={"cut": Event(lambda t, y, p: 0.5 * y * p.k[0], when=lambda t, y, p: y[20] - p.at)}), None),
-    "a balance": (Model(lambda t, y, p: {"u": heat(y.u, p.k) - y.z * y.u, "z": balance(y.z, p.a * np.sum(y.u) / CELLS)}, {"u": PEAK, "z": 0.0},
+    "a constraint": (Model(lambda t, y, p: {"u": heat(y.u, p.k) - y.z * y.u, "z": constraint(y.z, p.a * np.sum(y.u) / CELLS)}, {"u": PEAK, "z": 0.0},
                         {"k": np.ones(CELLS - 1), "a": 1.0}), None),
 }
 
@@ -356,8 +356,8 @@ def of_the_parameters(m, plan, solver, way, y):
 @pytest.mark.parametrize("name", RODS)
 def test_early_gradients_are_as_exact_as_those_of_the_sensitivities(name, method):
     m, plan = RODS[name]
-    if m.balanced and method in ONLY_ODES:
-        pytest.skip("not for balances")
+    if m.constrained and method in ONLY_ODES:
+        pytest.skip("not for constraints")
     y = early(m, m.shape.size)
     exact = of_the_parameters(m, plan, BDF(rtol=1e-10, atol=1e-12), "forward", y)
     for got, want in zip(of_the_parameters(m, plan, method(rtol=1e-6, atol=1e-9), "backward", y), exact):

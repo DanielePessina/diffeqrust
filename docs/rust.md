@@ -136,7 +136,7 @@ Always look at `report.status`. It is `Success`, `Stopped` if an event ended the
 | `StepTooSmall` | no step was short enough |
 | `NonFinite` | became NaN or infinite |
 | `Singular` | the matrix of the method is singular |
-| `Inconsistent` | no state in which every balance holds |
+| `Inconsistent` | no state in which every constraint holds |
 
 ## What else a model can tell
 

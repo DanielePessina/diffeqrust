@@ -48,7 +48,7 @@ class Solver:
             raise ValueError(f"{name}: check_gradient is True or False, not {self.check_gradient!r}")
 
     def for_all(self):
-        """The method for what not every method can do: derivatives, and models with a `balance` or a mass matrix. Only `Auto` has another one for that."""
+        """The method for what not every method can do: derivatives, and models with a `constraint` or a mass matrix. Only `Auto` has another one for that."""
         return self
 
 
@@ -60,16 +60,16 @@ def _check_part(solver, option):
 
 
 @dataclass(frozen=True, kw_only=True)
-class _HasSafety(Solver):
-    """Methods that take a fixed part of the step size that the error estimate allows.
+class _HasSafetyFactor(Solver):
+    """Methods that take a fixed part of the longest step that the error estimate allows.
 
-    safety  That part. Smaller: shorter steps, of which fewer have to be repeated. None: 0.9, or 0.7 in the diagonally implicit methods.
+    safety_factor  That part. Smaller: shorter steps, of which fewer have to be repeated. None: 0.9, or 0.7 in the diagonally implicit methods.
     """
-    safety: float | None = None
+    safety_factor: float | None = None
 
     def __post_init__(self):
         super().__post_init__()
-        _check_part(self, "safety")
+        _check_part(self, "safety_factor")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -129,7 +129,7 @@ class BDF(_KeepsJacobian):
 
     linear_solver  How the linear equations of each step are solved. "auto": elimination (LU) or GMRES, whichever takes less work; that can
                    change during a solve. GMRES makes no factors, only products by the Jacobian, which is often faster for 100 states and
-                   more, or 40 if all act on all. "lu" and "gmres": always that one, but models with a `balance` or a mass matrix, derivatives, and an infinite
+                   more, or 40 if all act on all. "lu" and "gmres": always that one, but models with a `constraint` or a mass matrix, derivatives, and an infinite
                    `atol` always use LU.
     max_order      The highest order that a step may have, from 1 to 6.
     min_newton_iterations  Each step has at least so many iterations of Newton's method. With 2, the speed of convergence is measured in each step,
@@ -152,112 +152,112 @@ class BDF(_KeepsJacobian):
 
 
 @dataclass(frozen=True, kw_only=True)
-class Radau5(_HasSafety, _Iterates):
+class Radau5(_HasSafetyFactor, _Iterates):
     """Radau IIA, order 5: for high accuracy."""
     code = "radau5"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rosenbrock23(_HasSafety, _Implicit):
+class Rosenbrock23(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 2: for low accuracy."""
     code = "rosenbrock23"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas3P(_HasSafety, _Implicit):
+class Rodas3P(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 3."""
     code = "rodas3p"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas4(_HasSafety, _Implicit):
+class Rodas4(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 4."""
     code = "rodas4"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas4P(_HasSafety, _Implicit):
+class Rodas4P(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 4."""
     code = "rodas4p"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas4P2(_HasSafety, _Implicit):
+class Rodas4P2(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 4."""
     code = "rodas4p2"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas5(_HasSafety, _Implicit):
+class Rodas5(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 5."""
     code = "rodas5"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas5P(_HasSafety, _Implicit):
+class Rodas5P(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 5: for small stiff models."""
     code = "rodas5p"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Rodas6P(_HasSafety, _Implicit):
+class Rodas6P(_HasSafetyFactor, _Implicit):
     """Rosenbrock, order 6."""
     code = "rodas6p"
 
 
 @dataclass(frozen=True, kw_only=True)
-class TRBDF2(_HasSafety, _KeepsJacobian):
+class TRBDF2(_HasSafetyFactor, _KeepsJacobian):
     """Diagonally implicit Runge-Kutta, order 2."""
     code = "trbdf2"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Kvaerno3(_HasSafety, _KeepsJacobian):
+class Kvaerno3(_HasSafetyFactor, _KeepsJacobian):
     """Diagonally implicit Runge-Kutta, order 3."""
     code = "kvaerno3"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Kvaerno4(_HasSafety, _KeepsJacobian):
+class Kvaerno4(_HasSafetyFactor, _KeepsJacobian):
     """Diagonally implicit Runge-Kutta, order 4."""
     code = "kvaerno4"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Kvaerno5(_HasSafety, _KeepsJacobian):
+class Kvaerno5(_HasSafetyFactor, _KeepsJacobian):
     """Diagonally implicit Runge-Kutta, order 5."""
     code = "kvaerno5"
 
 
 @dataclass(frozen=True, kw_only=True)
-class KenCarp4(_HasSafety, _KeepsJacobian):
+class KenCarp4(_HasSafetyFactor, _KeepsJacobian):
     """Diagonally implicit Runge-Kutta, order 4."""
     code = "kencarp4"
 
 
 @dataclass(frozen=True, kw_only=True)
-class KenCarp5(_HasSafety, _KeepsJacobian):
+class KenCarp5(_HasSafetyFactor, _KeepsJacobian):
     """Diagonally implicit Runge-Kutta, order 5."""
     code = "kencarp5"
 
 
 # The explicit methods solve no equations. That makes a step cheap, but in a stiff model they need very many. They cannot solve a
-# model with a `balance` or a mass matrix.
+# model with a `constraint` or a mass matrix.
 
 @dataclass(frozen=True, kw_only=True)
-class Bs3(_HasSafety):
+class Bs3(_HasSafetyFactor):
     """Explicit Runge-Kutta, order 3: for low accuracy, in models that are not stiff."""
     code = "bs3"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Dopri5(_HasSafety):
+class Dopri5(_HasSafetyFactor):
     """Explicit Runge-Kutta, order 5, for models that are not stiff. SciPy calls it RK45."""
     code = "dopri5"
 
 
 @dataclass(frozen=True, kw_only=True)
-class Tsit5(_HasSafety):
+class Tsit5(_HasSafetyFactor):
     """Explicit Runge-Kutta, order 5, for models that are not stiff."""
     code = "tsit5"
 
@@ -267,7 +267,7 @@ class Auto(Solver):
     """Begins with a method for models that are not stiff, and goes on with one for stiff models if the steps show that the model is stiff. It then stays with that.
 
     nonstiff  The first method: `Tsit5` or `Dopri5`.
-    stiff     The second one: any implicit method. It solves everything if derivatives are asked for, or if the model has a `balance` or a mass matrix.
+    stiff     The second one: any implicit method. It solves everything if derivatives are asked for, or if the model has a `constraint` or a mass matrix.
 
     Both are classes, or objects if they need options of their own, such as `BDF(max_order=6)`. What all methods take, such as the tolerances,
     belongs to `Auto`, and `first_step` is for the method that begins. `stats["stiff_from"]` is the time of the change, or None.
@@ -305,7 +305,7 @@ EXPLICIT = (Bs3, Dopri5, Tsit5)
 
 ALL = (*STIFF, *EXPLICIT)
 
-ONLY_ODES = (Rosenbrock23, *EXPLICIT)  # They cannot solve a model with a `balance`.
+ONLY_ODES = (Rosenbrock23, *EXPLICIT)  # They cannot solve a model with a `constraint`.
 
 ROSENBROCK = (Rosenbrock23, Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P)
 

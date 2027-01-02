@@ -17,7 +17,7 @@ from .simulator import Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
 from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, Auto, checked
-from .compile.symbols import Balance, symbols
+from .compile.symbols import Constraint, symbols
 from .task import Directions, Task
 
 
@@ -60,7 +60,7 @@ class Model:
     each with its own function.
 
     rhs         Called once, with symbols. Returns the rate of change of each state, arranged as the state, or
-                `balance(a, b)` for a state that follows from an equation. `y[0]` is the first number of a dictionary, and
+                `constraint(a, b)` for a state that follows from an equation. `y[0]` is the first number of a dictionary, and
                 a list in that order can be returned for one too.
                 Use NumPy for functions, `sparse_dot(matrix, y)` for a sparse matrix, and `np.where` instead of `if`. The
                 solver stops where a comparison in `np.where` changes, but not for `safe_where`, `np.maximum`,
@@ -89,7 +89,7 @@ class Model:
         self._rhs = rhs
         read = ways.read(compile, rhs, start, self._p_shape, self.events, outputs)
         way, self._levels = read.way, read.way.levels
-        self.shape, self._states, self.balanced, self._o_shape = read.shape, read.states, read.balanced, read.o_shape
+        self.shape, self._states, self.constrained, self._o_shape = read.shape, read.states, read.constrained, read.o_shape
         # All functions read one array: these symbols, in this order. What `outputs` integrates are more states, behind those that the user sees.
         (self._t, self._y, self._p, flags, self._amount) = (symbols(count, letter)[0] for count, letter in (
             (1, "t"), (len(read.equations), "y"), (len(self._parameters), "p"), (len(read.switches), "s"), (1, "amount")))
@@ -97,16 +97,16 @@ class Model:
         self._at_equal = np.array(read.at_equal, np.int32)
 
         self.conditions = way.function(self, read.switches + read.whens)
-        # With a balance, the solver needs a 1 for each state that has a rate, in the pattern of df/dy.
-        balanced = set(self.balanced.values())
+        # With a constraint, the solver needs a 1 for each state that has a rate, in the pattern of df/dy.
+        constrained = set(self.constrained.values())
         moving = [i for i in range(len(self._y)) if i not in balanced]
-        self.f = way.function(self, read.equations, diagonal=moving if self.balanced else (), often=True)
+        self.f = way.function(self, read.equations, diagonal=moving if self.constrained else (), often=True)
         self.start = way.function(self, read.start)
         self.changes = {name: way.function(self, rows) for name, rows in read.changes.items()}
         self.delays = {name: way.function(self, rows) for name, rows in read.delays.items()}
         self.outputs = None if read.outputs is None else way.function(self, read.outputs)
-        if self.balanced:
-            self._check_balances()
+        if self.constrained:
+            self._check_constraints()
         # The parameters that the solution depends on. Only `outputs` may use the others.
         solved = [*read.equations, *read.switches, *read.whens, *read.start, *(f for some in (*read.changes.values(), *read.delays.values()) for f in some)]
         self._matters = way.reads(solved, "p")
@@ -140,7 +140,7 @@ class Model:
         return PlainModel(f, start, events, jacobian, pattern, mass)
 
     @staticmethod
-    def from_c(file, start, parameters=None, *, events=None, outputs=None, pattern=None, parameter_pattern=None, balances=()):
+    def from_c(file, start, parameters=None, *, events=None, outputs=None, pattern=None, parameter_pattern=None, constraints=()):
         """A model whose equations are in a C file. It is compiled here, and saved, so that this happens once.
 
             void rhs(double t, const double *y, const double *p, double *dy)
@@ -157,10 +157,10 @@ class Model:
         pattern            A sparse matrix with an entry wherever df/dy can have one, whose values `jacobian` writes in the order of CSC
                            with sorted rows. None: everywhere.
         parameter_pattern  The same for df/dp, states x parameters.
-        balances           The names of states without a rate of change: what `rhs` writes for them has to be zero.
+        constraints           The names of states without a rate of change: what `rhs` writes for them has to be zero.
         """
         from .c_model import CModel
-        return CModel(file, start, parameters, events, outputs, pattern, parameter_pattern, balances)
+        return CModel(file, start, parameters, events, outputs, pattern, parameter_pattern, constraints)
 
     @property
     def parameters(self):
@@ -211,7 +211,7 @@ class Model:
     def plain(self, t, y, p=None):
         """`rhs` itself with numbers instead of symbols, for a check with another solver. Returns one row of numbers."""
         out = self._rhs(t, self.shape.split(self._state(y)), self._p_shape.split(self._values(p)))
-        return np.array([v.off if isinstance(v, Balance) else v for v in self.shape.join(out, "rhs")], dtype=np.float64)
+        return np.array([v.off if isinstance(v, Constraint) else v for v in self.shape.join(out, "rhs")], dtype=np.float64)
 
     def _solve(self, many, t, parameters, start, t0, schedule, solver, sensitivities, record, at_events):
         if at_events not in ("after", "before"):
@@ -342,7 +342,7 @@ class Model:
     @property
     def _without_rates(self):
         """Whether some equations have no rate of change, so that only an implicit method can solve them."""
-        return bool(self.balanced)
+        return bool(self.constrained)
 
     def _stiff_from(self, raw, task, wanted, many):
         """Since when `Auto` used its stiff method. In one solve None if it did not, in many NaN."""
@@ -434,23 +434,23 @@ class Model:
             found |= {every[i]: at[i] for i in own}
         return found
 
-    def _check_balances(self):
-        """Finds equations that cannot give the states with a balance."""
-        own = {i: name for name, i in self.balanced.items()}
+    def _check_constraints(self):
+        """Finds equations that cannot give the states with a constraint."""
+        own = {i: name for name, i in self.constrained.items()}
         rows, columns = places_of(self.f.by_y.pattern)
         entries = [(row, column) for row, column in zip(rows.tolist(), columns.tolist()) if row in own and column in own]
         giving, given = {row for row, _ in entries}, {column for _, column in entries}
         for i, name in own.items():
             if i not in giving:
-                raise ValueError(f"the balance of {name!r} has no state that is itself given by a balance, so it cannot give one")
+                raise ValueError(f"the constraint of {name!r} has no state that is itself given by a constraint, so it cannot give one")
         if unused := [name for i, name in own.items() if i not in given]:
-            raise ValueError(f"no balance has {', '.join(map(repr, unused))}, so nothing says what it is")
+            raise ValueError(f"no constraint has {', '.join(map(repr, unused))}, so nothing says what it is")
 
     def _checked(self, solver, derived=False):
         """The method that solves it, `derived` if with derivatives. An error if it cannot solve this model."""
-        solver = solver.for_all() if derived or self.balanced else solver
-        if self.balanced and isinstance(solver, ONLY_ODES):
-            raise ValueError(f"{type(solver).__name__} cannot solve a model with a `balance`; the implicit methods can, but for Rosenbrock23")
+        solver = solver.for_all() if derived or self.constrained else solver
+        if self.constrained and isinstance(solver, ONLY_ODES):
+            raise ValueError(f"{type(solver).__name__} cannot solve a model with a `constraint`; the implicit methods can, but for Rosenbrock23")
         return solver
 
     def _tolerances(self, atol):
@@ -504,7 +504,7 @@ class Model:
 
     def _mass(self):
         """1 for each state with a rate, in the pattern of df/dy. Empty if all have one."""
-        if not self.balanced:
+        if not self.constrained:
             return np.empty(0)
         rows, columns = places_of(self.f.by_y.pattern)
         return ((rows == columns) & np.isin(rows, self.f._diagonal)).astype(np.float64)

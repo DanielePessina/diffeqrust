@@ -79,9 +79,9 @@ def test_many_with_other_parameters(write):
     np.testing.assert_allclose(a.y.blood, b.y.blood, rtol=1e-4)
 
 
-def test_a_balance(tmp_path):
+def test_a_constraint(tmp_path):
     (tmp_path / "m.c").write_text("void rhs(double t, const double *y, const double *p, double *dy) { dy[0] = -p[0] * y[0]; dy[1] = y[0] + y[1] - 1; }")
-    r = Model.from_c(tmp_path / "m.c", {"a": 1.0, "b": 0.0}, {"k": 1.0}, balances=["b"]).solve([0.0, 1.0])
+    r = Model.from_c(tmp_path / "m.c", {"a": 1.0, "b": 0.0}, {"k": 1.0}, constraints=["b"]).solve([0.0, 1.0])
     np.testing.assert_allclose(r.y.b[-1], 1 - np.exp(-1), rtol=1e-5)
 
 

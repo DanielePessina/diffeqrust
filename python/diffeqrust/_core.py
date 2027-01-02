@@ -63,7 +63,7 @@ lib.bde_solve.argtypes = [
     *_array(np.float64),  # stops
     *_array(np.float64), ctypes.c_double, ctypes.c_double,  # y, t0, t1
     ctypes.c_double, ctypes.c_double, *_array(np.float64), ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int64,  # tolerances, limits, max_order, keep_jacobian
-    ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_double, ctypes.c_double, ctypes.c_double,  # first_step, iterations of Newton's method, newton_tol, safety and that of the stiff method
+    ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_double, ctypes.c_double, ctypes.c_double,  # first_step, iterations of Newton's method, newton_tol, safety_factor and that of the stiff method
     ctypes.c_int32, ctypes.c_int32, *_array(np.uint64),  # before, linear, library
     *_array(np.float64), *_array(np.float64), *_array(np.float64), *_array(np.uint64),  # times; states, end, counters
 ]
@@ -86,7 +86,7 @@ lib.bde_model_solve.argtypes = [
     *_numbers, *_floats, *_numbers, *_floats, *_numbers, *_numbers,  # plan_at, stops, which, amounts, by_time, by_amount
     *_floats, *_floats, *_floats,  # y, t0s, t1s
     ctypes.c_double, ctypes.c_double, *_floats, ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int64,  # tolerances, limits, max_order, keep_jacobian
-    ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_double, ctypes.c_double, ctypes.c_double,  # first_step, iterations of Newton's method, newton_tol, safety and that of the stiff method
+    ctypes.c_double, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_double, ctypes.c_double, ctypes.c_double,  # first_step, iterations of Newton's method, newton_tol, safety_factor and that of the stiff method
     ctypes.c_int32, ctypes.c_int32, *_array(np.uint64),  # before, linear, library
     *_numbers, *_floats, *_floats, *_floats, *_numbers, *_array(np.int32), *_numbers,  # time_counts, times; states, ends, counters, codes, recorded
 ]
@@ -110,12 +110,12 @@ _STATUS = {
     5: "bad input: empty or non-finite state, times or tolerances",
     7: "the matrix of the method is singular",
     9: "the mass matrix is singular, and this method is only for equations that all have a rate of change",
-    10: "no state in which every balance holds was found near the start or after an event. If two events or doses at one time only fit together, put both changes in one event",
+    10: "no state in which every constraint holds was found near the start or after an event. If two events or doses at one time only fit together, put both changes in one event",
     11: "this method or model cannot give sensitivities",
     12: "a condition only touches zero, or an event whose time can move puts it exactly there, so this has no derivative",
     13: "remembering every step for `backward` takes more than half of the memory of this computer. Try a larger tolerance, a shorter time, fewer solves at once, or `sensitivities=`, which remembers nothing",
 }
-THROUGH_BALANCE = "an event whose time depends on what the derivatives are for turned a switch through a state with a `balance`: derivatives of that are not built yet"
+THROUGH_CONSTRAINT = "an event whose time depends on what the derivatives are for turned a switch through a state with a `constraint`: derivatives of that are not built yet"
 
 
 @cache
@@ -169,7 +169,7 @@ def options(solver, tolerances, before):
         solver.rtol, atol, *arrays(atols), 0.0 if solver.max_step == np.inf else solver.max_step, solver.max_steps,
         getattr(stiff, "max_order", 5), -1 if keep is None else keep,
         solver.first_step or 0.0, getattr(stiff, "min_newton_iterations", 1), getattr(stiff, "max_newton_iterations", None) or 0,
-        getattr(stiff, "newton_tol", None) or 0.0, getattr(first, "safety", None) or 0.0, getattr(stiff, "safety", None) or 0.0,
+        getattr(stiff, "newton_tol", None) or 0.0, getattr(first, "safety_factor", None) or 0.0, getattr(stiff, "safety_factor", None) or 0.0,
         before, _LINEAR.get(getattr(stiff, "linear_solver", None), 0), *arrays(dense(stiff)),
     )
 
@@ -178,9 +178,9 @@ def failed(code):
     return (code != 0) & (code != STOPPED)
 
 
-def reason(code, t, through_balance=False):
-    """Why a solve failed. `through_balance`: a derivative is missing, although no condition only touches zero."""
-    return f"{THROUGH_BALANCE if code == 12 and through_balance else _STATUS.get(int(code), f'status {code}')} (at t = {t:g})"
+def reason(code, t, through_constraint=False):
+    """Why a solve failed. `through_constraint`: a derivative is missing, although no condition only touches zero."""
+    return f"{THROUGH_CONSTRAINT if code == 12 and through_constraint else _STATUS.get(int(code), f'status {code}')} (at t = {t:g})"
 
 
 def raise_trap():

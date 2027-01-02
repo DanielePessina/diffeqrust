@@ -72,15 +72,15 @@ class _Function:
 class CModel(Model):
     """See `Model.from_c`."""
 
-    def __init__(self, file, start, parameters, events, outputs, pattern, parameter_pattern, balances):
+    def __init__(self, file, start, parameters, events, outputs, pattern, parameter_pattern, constraints):
         library = _library(Path(file).expanduser().resolve())
         # The equations are `y` for now: this makes everything but them.
         super().__init__(lambda t, y, p: y, start, parameters, events=events, outputs=outputs)
         n, m = self.shape.size, len(self._parameters)
         if len(self._y) > n:
             raise ValueError("a model from C has no `integral` in its outputs yet: write the integral as one more state")
-        self.balanced = self._expand(balances, self._states, "balances") if balances else {}
-        moving = [i for i in range(n) if i not in self.balanced.values()] if balances else []
+        self.constrained = self._expand(constraints, self._states, "constraints") if constraints else {}
+        moving = [i for i in range(n) if i not in self.constrained.values()] if constraints else []
         by_y = _pattern(pattern, (n, n), "pattern", moving)
         by_p = _pattern(parameter_pattern, (n, m), "parameter_pattern")
         one = lambda name, size: _Code(library, name, n, size)
@@ -120,7 +120,7 @@ def _pattern(matrix, size, what, always=()):
     if a.shape != size or not a.has_canonical_format:
         raise ValueError(f"{what} is a sparse matrix of {size[0]} by {size[1]}, with sorted rows and no entry twice")
     if missing := set(always) - set(a.indices[a.indices == np.repeat(np.arange(size[1]), np.diff(a.indptr))].tolist()):
-        raise ValueError(f"with balances, {what} needs the entry on the diagonal of every other state, also where it is always zero: state {min(missing)} has none")
+        raise ValueError(f"with constraints, {what} needs the entry on the diagonal of every other state, also where it is always zero: state {min(missing)} has none")
     return a.indptr.astype(np.uint64), a.indices.astype(np.uint64)
 
 
