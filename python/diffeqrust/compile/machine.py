@@ -56,7 +56,7 @@ class Machine:
 
     @classmethod
     def of_formulas(cls, inputs, formulas, level):
-        """Code without loops or tables: a formula for each value. See `Code` in formulas.py."""
+        """Code without loops or tables: a formula for each value. See `code` in formulas.py."""
         writer = _Writer(len(formulas), 0)
         return cls._of_text(writer.written([writer.values(inputs, enumerate(formulas), level)]), len(formulas), level)
 
@@ -569,15 +569,15 @@ def _compiled(text, level=2):
 
 class Loaded:
     """A `Machine` that can be called, and has the `address` of its function and of its `data`. `pattern`: of the matrix that it gives, if its maker wants
-    that kept. `bytes`: the memory for all this, about."""
+    that kept. `saved`: what its file holds, from which it is made. `bytes`: the memory for all this, about."""
 
     def __init__(self, machine, pattern=None):
         self.pattern = pattern
         self.size = machine.size
         self.bytes = 100_000 + len(machine.code) + machine.ints.nbytes + machine.doubles.nbytes  # LLVM takes the first.
         self.bytes += sum(part.nbytes for part in pattern or ())
-        self._kept = machine, llvm.create_mcjit_compiler(llvm.parse_assembly(""), _machine())
-        engine = self._kept[1]
+        self.saved, self._engine = (machine, pattern), llvm.create_mcjit_compiler(llvm.parse_assembly(""), _machine())
+        engine = self._engine
         engine.add_object_file(llvm.ObjectFileRef.from_data(machine.code))
         engine.finalize_object()
         self.address = engine.get_function_address("f")

@@ -8,7 +8,7 @@ from typing import Any, Callable, Literal, NamedTuple, Sequence
 import numpy as np
 from numpy.typing import ArrayLike
 
-from . import _core, failures, schedules
+from . import _core, cache, failures, schedules
 from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
 from .events import TABLES, Event
@@ -77,15 +77,18 @@ class Model:
                 only this function uses cost nothing in the solve. `integral(y.blood)` in it is the area up to each time.
     compile     "auto": a large model with equal formulas, such as a grid, keeps its loops, which is quick to prepare and fast to run. Others get
                 a formula for each value. You can also ask for those: "optimized" takes longer to prepare than "quick". Neither has to be faster than "auto".
+    compilation_cache  A folder for the compiled code, such as "compiled": what is in it is loaded, and the rest is compiled and saved there. Made if
+                it is missing. A relative path starts at the working directory. None: nothing is read from disk or written to it.
 
     `model.parameters` has the usual values.
     """
 
     def __init__(self, rhs: Callable, start: Arranged, parameters: Arranged = None, *, events: dict[str, Event] | None = None, outputs: Callable | None = None,
-                 compile: Literal["auto", "quick", "optimized"] = "auto"):
+                 compile: Literal["auto", "quick", "optimized"] = "auto", compilation_cache: str | PathLike | None = None):
         if compile not in ways.COMPILE:
             raise ValueError(f"compile is 'auto', 'quick' or 'optimized', not {compile!r}")
         parameters = {} if parameters is None else parameters
+        self._folder = cache.folder(compilation_cache)
         self._making = threading.RLock()  # Held by the thread that compiles.
         self._p_shape = Shape(parameters, "parameter")
         self._usual = self._p_shape.rows(parameters)
@@ -147,8 +150,9 @@ class Model:
 
     @staticmethod
     def from_c(file: str | PathLike, start: Arranged, parameters: Arranged = None, *, events: dict[str, Event] | None = None, outputs: Callable | None = None,
-               pattern: Any = None, parameter_pattern: Any = None, constraints: str | Sequence[str] = ()) -> "Model":
-        """A model whose equations are in a C file. It is compiled here, and saved, so that this happens once.
+               pattern: Any = None, parameter_pattern: Any = None, constraints: str | Sequence[str] = (),
+               compilation_cache: str | PathLike | None = None) -> "Model":
+        """A model whose equations are in a C file. It is compiled each time, unless `compilation_cache` names a folder.
 
             void rhs(double t, const double *y, const double *p, double *dy)
             void jacobian(double t, const double *y, const double *p, double *values)         df/dy, if you like
@@ -160,14 +164,14 @@ class Model:
         sensitivities need `jacobian` and `param_jac`, and a method other than Rosenbrock's. The functions are called from many
         threads at once, so they must not write anywhere else. The solver does not see an `if` in them: write what jumps as an event.
 
-        start, parameters, events, outputs   As in `Model`, in Python.
+        start, parameters, events, outputs, compilation_cache   As in `Model`, in Python.
         pattern            A sparse matrix with an entry wherever df/dy can have one, whose values `jacobian` writes in the order of CSC
                            with sorted rows. None: everywhere.
         parameter_pattern  The same for df/dp, states x parameters.
         constraints           The names of states without a rate of change: what `rhs` writes for them has to be zero.
         """
         from .c_model import CModel
-        return CModel(file, start, parameters, events, outputs, pattern, parameter_pattern, constraints)
+        return CModel(file, start, parameters, events, outputs, pattern, parameter_pattern, constraints, compilation_cache)
 
     @property
     def parameters(self) -> Arranged:

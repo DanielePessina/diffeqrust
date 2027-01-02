@@ -9,7 +9,7 @@ import symengine as se
 from scipy import sparse
 
 from diffeqrust import BDF, Event, Model, Rodas5P, add, constraint, cache, integral, safe_where, sparse_dot
-from diffeqrust.compile import formulas, ways, written
+from diffeqrust.compile import formulas, machine, ways, written
 from diffeqrust.compile import notes as N
 from diffeqrust.compile.arrays import Recorder
 from diffeqrust.compile.formulas import gradient
@@ -326,15 +326,16 @@ def test_one_wrong_result_among_many_is_found():
 
 
 def test_loops_are_saved(small, tmp_path, monkeypatch):
-    monkeypatch.setenv("DIFFEQRUST_CACHE", str(tmp_path))
-    monkeypatch.setattr(cache, "WORTH", 0.0)
     y, p = np.linspace(0, 1, 50), [0.5]
-    make = lambda rate=1.0: Model(lambda t, y, p: -rate * p.k * y * np.roll(y, 1) * y.sum(), np.ones(50), {"k": 1.0}, compile="auto")
+    make = lambda rate=1.0: Model(lambda t, y, p: -rate * p.k * y * np.roll(y, 1) * y.sum(), np.ones(50), {"k": 1.0}, compilation_cache=tmp_path)
     first = make()
     values = first.f(0, y, p), first.f.by_y(0, y, p)
-    cache.loaded.clear(), cache.recent.clear()
-    again = make()
-    np.testing.assert_array_equal(again.f(0, y, p), values[0])
-    np.testing.assert_array_equal(again.f.by_y(0, y, p), values[1])
-    assert len(cache.loaded) >= 2
+    saved = len(list(tmp_path.iterdir()))
+    cache.recent.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(machine, "_compiled", None)  # Nothing is compiled now.
+        again = make()
+        np.testing.assert_array_equal(again.f(0, y, p), values[0])
+        np.testing.assert_array_equal(again.f.by_y(0, y, p), values[1])
+    assert len(list(tmp_path.iterdir())) == saved >= 2
     np.testing.assert_allclose(make(2.0).f(0, y, p), 2 * values[0], rtol=1e-14)  # Another model.

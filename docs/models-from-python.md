@@ -14,7 +14,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 | `c_model.py` | `Model.from_c`: a `Model` whose equations and derivatives are functions of a C file |
 | `plain.py` | `Model.from_function`: functions that are only called |
 | `events.py`, `solvers.py`, `solution.py` | `Event` and `add`; `BDF` and the others; `Solution` |
-| `cache.py` | compiled code in memory and on disk |
+| `cache.py` | compiled code in memory, and in the folder that the user names |
 | `shape.py` | how a dictionary of numbers and arrays becomes one long row, and back |
 | `steady.py` | starts at rest: the runs before the solves, and the derivatives through them |
 | `simulator.py` | plain tables for an optimiser |
@@ -52,13 +52,14 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 - A constant that changes at each call gives new code at each call, so make it a parameter. Beyond about 100 MB, what was not used for the longest time goes. Models that are in use keep their code.
 - Threads that make the same model at once compile it once.
 
-**Compiled models also stay on disk**, in `~/Library/Caches/diffeqrust`, on Linux in `~/.cache/diffeqrust` (`cache.py`). The same model in another session loads its code. What is left to do is running and differentiating the function.
+**With `compilation_cache`, the code is also in a folder** (`cache.py`). The same model in another session loads it from there, and only runs and differentiates the function. Without `compilation_cache`, nothing is read from disk or written to it.
 
 - Code is found by a hash of the formulas with all digits of their numbers, the option, the processor, our own files that make the code, and the versions of Python, SymEngine and llvmlite. So a changed model never gets old code.
 - Only what a solve calls is compiled. The Jacobian is, at the first solve with an implicit method, with sensitivities or with `record=True`. A start that is only numbers never is.
-- What compiles in less than 0.01 s is not saved. Beyond 1 GB, what was not used for the longest time goes.
-- `diffeqrust.cache.clear()` deletes all, also in memory. The variable `DIFFEQRUST_CACHE` names another folder, and `off` keeps nothing on disk.
-- The files are machine code that is run as it is. So a folder that belongs to another user is not read, and you should not copy files from others into it.
+- Each compiled function is a file, and nothing is ever deleted. Code that is in memory already is written too, so the folder has all that the model used.
+- A relative path is relative to the working directory at the time the model is made.
+- A missing folder is made. One that cannot be written to is an error, unless it has all the code that is needed. A damaged file is compiled again and replaced.
+- The files are machine code that is run as it is. So a folder that belongs to another user is an error, and you should not copy files from others into it.
 
 Parts can be ordinary functions, which do not know where they are used:
 

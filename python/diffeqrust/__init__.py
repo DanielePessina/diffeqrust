@@ -1,5 +1,4 @@
 """Python front end of the solver written in Rust: `Model(rhs, start, parameters).solve(t)`. See docs/python.md."""
-from . import cache
 from ._core import SolveError
 from .events import Event, add
 from .model import Model

@@ -1,5 +1,4 @@
 """The functions of a model as machine code, with their derivatives: from a formula for each value, or from loops."""
-import time
 from copy import copy
 from functools import cached_property
 
@@ -11,7 +10,7 @@ from . import notes as N
 from .formulas import Derivatives, Numbers, code
 from .fusing import fused
 from .loops import Slopes, values, written_out
-from .machine import Loaded, Machine
+from .machine import Machine
 from .together import share_sums
 from .written import Written, irregular, short
 from .symbols import symbols
@@ -44,7 +43,7 @@ class Function:
 
     @once
     def code(self):
-        return code([*self._model._inputs, *self._more], self.formulas, self._level)
+        return code([*self._model._inputs, *self._more], self.formulas, self._level, self._model._folder)
 
     def __call__(self, t, y, p, amount=0.0):
         return self.code(self._model._pack(t, y, p, amount))
@@ -116,8 +115,7 @@ class Together:
     def _code(self):
         inputs, level, several = self._model._inputs, self._model._levels[1], [f.new for f in self._several()]
         places, formulas = [list(new) for new in several], [f for new in several for f in new.values()]
-        key = "together", level, tuple(map(str, inputs)), str(places), tuple(map(str, formulas)), tuple(formulas)
-        return cache.remembered(key, lambda: Loaded(cache.compiled(inputs, formulas, [level, places], lambda: Machine.one_of(inputs, several, level))))
+        return cache.of_formulas(inputs, formulas, f"{level} {places}", lambda: Machine.one_of(inputs, several, level), self._model._folder)
 
     def part(self, function, **copied):
         """The code of one of them."""
@@ -247,11 +245,10 @@ class TracedFunction(Function):
 
     def _compiled(self):
         try:
-            key = self._key("values")
-            return cache.remembered(key, lambda: Loaded(cache.kept(key, self._machine)))
+            return cache.remembered(self._key("values"), lambda: (self._machine(), None), self._model._folder)
         except NoLoops as why:
             self._way.warn(why)
-            return code([*self._model._inputs, *self._more], self.formulas, 0)
+            return code([*self._model._inputs, *self._more], self.formulas, 0, self._model._folder)
 
     def _machine(self):
         if self._way.loops:
@@ -268,14 +265,10 @@ class TracedFunction(Function):
         """A function that makes the code of derivatives by `count` inputs, the first of which is at `first`, and their pattern. The loops are found now, so
         that the user hears at once if there are none. `dense`: by one input, with a value for every result."""
         key = self._key("slopes", first, count, list(always), dense)
-        if known := cache.recall(key):
+        if known := cache.recall(key, self._model._folder):
             return lambda: known, known.pattern
-        if found := cache.find(key):
-            return lambda: cache.remembered(key, lambda: Loaded(*found)), found[1]
-        begin = time.perf_counter()
         make, pattern = self._found_slopes(first, count, always, dense)
-        took = time.perf_counter() - begin
-        return lambda: cache.remembered(key, lambda: Loaded(*cache.kept(key, lambda: (make(), pattern), took))), pattern
+        return lambda: cache.remembered(key, lambda: (make(), pattern), self._model._folder), pattern
 
     def _found_slopes(self, first, count, always, dense):
         if self._way.loops:

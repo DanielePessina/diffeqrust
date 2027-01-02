@@ -1,16 +1,12 @@
-"""The tests compile everything themselves: no code from an earlier version, and nothing left behind.
-To test with saved code: DIFFEQRUST_CACHE=/tmp/saved pytest, twice.
+"""The tests compile everything themselves, so no test finds the code of another one.
 To test all models with loops, also the small ones: LOOPS=1 pytest. What goes the other way is written to the file that LOOPS_LOG names."""
 import os
 
 import pytest
 
-os.environ.setdefault("DIFFEQRUST_CACHE", "off")
-
 
 @pytest.fixture(autouse=True)
 def _nothing_in_memory():
-    """Nor does a test find the code of another one."""
     from diffeqrust import cache
     cache.recent.clear()
 

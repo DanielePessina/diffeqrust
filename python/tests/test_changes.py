@@ -28,7 +28,6 @@ def modules(monkeypatch):
     """How often LLVM was called."""
     calls, before = [], machine._compiled
     monkeypatch.setattr(machine, "_compiled", lambda *args, **more: (calls.append(len(args[0])), before(*args, **more))[1])
-    monkeypatch.setenv("DIFFEQRUST_CACHE", "off")
     cache.recent.clear()
     return calls
 

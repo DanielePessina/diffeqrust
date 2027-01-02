@@ -90,11 +90,26 @@ left, with open ends: 37.21579377543918
 
 ## Compile once
 
-Compiling a large model can take longer than solving it. The compiled model stays in memory and on disk, so the same model is ready at once the next time, also in a new session.
+Compiling a large model can take longer than solving it. The compiled code stays in memory, so the same model is ready at once if you make it again in the same session.
+
+To keep it for the next session too, name a folder:
+
+```python
+saved = Model(
+    lambda t, y, p: {"c": p.d * sparse_dot(A, y.c)},
+    start={"c": start},
+    parameters={"d": 50.0},
+    compilation_cache="compiled/diffusion",
+)
+```
+
+The package makes the folder, loads the code that is in it, and saves there what it has to compile. A changed model never gets old code. Several models can share a folder.
+
+A relative path starts at the folder in which you run Python. To keep the code next to your script, write `compilation_cache=Path(__file__).parent / "compiled"`, with `from pathlib import Path` at the top.
+
+Without `compilation_cache`, nothing is written to disk. To remove saved code, delete the folder. The code is for your processor, so another computer compiles its own. It is run as it is, so do not use a folder from someone you do not trust.
 
 A number in `rhs` is part of the model, and another number makes another model that is compiled again. Make each number that you want to change a parameter, since parameters can change without compiling.
-
-`diffeqrust.cache.clear()` deletes the saved models. With the environment variable `DIFFEQRUST_CACHE=off`, none are kept on disk.
 
 ## Which method
 

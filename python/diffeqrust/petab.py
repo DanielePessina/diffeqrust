@@ -5,6 +5,7 @@ raises an error that names it. The files for figures are not read.
 """
 import warnings
 from dataclasses import dataclass
+from os import PathLike
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -63,14 +64,14 @@ class Problem:
     measurements: list
 
 
-def read(path):
-    """The problem in the YAML file `path`."""
+def read(path: str | PathLike, *, compilation_cache: str | PathLike | None = None):
+    """The problem in the YAML file `path`. `compilation_cache`: a folder for the compiled code, as in `Model`."""
     files: Any = petab.Problem.from_yaml(str(path))
     if petab.lint_problem(files):
         raise ValueError(f"{path} is not a valid PEtab problem: the log of `petab` says why")
     sbml = files.model.sbml_model
     network = Network(sbml, [name for name in files.condition_df if name != "conditionName"])
-    model, own = _with_observables(files, network)
+    model, own = _with_observables(files, network, compilation_cache)
     _check(files, network)
     table = files.parameter_df
     estimated = table["estimate"].astype(int) == 1
@@ -113,7 +114,7 @@ def _experiments(files, network, conditions, fixed, unknown, measurements):
     return found
 
 
-def _with_observables(files, network):
+def _with_observables(files, network, compilation_cache):
     """The model with what is measured as `outputs`. And for each observable the parameters that the equations do not have.
     They have no usual value: each measurement says what they are."""
     formulas: dict[str, tuple[Any, Any]] = {name: (sympify_petab(row["observableFormula"]), sympify_petab(row["noiseFormula"])) for name, row in files.observable_df.iterrows()}
@@ -123,7 +124,7 @@ def _with_observables(files, network):
         values = network.values(t, y, p, {n for names in own.values() for n in names})
         return {name: {"value": translate(value, values), "noise": translate(noise, values)} for name, (value, noise) in formulas.items()}
 
-    return network.model(dict.fromkeys(sorted({n for names in own.values() for n in names}), np.nan), outputs), own
+    return network.model(dict.fromkeys(sorted({n for names in own.values() for n in names}), np.nan), outputs, compilation_cache), own
 
 
 def _measurements(files, own, conditions, fixed, unknown):
