@@ -44,7 +44,7 @@ def one_loop(monkeypatch):
 
 def is_written(function):
     """Written code has no tables."""
-    return len(function.code._kept[0].ints) == 1
+    return len(function.code.saved[0].ints) == 1
 
 
 def test_a_network_is_written_out_and_gives_the_same_numbers():
@@ -75,7 +75,7 @@ def test_long_formulas_keep_their_loops():
 
     m = Model(rhs, np.random.default_rng(3).uniform(1, 2, 400), {"speed": 2.0})
     assert not is_written(m.f.by_y)
-    assert len(m.f.by_y.code._kept[0].code) < 100_000  # Bytes. Written out, it has more for each entry of the matrix.
+    assert len(m.f.by_y.code.saved[0].code) < 100_000  # Bytes. Written out, it has more for each entry of the matrix.
 
 
 def test_terms_that_come_together_are_added_once():
