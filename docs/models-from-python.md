@@ -14,7 +14,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 | `c_model.py` | `Model.from_c`: a `Model` whose equations and derivatives are functions of a C file |
 | `plain.py` | `Model.from_function`: functions that are only called |
 | `events.py`, `solvers.py`, `solution.py` | `Event` and `add`; `BDF` and the others; `Solution` |
-| `cache.py` | compiled code in memory and on disk |
+| `cache.py` | compiled code in memory, and in the folder that the user names |
 | `shape.py` | how a dictionary of numbers and arrays becomes one long row, and back |
 | `steady.py` | starts at rest: the runs before the solves, and the derivatives through them |
 | `simulator.py` | plain tables for an optimiser |
@@ -52,13 +52,14 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 - A constant that changes at each call gives new code at each call, so make it a parameter. Beyond about 100 MB, what was not used for the longest time goes. Models that are in use keep their code.
 - Threads that make the same model at once compile it once.
 
-**Compiled models also stay on disk**, in `~/Library/Caches/diffeqrust`, on Linux in `~/.cache/diffeqrust` (`cache.py`). The same model in another session loads its code. What is left to do is running and differentiating the function.
+**With `compilation_cache`, the code is also in a folder** (`cache.py`). The same model in another session loads it from there, and only runs and differentiates the function. Without `compilation_cache`, nothing is read from disk or written to it.
 
 - Code is found by a hash of the formulas with all digits of their numbers, the option, the processor, our own files that make the code, and the versions of Python, SymEngine and llvmlite. So a changed model never gets old code.
 - Only what a solve calls is compiled. The Jacobian is, at the first solve with an implicit method, with sensitivities or with `record=True`. A start that is only numbers never is.
-- What compiles in less than 0.01 s is not saved. Beyond 1 GB, what was not used for the longest time goes.
-- `diffeqrust.cache.clear()` deletes all, also in memory. The variable `DIFFEQRUST_CACHE` names another folder, and `off` keeps nothing on disk.
-- The files are machine code that is run as it is. So a folder that belongs to another user is not read, and you should not copy files from others into it.
+- Each compiled function is a file, and nothing is ever deleted. Code that is in memory already is written too, so the folder has all that the model used.
+- A relative path is relative to the working directory at the time the model is made.
+- A missing folder is made. One that cannot be written to is an error, unless it has all the code that is needed. A damaged file is compiled again and replaced.
+- The files are machine code that is run as it is. So a folder that belongs to another user is an error, and you should not copy files from others into it.
 
 Parts can be ordinary functions, which do not know where they are used:
 
@@ -95,6 +96,14 @@ A **switch** is a comparison inside `np.where`. The formula may jump there, alth
 - A comparison that is exactly equal at the start does not say which side comes next. The solver sees the side in the first step, and makes that step again if the flag was wrong ([events.md](events.md)).
 - `max`, `min` and `abs` are continuous, so they make no stop.
 - `safe_where(condition, a, b)` is an `np.where` without a stop, for protecting a formula, as in `safe_where(y.x > 0, np.log(y.x), 0.0)`.
+
+### Tables
+
+`np.interp(x, points, values)` becomes the first value, plus the rise of each line times the part of it that lies below `x` (`compile/tables.py`). These are steps that the notes have anyway, so a long table is one loop, and its derivatives need no rule of their own.
+
+- **Read by `t`:** the points are known when a solve begins. They become an event of our own in its schedule, which changes nothing. The user does not see it in `r.event_times`.
+- **Read by another number,** such as a state or `t - p.lag`: each line is chosen with `np.where`, so there is a switch at each point.
+- **Read by an array,** or in `outputs`, outside an integral: no stops.
 
 ### States that follow from an equation
 
@@ -173,15 +182,16 @@ If two measurements in one experiment have different scales, that experiment is 
 `petab.read("fujita/problem.yaml")` returns the `model`, an `Experiment` for each condition, the unknown numbers with their bounds and published values, and the measurements as plain dictionaries. A condition can name an unknown of its own. `workflows/fit_petab.py` makes a misfit of these and of the priors, and fits it. What is not supported raises an error that names it.
 
 - **Steady starts.** Each pair of a `preequilibrationConditionId` and a `simulationConditionId` is an experiment with `start=steady(...)`.
-- **Species in the conditions.** A species `x` that the table of conditions sets starts with a parameter `initial_x`, which each `Experiment` gives.
+- **States in the conditions.** A species or another state `x` that the table of conditions sets starts with a parameter `initial_x`, which each `Experiment` gives. For an empty entry it starts as in the model.
 - **Amounts.** A state is what the name of the species means in the formulas of the file: a concentration, or an amount with `hasOnlySubstanceUnits`. A species that a rule gives is no state, and observables can read it. One that reactions do not change stays as it starts.
 - **Measurements at infinite time** are in the state at rest, and the experiment has [infinity](steady-starts.md#measure-at-rest) as its last time.
 - **Parameters worked out at the start.** With an `initialAssignment`, a parameter follows from others and from the start of the species, and then stays as it is. It is not in `model.parameters`.
+- **Rates and events of the file.** A parameter that a `rateRule` gives a rate, or that an event changes, is a state. An event happens where its trigger begins to hold. The trigger is one comparison, and the event has no delay.
 - **Functions of the file** are put in place of their names, by libSBML.
 - **Logarithms.** A measurement says in `transformation` whether its noise is that of a logarithm. Unknowns with the scale `log` are in `log10` too, as the base only changes the unit of the search. Priors on that scale are converted.
 - **Other columns.** A column that PEtab does not define gives a warning and is ignored.
 
-Of the 35 problems in the [benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab), 31 can be read and solved. Where the likelihood at the published parameters is known from AMICI's tests, ours agrees to 0.002 or better, except for Chen. That one and the others agree with the simulations in the collection, except Perelson, whose file belongs to other parameters, and Okuonghae, which has none. For Chen, minus the log-likelihood is 130,592 here, 130,669 from the simulations in the collection, and 115,700 in AMICI's tests (2 January 2027).
+All 35 problems in the [benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) can be read and solved. Where the likelihood at the published parameters is known from AMICI's tests, ours agrees to 0.002 or better, except for Chen. That one and the others agree with the simulations in the collection, except Perelson, whose file belongs to other parameters, and Okuonghae and Oliveira, which have none. Oliveira agrees with the same equations written by hand and solved by SciPy. For Chen, minus the log-likelihood is 130,592 here, 130,669 from the simulations in the collection, and 115,700 in AMICI's tests (2 January 2027).
 
 ### Inside JAX
 

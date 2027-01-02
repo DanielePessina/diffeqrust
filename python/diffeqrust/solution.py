@@ -1,18 +1,21 @@
 """What a solve returns."""
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from .shape import names_in
+from .shape import Arranged, Parts, names_in
+
+if TYPE_CHECKING:
+    from .past import Past
 
 
 class Sensitivities(NamedTuple):
     """How a solution changes with the parameters. `y` and `outputs` are arranged as those of the result. In place of each
     number or array they have the parameters asked for, arranged as in the model: `y.liver.drug.ke`. Its arrays have the
     axes of the result first, then those of the parameter."""
-    y: object
-    outputs: object = None
+    y: Arranged
+    outputs: Arranged = None
 
 
 class Gradient(NamedTuple):
@@ -22,9 +25,9 @@ class Gradient(NamedTuple):
     start       By each number of the first state. With `steady(...)`, by each parameter given there, arranged as in the model.
     schedule    By each number in the schedule of each event, with the same rows. For many solves, a list with one for each.
     """
-    parameters: object
-    start: object
-    schedule: object
+    parameters: Arranged
+    start: Arranged
+    schedule: Parts
 
 
 @dataclass
@@ -44,19 +47,19 @@ class Solution:
     `backward` and `forward` ask how the solution depends on what went in.
     """
     t: np.ndarray
-    y: object
-    outputs: object
+    y: Arranged
+    outputs: Arranged
     sensitivities: Sensitivities | None
-    event_times: dict
-    ok: object
-    error: object
-    stopped: object
-    t_end: object
-    y_end: object
+    event_times: Parts
+    ok: bool | np.ndarray
+    error: str | None | list[str | None]
+    stopped: bool | np.ndarray
+    t_end: float | np.ndarray
+    y_end: Arranged
     stats: dict
-    _past: object = field(repr=False, compare=False)
+    _past: "Past" = field(repr=False, compare=False)
 
-    def backward(self, y=None, outputs=None):
+    def backward(self, y: Arranged = None, outputs: Arranged = None) -> Gradient:
         """Goes back through the steps of a solve with `record=True`, and returns the `Gradient` of a number, such as a misfit.
 
         `y` and `outputs` have the derivatives of that number by each saved value, arranged as in this solution; what does not count
@@ -65,7 +68,7 @@ class Solution:
         """
         return self._past.backward(y, outputs)
 
-    def forward(self, parameters):
+    def forward(self, parameters: Arranged) -> Sensitivities:
         """How this solution changes if the parameters move with the given speeds: `r.forward({"ke": 1.0}).y.blood`. Those left out stay.
         Returns `y` and `outputs`, arranged as in this solution. This solves again, with one sensitivity."""
         return self._past.forward(parameters)
@@ -80,5 +83,5 @@ class Solution:
         columns = named(self.y, "y")
         for name, values in ({} if self.outputs is None else named(self.outputs, "outputs")).items():
             columns[f"outputs.{name}" if name in columns else name] = values
-        index = pd.MultiIndex.from_product([range(len(self.ok)), self.t], names=["solve", "t"]) if many else pd.Index(self.t, name="t")
+        index = pd.MultiIndex.from_product([range(np.size(self.ok)), self.t], names=["solve", "t"]) if many else pd.Index(self.t, name="t")
         return pd.DataFrame({name: values.ravel() for name, values in columns.items()}, index=index)

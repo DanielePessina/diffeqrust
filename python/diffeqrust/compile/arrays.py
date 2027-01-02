@@ -367,6 +367,11 @@ def _where(condition, *sides):
     return notes.values(notes.apply(N.WHERE, rows, *map(notes.rows, sides)))
 
 
+def _interp(*args, **more):
+    from .tables import interp
+    return interp(*args, **more)
+
+
 def _pad(a, width, mode="constant", constant_values=0, **more):
     if mode not in ("constant", "edge", "wrap", "reflect", "symmetric") or more:
         raise NoLoops(f"np.pad with mode={mode!r}")
@@ -391,7 +396,7 @@ def _trapezoid(y, x=None, dx=1.0, axis=-1):
 
 
 _FUNCTIONS = {np.sum: _sum, np.mean: _mean, np.einsum: _einsum, np.dot: _dot, np.vdot: _dot, np.inner: lambda a, b: _dot(a, np.transpose(b)), np.outer: _outer, np.convolve: _convolve,
-              np.cumsum: _cumsum, np.prod: _prod, np.diff: _diff, np.where: _where, np.pad: _pad, np.trace: lambda a: np.diagonal(a).sum(),
+              np.cumsum: _cumsum, np.prod: _prod, np.diff: _diff, np.where: _where, np.interp: _interp, np.pad: _pad, np.trace: lambda a: np.diagonal(a).sum(),
               np.ones_like: lambda a: _full_like(a, 1.0), np.full_like: _full_like, np.shape: lambda a: a.shape, np.ndim: lambda a: a.ndim, np.size: lambda a: a.size}
 if hasattr(np, "trapezoid"):  # From NumPy 2.
     _FUNCTIONS[np.trapezoid] = _trapezoid

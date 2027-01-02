@@ -5,7 +5,8 @@ raises an error that names it. The files for figures are not read.
 """
 import warnings
 from dataclasses import dataclass
-from typing import NamedTuple
+from os import PathLike
+from typing import Any, NamedTuple
 
 import numpy as np
 try:
@@ -44,7 +45,7 @@ class Problem:
     unknown       The names of the unknown numbers. `log10` are those that the problem has on a logarithmic scale.
     nominal, lower, upper  The published values of the unknown numbers and their bounds, not as logarithms.
     priors        For each unknown number a `Prior`, or None.
-    experiments   An `Experiment` for each condition: the times of its measurements, and the parameters that the tables give. A species `x` that a
+    experiments   An `Experiment` for each condition: the times of its measurements, and the parameters that the tables give. A species or another state `x` that a
                   condition sets begins with the parameter `initial_x`. Its `name` is that of
                   the condition. If the model first comes to rest in another condition, its `start` says so, and its name is "this after other".
     measurements  A dictionary for each: the name of its `observable`, `time`, `value`, the position of its `experiment`, its `transformation`, and
@@ -63,14 +64,14 @@ class Problem:
     measurements: list
 
 
-def read(path):
-    """The problem in the YAML file `path`."""
-    files = petab.Problem.from_yaml(str(path))
+def read(path: str | PathLike, *, compilation_cache: str | PathLike | None = None):
+    """The problem in the YAML file `path`. `compilation_cache`: a folder for the compiled code, as in `Model`."""
+    files: Any = petab.Problem.from_yaml(str(path))
     if petab.lint_problem(files):
         raise ValueError(f"{path} is not a valid PEtab problem: the log of `petab` says why")
     sbml = files.model.sbml_model
-    network = Network(sbml, [s.getId() for s in sbml.getListOfSpecies() if s.getId() in files.condition_df])
-    model, own = _with_observables(files, network)
+    network = Network(sbml, [name for name in files.condition_df if name != "conditionName"])
+    model, own = _with_observables(files, network, compilation_cache)
     _check(files, network)
     table = files.parameter_df
     estimated = table["estimate"].astype(int) == 1
@@ -102,8 +103,9 @@ def _conditions(files):
 def _experiments(files, network, conditions, fixed, unknown, measurements):
     """One for each condition. The table of conditions comes before that of the parameters, and can name an unknown."""
     table, everywhere = files.condition_df, {n: v for n, v in fixed.items() if n in network.parameters}
-    column = lambda name: start_parameter(name) if name in network.species else name
-    given = lambda condition: {column(n): _number(table.loc[condition, n], fixed, unknown) for n in table if column(n) in network.parameters}
+    column = lambda name: start_parameter(name) if name in network.states else name
+    given = lambda condition: {column(n): _number(table.loc[condition, n], fixed, unknown) for n in table
+                               if column(n) in network.parameters and not _empty(table.loc[condition, n])}
     found = []
     for k, (before, name) in enumerate(conditions):
         start = None if before is None else steady(given(before))
@@ -112,17 +114,17 @@ def _experiments(files, network, conditions, fixed, unknown, measurements):
     return found
 
 
-def _with_observables(files, network):
+def _with_observables(files, network, compilation_cache):
     """The model with what is measured as `outputs`. And for each observable the parameters that the equations do not have.
     They have no usual value: each measurement says what they are."""
-    formulas = {name: (sympify_petab(row["observableFormula"]), sympify_petab(row["noiseFormula"])) for name, row in files.observable_df.iterrows()}
+    formulas: dict[str, tuple[Any, Any]] = {name: (sympify_petab(row["observableFormula"]), sympify_petab(row["noiseFormula"])) for name, row in files.observable_df.iterrows()}
     own = {name: sorted({s.name for f in both for s in f.free_symbols} - network.names - {"time"}) for name, both in formulas.items()}
 
     def outputs(t, y, p):
         values = network.values(t, y, p, {n for names in own.values() for n in names})
         return {name: {"value": translate(value, values), "noise": translate(noise, values)} for name, (value, noise) in formulas.items()}
 
-    return network.model(dict.fromkeys(sorted({n for names in own.values() for n in names}), np.nan), outputs), own
+    return network.model(dict.fromkeys(sorted({n for names in own.values() for n in names}), np.nan), outputs, compilation_cache), own
 
 
 def _measurements(files, own, conditions, fixed, unknown):
@@ -189,12 +191,12 @@ def _check_conditions(files, network):
     for name in files.condition_df:
         if name == "conditionName":
             continue
-        if name not in network.parameters and name not in network.species:
-            _refuse(f"{name!r} in the table of conditions, which is no parameter or species of the model,")
-        if name in network.species and any(before is not None for before, _ in _conditions(files)):
-            _refuse(f"the species {name!r} in the table of conditions, in a problem that begins at rest,")
+        if name not in network.parameters and name not in network.states:
+            _refuse(f"{name!r} in the table of conditions, which is no parameter or state of the model,")
+        if name in network.states and any(before is not None for before, _ in _conditions(files)):
+            _refuse(f"the start of {name!r} in the table of conditions, in a problem that begins at rest,")
         if name in estimated:
             _refuse(f"{name!r}, which is unknown and also in the table of conditions,")
         for v in files.condition_df[name]:
-            if _empty(v):
+            if _empty(v) and name not in network.states:  # A state then starts as the model says.
                 _refuse(f"an empty entry for {name!r} in the table of conditions")

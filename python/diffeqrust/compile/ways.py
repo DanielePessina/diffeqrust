@@ -23,7 +23,7 @@ COMPILE = ("auto", "quick", "optimized")
 SMALL = 2000     # Up to here a formula for each value is ready in about 0.3 s, and as fast as loops or faster. Measured with models of 3 to 1,000 states.
 ALIKE = 8        # A loop has to have as many passes on average, or there is little that is equal.
 FEW = 50         # If a condition reads more states than this, the solver is not told what they read: there is little to gain.
-# The levels of `Code`, for `f` and for all other functions. `f` is called most, and careful code makes it up to a third faster. The Jacobian takes most
+# The levels of `code`, for `f` and for all other functions. `f` is called most, and careful code makes it up to a third faster. The Jacobian takes most
 # of the time to compile, and a solve is hardly faster if that is done with care. The others are small and rarely called.
 QUICK, SOON, OPTIMIZED = (0, 0), (1, 0), (2, 2)
 MANY_STATES = 200  # From here on, the user is told if there are no loops.
@@ -88,6 +88,8 @@ class BySymbols:
     def switches(self):
         self._switches = Switches(self._own["t"] + self._own["y"])
         return self._switches
+
+    tables = property(lambda self: self._switches.tables)
 
     def found_switches(self, equations):
         flags = self._switches.flags
@@ -163,6 +165,7 @@ class ByNotes:
     def __init__(self, notes_lines=False):
         self.notes, self.levels = Recorder(notes_lines), QUICK  # For what cannot be done with loops.
         self._count, self._traces = {}, {}
+        self.tables = []  # As in `Switches`.
         self.again = None  # Reads the model once more, with the line of each step.
         self.loops = True  # False: few formulas are equal, so each step is written once.
 
@@ -174,6 +177,16 @@ class ByNotes:
 
     def switches(self):
         return self
+
+    def add_table(self, x, points):
+        """As that of `Switches`."""
+        if not isinstance(x, Value) or x.rows != self.notes.inputs(N.TIME, 1)[0]:
+            return False
+        rows = np.asarray(self.notes.rows(points))
+        if _moving(self.notes)[rows].any():
+            return False
+        self.tables.append(rows.tolist())
+        return True
 
     def constraints(self, values):
         """Which of these values are a constraint, and the values with what has to be zero in place of each constraint."""

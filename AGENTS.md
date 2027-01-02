@@ -35,6 +35,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 uvx ruff check --config python/pyproject.toml python workflows
 ./build.sh && cd python && uv run --group dev pytest -q tests ../workflows     # Python loads the built file, not the source
+cd .. && uvx pyright -p python --pythonpath python/.venv/bin/python     # After the tests, as they install what it reads
 ```
 
 ## Documentation

@@ -148,14 +148,15 @@ How to use them: [Derivatives](derivatives.md).
 |---|---|
 | `constraint(a, b)` | in place of a rate, for a state that follows from an equation. `a` equals `b` at all times; it is not a limit such as `a >= b`: [Constraints](constraints.md) |
 | `np.where(condition, a, b)` | a choice, where the solver stops: [Rates that switch](discontinuities.md#rates-that-switch) |
+| `np.interp(t, hours, measured)` | a table of measured values: [Rates from measured values](discontinuities.md#rates-from-measured-values) |
 | `safe_where(condition, a, b)` | a choice that protects a formula, where it does not stop |
 | `sparse_dot(A, y.c)` | `A @ y.c` for a sparse matrix of SciPy: [Large models](large-models.md#write-whole-arrays) |
 | `Model(..., compile="quick")` | one formula for each state in place of [loops](loops.md), compiled quickly. With `"optimized"`, compiled for longer. Keep the default unless you have timed your model |
-| `diffeqrust.cache.clear()` | deletes the compiled models on disk: [Compile once](large-models.md#compile-once) |
+| `Model(..., compilation_cache="compiled")` | keeps the compiled code in this folder for the next session: [Compile once](large-models.md#compile-once). `Model.from_c` and `petab.read` have it too |
 
 ## Models from other code
 
-**Functions that cannot be traced,** such as a table or compiled code. Each evaluation is then a call to Python, and there are no derivatives:
+**Functions that cannot be traced,** such as compiled code. Each evaluation is then a call to Python, and there are no derivatives:
 
 ```python
 def f(t, y):
@@ -188,7 +189,7 @@ in_c = Model.from_c(
 ```
 
 - `y` and `p` have the numbers in the order of `start` and `parameters`. The rest is as in every model: events, outputs, `solve_many`.
-- It is compiled at the first use, with `clang` or `cc`, and then saved. `CC` in the environment names another compiler, also with options: `CC="gcc -ffast-math"`. Functions such as `exp` and `sqrt` do not set `errno`.
+- It is compiled each time the model is made, with `clang` or `cc`. With `compilation_cache="compiled"`, it is saved in that folder and compiled once. `CC` in the environment names another compiler, also with options: `CC="gcc -ffast-math"`. Functions such as `exp` and `sqrt` do not set `errno`.
 - The file can also have `jacobian`, `param_jac` and `by_time`, of the same form. They write df/dy, df/dp and df/dt, matrices column after column. Without `jacobian` the solver takes differences. Gradients need the first two, and a method other than the Rosenbrock ones, such as `BDF`.
 - For a large model, `pattern` is a sparse matrix that says which entries `jacobian` writes, and `parameter_pattern` does the same for `param_jac`.
 - `constraints=["free"]` names states without a rate. What `rhs` writes for them has to be zero.

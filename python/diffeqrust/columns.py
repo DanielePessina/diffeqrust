@@ -43,7 +43,7 @@ class Columns:
 
     def speeds_at_rest(self, m, named):
         """How fast each of the `m` parameters moves in a run to rest, along every column but those of a schedule: solves x columns x parameters. Those that are `named`
-        for the run only move with a column of their own; see `steady.Rest`."""
+        for the run only move with a column of their own; see `task.Rest`."""
         _, _, weights = self.arrays
         speeds = np.zeros((len(named), self._first_state + len(self.states), m))
         for parameter, entries in self._used.items():

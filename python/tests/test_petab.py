@@ -122,6 +122,67 @@ def test_a_parameter_worked_out_at_the_start():
     np.testing.assert_allclose([r.y["x"][-1], r.sensitivities.y["x"]["k"][-1]], [1 + 5 * 9 / 2, 5 * 2 / 2], rtol=1e-10)
 
 
+def event(trigger, changes, more=""):
+    """An event of SBML. `changes` has pairs of a name and a formula."""
+    new = "".join(f'<eventAssignment variable="{name}">{MATH}{formula}</math></eventAssignment>' for name, formula in changes)
+    return f"<listOfEvents><event id=\"e\"><trigger>{MATH}{trigger}</math></trigger>{more}<listOfEventAssignments>{new}</listOfEventAssignments></event></listOfEvents>"
+
+
+LATE = f"<apply><geq/>{TIME}<ci>stop</ci></apply>"
+
+
+def test_an_event_changes_a_species_and_a_parameter():
+    # Until 2.3, x grows by 3 / 2. Then it is halved and r, which was 0, becomes its old value: the rate is then r.
+    old = 1 + 3 * 2.3 / 2
+    after = event(LATE, [("x", "<apply><divide/><ci>x</ci><cn>2</cn></apply>"), ("r", "<ci>x</ci>")])
+    rate = f"<piecewise><piece><ci>k</ci><apply><lt/>{TIME}<ci>stop</ci></apply></piece><otherwise><ci>r</ci></otherwise></piecewise>"
+    r = network(rate=rate, after=after).model().solve([0, 2, 5])
+    np.testing.assert_allclose(r.y["x"], [1, 4, old / 2 + old * 2.7 / 2], rtol=1e-6)
+    np.testing.assert_allclose(r.y["r"], [0, 0, old], rtol=1e-6)
+    np.testing.assert_allclose(r.event_times["e"], [2.3], rtol=1e-12)
+
+
+def test_an_event_where_a_state_falls_below_a_limit():
+    # It happens once for each time that the comparison begins to hold, and not at the start, where it holds already.
+    after = event("<apply><lt/><ci>x</ci><cn>2</cn></apply>", [("x", "<cn>4</cn>")])
+    r = network(rate="<apply><minus/><ci>k</ci></apply>", species='initialConcentration="1"', after=after).model().solve([0, 1])
+    assert r.event_times["e"].size == 0
+    r = network(rate="<apply><minus/><ci>k</ci></apply>", species='initialConcentration="3"', after=after).model().solve([0, 3])
+    np.testing.assert_allclose(r.event_times["e"], [2 / 3, 2 / 3 + 4 / 3], rtol=1e-6)
+
+
+def test_the_rate_of_a_parameter():
+    rule = f'<listOfRules><rateRule variable="r">{MATH}<apply><minus/><ci>x</ci></apply></math></rateRule></listOfRules>'
+    model = network(rate="<cn>0</cn>", rules=rule).model()
+    r = model.solve([0, 5])
+    assert "r" not in model.parameters
+    np.testing.assert_allclose(r.y["r"], [0, -5], rtol=1e-8)
+
+
+@pytest.mark.parametrize("after, message", [
+    (event(LATE, [("x", "<cn>0</cn>")], more=f"<delay>{MATH}<cn>1</cn></math></delay>"), "delay"),
+    (event(f"<apply><and/>{LATE}<apply><lt/><ci>x</ci><cn>1</cn></apply></apply>", [("x", "<cn>0</cn>")]), "a trigger that is not one comparison"),
+])
+def test_events_that_are_not_supported(after, message):
+    with pytest.raises(NotImplementedError, match=message):
+        network(after=after)
+
+
+def test_a_condition_gives_a_parameter_that_the_file_works_out():
+    # And an empty entry for a state leaves its start to the model.
+    p = read(FILES / "liu" / "problem.yaml")
+    assert p.model.parameters["u_2"] and [e.parameters["u_2"] for e in p.experiments] == [1e9, 0.0]
+    assert [p.model.solve([0.0, 1.0], e.parameters).y["V"][0] for e in p.experiments] == [1e9, 0.0]
+
+
+def test_an_empty_entry_for_a_state(changed):
+    first = (FILES / "armistead" / "conditions.tsv").read_text()
+    assert "0.988" in first
+    p = read(changed("armistead", "conditions.tsv", "0.988", ""))
+    assert "initial_Cer" not in p.experiments[0].parameters and "initial_Cer" in p.experiments[1].parameters
+    assert np.isfinite(p.model.parameters["initial_Cer"])
+
+
 def test_a_species_that_reactions_do_not_change():
     r = network(species='initialConcentration="1" boundaryCondition="true"').model().solve([0, 5])
     assert r.y["x"].tolist() == [1.0, 1.0]
@@ -148,10 +209,8 @@ def test_and_or_in_a_piecewise():
 
 def test_what_is_not_supported_is_named():
     rule = lambda kind, attribute="": f"<listOfRules><{kind} {attribute}>{MATH}<cn>1</cn></math></{kind}></listOfRules>"
-    event = f"<listOfEvents><event><trigger>{MATH}<apply><gt/>{TIME}<cn>1</cn></apply></math></trigger><listOfEventAssignments><eventAssignment variable=\"r\">{MATH}<cn>1</cn></math></eventAssignment></listOfEventAssignments></event></listOfEvents>"
     for change, message in [
-        (dict(after=event), "event"),
-        (dict(rules=rule("rateRule", 'variable="r"')), "rateRule"),
+        (dict(rules=rule("algebraicRule")), "algebraicRule"),
         (dict(species=''), "without an initial value.*'x'"),
         (dict(rate="<apply><arcsinh/><ci>k</ci></apply>"), "asinh"),
         (dict(rate=f"<piecewise><piece><ci>k</ci><apply><leq/>{TIME}<ci>stop</ci></apply></piece></piecewise>"), "without `otherwise`"),
@@ -198,7 +257,7 @@ def test_species_that_a_condition_sets(changed):
     assert r.y["Cer"][0] == 0.822 and r.y["S1P"][0] == 2.07
     # Cells at rest before would keep what the run to rest gave, or begin again: the reader does not know that yet.
     path = changed("brannmark", "conditions.tsv", "insulin_time_2", "IR")
-    with pytest.raises(NotImplementedError, match="the species 'IR'.*begins at rest"):
+    with pytest.raises(NotImplementedError, match="the start of 'IR'.*begins at rest"):
         read(path)
 
 
@@ -243,3 +302,8 @@ def test_what_the_tables_have_too_much_is_named(changed):
     ]:
         with pytest.raises(NotImplementedError, match=message):
             read(changed(*change))
+
+
+def test_the_code_is_saved_in_a_folder(tmp_path):
+    read(FILES / "boehm" / "problem.yaml", compilation_cache=tmp_path).model.f.code
+    assert list(tmp_path.iterdir())

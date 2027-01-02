@@ -5,10 +5,14 @@ The solver sees one long row of numbers. The user sees what `start` or `paramete
 """
 import re
 import sys
+from typing import Any
 
 import numpy as np
 
 from .compile.symbols import Named
+
+# `Parts`, an array or a number: only the model knows which, so a type checker cannot know more.
+Arranged = Any
 
 
 class Parts(dict):
@@ -46,7 +50,9 @@ class Shape:
     """The arrangement of `example`, a dictionary, an array or a number. `what` it is, such as "state" or "parameter", is for messages."""
 
     def __init__(self, example, what="state"):
-        self.what, self.parts, self.shape = what, None, None
+        self.what = what
+        self.parts: dict[str, Shape] | None = None
+        self.shape: tuple[int, ...] | None = None  # That of an array or a number. Dictionaries have `parts` instead.
         if not isinstance(example, dict):
             if np.asarray(example).dtype.kind in "US" or example is None:
                 raise TypeError(f"each {what} needs a value, such as {{'x': 1.0}}, and not only a name")
@@ -66,7 +72,7 @@ class Shape:
     def names(self, path=""):
         """A name for each number, such as `liver.bins[3]`."""
         if self.parts is None:
-            return [path + (f"[{', '.join(map(str, i))}]" if i else "") for i in np.ndindex(self.shape)]
+            return [path + (f"[{', '.join(map(str, i))}]" if i else "") for i in np.ndindex(self.shape or ())]
         return [name for key, part in self.parts.items() for name in part.names(full(path, key))]
 
     def each(self, make, start=0):
@@ -133,7 +139,7 @@ class Shape:
         if given is None:
             return usual.copy()
         if isinstance(given, dict) and self.parts is not None:
-            return self._parts_over(given, usual, path)
+            return self._parts_over(self.parts, given, usual, path)
         where = path or f"the {self.what}"
         if isinstance(given, dict):
             raise ValueError(f"{where} is {self._text()}, not a dictionary")
@@ -146,20 +152,20 @@ class Shape:
                              f"{where} is {self._text()}, and got an array of shape {values.shape}")
         return values.reshape(len(values) if values.ndim > len(shape) else 1, self.size)
 
-    def _parts_over(self, given, usual, path):
+    def _parts_over(self, parts, given, usual, path):
         """`over` for a dictionary. The work grows with what is given, and not with the size of the model."""
         if self._flat and all(isinstance(v, (float, int)) for v in given.values()):  # The usual cases, with a shorter way: all names, or some.
-            if given.keys() == self.parts.keys():
-                return np.array([[given[name] for name in self.parts]], np.float64)
-            if given.keys() <= self.parts.keys():
+            if given.keys() == parts.keys():
+                return np.array([[given[name] for name in parts]], np.float64)
+            if given.keys() <= parts.keys():
                 out = usual.copy()
                 out[0, [self._at[name] for name in given]] = np.array(list(given.values()), np.float64)
                 return out
-        if unknown := [n for n in given if n not in self.parts]:
+        if unknown := [n for n in given if n not in parts]:
             raise ValueError(f"the model has no {self.what} {', '.join(repr(f'{path}.{n}' if path else n) for n in unknown[:10])}")
         places = {name: self._place(name) for name in given}
         # In the order of the model, so that of several mistakes the same one is reported, however the dictionary is written.
-        found = [(at, self.parts[name].over(given[name], usual[:, at], full(path, name)))
+        found = [(at, parts[name].over(given[name], usual[:, at], full(path, name)))
                  for name, at in sorted(places.items(), key=lambda item: item[1].start)]
         count = {len(rows) for _, rows in found} - {1} or {1}
         if len(count) > 1:
@@ -189,7 +195,7 @@ class Shape:
 
     def named(self, given):
         """For each number, whether `given` has it."""
-        if not isinstance(given, dict):
+        if self.parts is None or not isinstance(given, dict):
             return np.full(self.size, given is not None)
         found = np.zeros(self.size, bool)
         for name in given.keys() & self.parts.keys():
