@@ -17,7 +17,7 @@ use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed
 use crate::problem::{OdeProblem, SparsityPattern};
 use crate::solve::{attempt, error_norm};
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{StepSizeController, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::size::{StepClock, StepSizeController, fit_step, initial_step, next_goal};
 use crate::stepping::start::ready;
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up};
@@ -212,6 +212,7 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
     let mut control = StepSizeController::new(M::embedded_order());
     // Where the solve stands: time and step size.
     let mut t = t0;
+    let mut clock = StepClock::new(t0);
     let mut h = 0.0f64;
     let mut restart = true;
     // Why the last attempt failed.
@@ -283,7 +284,7 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
         // Do not step past the goal, and avoid a tiny last step.
         let (step, last) = fit_step(h, left);
         // Give up if the step is lost in the rounding of t.
-        if !last && step <= least_step(t) {
+        if !last && step <= clock.least_step() {
             r.status = trouble;
             break;
         }
@@ -296,11 +297,12 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
         if !all_finite(&cache.y_new[..n]) {
             err = f64::NAN;
         }
-        let t_new = if last { goal } else { t + signed };
+        let t_new = if last { goal } else { clock.after(signed) };
         // Where a state inside the step is needed, that has to be good enough too.
         let now = Step {
             t0: t,
             t1: t_new,
+            h: signed,
             y_new: &cache.y_new,
             inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
         };
@@ -341,6 +343,7 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
         let now = Step {
             t0: t,
             t1: t_new,
+            h: signed,
             y_new: &cache.y_new,
             inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
         };
@@ -351,6 +354,7 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        clock.advance(signed, t, restart);
         step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         // Is the model stiff here? After an event, look again later. If not even as many steps are left as were made, a change is not worth its start: staying
         // can at most double the steps.

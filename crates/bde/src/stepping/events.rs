@@ -26,6 +26,9 @@ pub(crate) const NONE: EventBracket = EventBracket { a: f64::INFINITY, b: f64::I
 /// Event functions are looked at where this many equal parts of a step begin and end.
 pub(crate) const PARTS: usize = 4;
 
+/// Events are found at least this well, as a part of the step: in a step that is shorter than the rounding of the time, the state still changes.
+const SMALL: f64 = 1e-6;
+
 /// Where to look first for the side of zero that an event function goes to, if it starts at zero.
 pub(crate) const JUST: f64 = 0.01;
 
@@ -172,7 +175,7 @@ impl EventTracker {
     /// lies within rounding of the first event counts as the same instant.
     pub(crate) fn first_events<P: OdeProblem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>) -> f64 {
         // The precision that rounding allows, and what counts as the same instant.
-        let small = 4.0 * f64::EPSILON * (step.t0.abs().max(step.t1.abs()) / step.length()).max(1.0);
+        let small = (4.0 * f64::EPSILON * (step.t0.abs().max(step.t1.abs()) / step.length()).max(1.0)).min(SMALL);
         let same = 8.0 * small;
         // Pin down the first event.
         let mut events = (0..self.found.len()).filter(|&i| self.found[i].a <= 1.0);

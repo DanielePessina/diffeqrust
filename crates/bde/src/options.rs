@@ -13,7 +13,7 @@ pub enum Status {
     /// `max_steps` attempts were used before reaching `t1`.
     MaxSteps = 2,
     /// Even the shortest step that still moves `t` had too large an error, though all its numbers were finite. The solution may go to
-    /// infinity or jump here, or the tolerance is too tight. See `least_step`.
+    /// infinity or jump here, or the tolerance is too tight. See `StepClock`.
     StepTooSmall = 3,
     /// The state or derivative stopped being finite and a smaller step did not help.
     NonFinite = 4,

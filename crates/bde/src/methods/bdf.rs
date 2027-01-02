@@ -13,7 +13,7 @@ use crate::methods::rosenbrock::SolverCache;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
 use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{initial_step, least_step, next_goal};
+use crate::stepping::size::{StepClock, initial_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
@@ -321,6 +321,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
 
     // Where the solve stands: time, step size, order, steps of equal size, failures.
     let mut t = t0;
+    let mut clock = StepClock::new(t0);
     let mut h = 0.0f64;
     let mut k = 1;
     let mut equal = 0;
@@ -370,7 +371,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                     r.status = Status::Inconsistent;
                     break;
                 }
-                h = first_size(&cache.time_derivative, &y[..n], t, left, step_atol.options_for_first_size(asked));
+                h = first_size(&cache.time_derivative, &y[..n], left, step_atol.options_for_first_size(asked));
             }
             if wanted && track.spoiled(&mut save.tape, t) {
                 r.status = Status::NoDerivative;
@@ -443,12 +444,12 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         }
         let last = h >= left * (1.0 - 1e-9);
         // Give up if the step is lost in the rounding of t.
-        if !last && h <= least_step(t) {
+        if !last && h <= clock.least_step() {
             r.status = trouble;
             break;
         }
         // Where the step ends, and the factor `c` of the formula.
-        let t_new = if last { goal } else { t + dir * h };
+        let t_new = if last { goal } else { clock.after(dir * h) };
         let c = dir * h / alpha(k);
 
         // Prediction, and the part of the formula that does not change.
@@ -602,6 +603,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
             let now = Step {
                 t0: t,
                 t1: t_new,
+                h: dir * h,
                 y_new: &cache.y_new,
                 inside: |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &cache.k, &corr, &cache.zero, out),
             };
@@ -689,7 +691,13 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         ceiling.wait = ceiling.wait.saturating_sub(1);
         for_size!(all, advance::<>(&mut cache.k, &corr, k));
         // Save states, and find the first event in the step, if there is one.
-        let now = Step { t0: t, t1: t_new, y_new: &cache.y_new, inside: |x: f64, out: &mut [f64]| look_back(x - 1.0, &cache.k, k, &cache.zero, out) };
+        let now = Step {
+            t0: t,
+            t1: t_new,
+            h: dir * h,
+            y_new: &cache.y_new,
+            inside: |x: f64, out: &mut [f64]| look_back(x - 1.0, &cache.k, k, &cache.zero, out),
+        };
         let (after, at) = track.go_on(p, save, &now);
         copy(y, track.state(&cache.y_new));
         t = at;
@@ -697,6 +705,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        clock.advance(dir * h, t, restart);
         step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         if restart {
             continue;
