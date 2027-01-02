@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: rules for species, and functions in SBML
+
+Four more problems of the benchmark collection can be read, which makes 28 of 35.
+
+| Decision | Why |
+|---|---|
+| libSBML puts the functions of a file in place of their names | it is one call, and our reader needs to know nothing about them |
+| A species that a rule gives is no state, so it is not in `r.y`. Observables can read it | it follows from the others. As a state it would need a constraint, and then only implicit methods could solve the model |
+| A species that reactions do not change is a state with the rate 0 | a condition can then set its start like that of any other |
+
 ## 2 January 2027: amounts and species in PEtab and SBML
 
 Six more problems of the benchmark collection can be read, which makes 24 of 35.

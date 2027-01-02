@@ -16,7 +16,7 @@ TIGHT = BDF(rtol=1e-9, atol=1e-12)  # Some concentrations of Fujita are far belo
 # Minus the log-likelihood at the published parameters, from the tests of AMICI (tests/benchmark_models/benchmark_models.yaml).
 # Borghans has the logarithms of its measurements, and the cells of Brannmark come to rest before each experiment.
 PUBLISHED = {"boehm": 138.22199693517703, "fujita": -53.08377736998929, "borghans": -83.3237191357272, "brannmark": 141.889113770537,
-             "elowitz": -63.20279991419332}
+             "elowitz": -63.20279991419332, "zheng": -278.33353271001477}
 
 
 @pytest.fixture(scope="module")

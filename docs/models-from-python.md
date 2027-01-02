@@ -174,11 +174,12 @@ If two measurements in one experiment have different scales, that experiment is 
 
 - **Steady starts.** Each pair of a `preequilibrationConditionId` and a `simulationConditionId` is an experiment with `start=steady(...)`.
 - **Species in the conditions.** A species `x` that the table of conditions sets starts with a parameter `initial_x`, which each `Experiment` gives.
-- **Amounts.** A state is what the name of the species means in the formulas of the file: a concentration, or an amount with `hasOnlySubstanceUnits`.
+- **Amounts.** A state is what the name of the species means in the formulas of the file: a concentration, or an amount with `hasOnlySubstanceUnits`. A species that a rule gives is no state, and observables can read it. One that reactions do not change stays as it starts.
+- **Functions of the file** are put in place of their names, by libSBML.
 - **Logarithms.** A measurement says in `transformation` whether its noise is that of a logarithm. Unknowns with the scale `log` are in `log10` too, as the base only changes the unit of the search. Priors on that scale are converted.
 - **Other columns.** A column that PEtab does not define gives a warning and is ignored.
 
-Of the 35 problems in the [benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab), 24 can be read and solved. Where the likelihood at the published parameters is known from AMICI's tests, ours agrees to 0.002 or better, except for Chen. That one and the others agree with the simulations in the collection, except Perelson, whose file belongs to other parameters. For Chen, minus the log-likelihood is 130,592 here, 130,669 from the simulations in the collection, and 115,700 in AMICI's tests (2 January 2027).
+Of the 35 problems in the [benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab), 28 can be read and solved. Where the likelihood at the published parameters is known from AMICI's tests, ours agrees to 0.002 or better, except for Chen. That one and the others agree with the simulations in the collection, except Perelson, whose file belongs to other parameters, and Okuonghae, which has none. For Chen, minus the log-likelihood is 130,592 here, 130,669 from the simulations in the collection, and 115,700 in AMICI's tests (2 January 2027).
 
 ### Inside JAX
 
