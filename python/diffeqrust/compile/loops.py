@@ -344,15 +344,15 @@ def values(t, written=False):
     return loops
 
 
-def written_size(t):
-    """How many steps the results have if each is written out as one formula."""
+def written_sizes(t):
+    """How many steps each result has if it is written out as one formula."""
     size = np.append(np.ones(len(t.op)), 0)
     for rows in t.levels[1:]:
         sums, rest = rows[t.op[rows] == N.SUM], rows[t.op[rows] != N.SUM]
         size[rest] = 1 + size[t.a[rest]] + size[t.b[rest]] + size[t.c[rest]]
         terms, which = t.terms_of(sums)
         size[sums] = 1 + np.bincount(which, size[terms], len(sums))
-    return float(size[t.out].sum())
+    return size[t.out]
 
 
 def _long(t, always=False):
