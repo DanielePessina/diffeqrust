@@ -82,6 +82,15 @@ def _runs(columns):
     return usual, np.append(0, np.flatnonzero((steps != usual[:, None]).any(axis=0)) + 1)
 
 
+def _usual_offsets(offsets, lengths):
+    """The offsets that most passes have, and which runs have them: in a grid, those away from its edges. Y. Tang et al., The Pochoir stencil compiler,
+    SPAA 2011, 10.1145/1989493.1989508, also make one loop for the inside and another one for the edges."""
+    some = slice(None, None, len(lengths) // 1000 + 1)
+    kinds, which = np.unique(offsets[:, some], axis=1, return_inverse=True)
+    usual = kinds[:, np.bincount(which.ravel(), lengths[some]).argmax()]
+    return usual, (offsets == usual[:, None]).all(axis=0)
+
+
 class _For:
     """`with _For(b, n) as i:` is `for i in range(n)`, for n > 0."""
 
@@ -164,13 +173,19 @@ class _Writer:
                 return
             steps, starts = _runs(all)
         b.lanes = self._lanes if count >= arithmetic.LONG * len(starts) and abs(steps).max() <= arithmetic.NEAR else None
-        if len(starts) == 1:  # Every place is `first + step * i`: no table.
-            with _For(b, I64(count)) as i:
-                self._pass(loop, [self._line(I64(int(c[0])), step, i) for c, step in zip(all, steps)])
+        lengths = np.diff(starts, append=count)
+        offsets, inside = _usual_offsets(all[:, starts] - steps[:, None] * starts, lengths)
+        # Most places are `offset + step * i`, with the same offsets: no table for them.
+        if len(starts) == 1 or 2 * lengths[inside].sum() >= max(count, 8 * inside.sum()):
+            self._inner(loop, offsets, steps, starts[inside], lengths[inside])
+            rest = np.repeat(~inside, lengths)
+            if rest.any():
+                self.loop(loop, *np.split(all[:, rest], [len(targets)]))
         elif count >= 4 * len(starts):  # The same in each run, with a table of where the runs start.
-            lengths, firsts = self._table(np.diff(starts, append=count)), [self._table(c[starts]) for c in all]
+            lengths, tables = self._table(lengths), {}
+            firsts = [self._shared(c[starts], tables) for c in all]
             with _For(b, I64(len(starts))) as r:
-                begin = [self._int(first, r) for first in firsts]
+                begin = [first(r) for first in firsts]
                 with _For(b, self._int(lengths, r)) as i:
                     self._pass(loop, [self._line(first, step, i) for first, step in zip(begin, steps)])
         elif loop.add and len(targets) == 1:
@@ -179,6 +194,16 @@ class _Writer:
             places = self._places(loop, all)
             with _For(b, I64(count)) as i:
                 self._pass(loop, [place(i) for place in places])
+
+    def _inner(self, loop, offsets, steps, starts, lengths):
+        """Runs that differ only in the number of their first pass. LLVM sees how far apart the places of a pass are, and can read neighbours together."""
+        b, one = self.b, len(starts) == 1
+        tables = None if one else (self._table(starts), self._table(lengths))
+        with _For(b, I64(len(starts))) as r:
+            start, length = (I64(int(starts[0])), I64(int(lengths[0]))) if one else (self._int(table, r) for table in tables)
+            with _For(b, length) as i:
+                k = b.add(start, i)
+                self._pass(loop, [self._line(I64(int(offset)), step, k) for offset, step in zip(offsets, steps)])
 
     def _neighbours(self, loop, begin, steps, blocks, lengths, moves):
         """Blocks of sums that are added up together, see neighbours.py. `begin`: what the first pass of each sum reads."""
@@ -219,22 +244,34 @@ class _Writer:
         self._used += len(values)
         return self._used - len(values)
 
-    def _int(self, first, i):
+    def _int(self, first, i, more=0):
         b = self.b
-        return b.sext(b.load(b.gep(self.arrays["ints"], [b.add(I64(first), i)])), I64)
+        return b.add(b.sext(b.load(b.gep(self.arrays["ints"], [b.add(I64(first), i)])), I64), I64(more))
 
     def _places(self, loop, columns):
         """For each column a function that gives the place in each pass: from a table, or without one if the places go up by equal steps. Constants that do
         not are kept once more, in the order in which this loop reads them. Columns of targets may come before those of the symbols."""
-        arrays, found = [array for array, _ in loop.slots.columns.values()], []
+        arrays, found, tables = [array for array, _ in loop.slots.columns.values()], [], {}
         for array, places in zip([loop.base] * (len(columns) - len(arrays)) + arrays, columns):
             (step,), starts = _runs(places[None])
             first = int(places[0])
             if len(starts) > 1 and array == "const":
                 first, step, starts = sum(map(len, self.numbers)), 1, [0]
                 self.numbers.append(self.numbers[0][places])
-            found.append(partial(self._line, I64(first), step) if len(starts) == 1 else partial(self._int, self._table(places)))
+            found.append(partial(self._line, I64(first), step) if len(starts) == 1 else self._shared(places, tables))
         return found
+
+    def _shared(self, places, tables):
+        """A function that reads the place in each pass from a table. One that is always as far from another one, such as the next state of the same cell,
+        shares its table in `tables`, and one that stays the same needs none."""
+        first, apart = int(places[0]), places - places[0]
+        if not apart.any():
+            return lambda i: I64(first)
+        key = apart.tobytes()
+        if key not in tables:
+            tables[key] = first, self._table(places)
+        other, table = tables[key]
+        return partial(self._int, table, more=first - other)
 
     def _line(self, first, step, i):
         return self.b.add(first, self.b.mul(i, I64(int(step)))) if step else first

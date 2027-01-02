@@ -32,6 +32,14 @@ A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones 
 |---|---|---|
 | `bind_slope` measures how fast the constraints change over a thousandth of the step, to both sides, and no longer over a millionth ahead | | the difference enlarged rounding a million times, however short the step. So at a tight tolerance no step with a saved time or an event in it was good enough, and steps shrank to nothing there. What the new one leaves out is a millionth of `h^3`, for as many calls |
 | At the start of a solve it only looks forwards, with one call more | | the model may have no value before, as `sqrt(t)` at 0 |
+## 2 January 2027: grids, and the steps of explicit methods
+
+| Decision | | Why |
+|---|---|---|
+| A grid gets a loop for the cells inside, without tables, and one for those at the edges | | LLVM then sees that the states of a cell are neighbours and reads them together. The interior and boundary clones of Y. Tang et al., The Pochoir stencil compiler, SPAA 2011, are the same idea |
+| No copy of the grid with a margin around it | | it would be one more pass over the state in each evaluation, and the loops would have to know what a grid is |
+| At the edges, places that are always as far apart share a table | | two thirds of the tables of a grid with two states in a cell |
+
 ## 2 January 2027: sums over pairs with weights
 
 Measured on 500 sizes of particles that stick together, where each pair is shared between two sizes. M1 Pro, one thread.

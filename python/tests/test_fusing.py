@@ -126,3 +126,18 @@ def test_loops_with_exp_stay_as_they_are():
     with_exp = lambda loops: [loop for loop in loops if any("exp" in str(f) for _, f, *_ in [*loop.statements, *loop.own])]
     before, after = values(trace), fused(values(trace), len(trace.op))
     assert [loop.slots.columns.keys() for loop in with_exp(after)] == [loop.slots.columns.keys() for loop in with_exp(before)] != []
+
+
+@pytest.mark.parametrize("shape", [(50, 2), (9, 2), (12, 13, 2), (6, 5, 7, 2), (40, 3, 2), (2, 40, 2)])
+def test_grids_with_edges(small, shape):
+    """Periodic grids with two states in a cell: a loop for the inside, one for the edges, and few tables."""
+    def mixed(t, y, p):
+        a, b = np.moveaxis(y.reshape(shape), -1, 0)
+        flow = lambda u: sum(np.roll(u, by, axis) for axis in range(u.ndim) for by in (1, -1)) - 2 * u.ndim * u
+        made = a * b**2
+        return np.stack([p.fast * flow(a) - made + p.feed * (1 - a), p.slow * flow(b) + made - p.feed * b], axis=-1).ravel()
+
+    y, p = np.random.default_rng(1).random(np.prod(shape)), {"fast": 0.3, "slow": 0.1, "feed": 0.04}
+    same(mixed, y, p)
+    trace = Model(mixed, y, p).f._trace
+    assert len(machine.Machine(trace, fused(values(trace), len(trace.op)), len(y)).ints) < 4 * len(y)
