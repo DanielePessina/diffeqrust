@@ -41,7 +41,7 @@ class Network:
         self._rules = {r.getVariable(): _formula(r) for r in sbml.getListOfRules() if r.isAssignment()}
         self._rates = {r.getVariable(): _formula(r) for r in sbml.getListOfRules() if r.isRate()}
         self._events = {e.getId() or f"event{i}": _event(e) for i, e in enumerate(sbml.getListOfEvents())}
-        moving = set(self._rates).union(*(changes for _, changes in self._events.values()))
+        moving = set(self._rates).union(*(changes for _, _, changes in self._events.values()))
         others = [p for p in sbml.getListOfParameters() if p.getId() in moving]
         self._starts = {a.getSymbol(): _formula(a) for a in sbml.getListOfInitialAssignments() if a.getSymbol() not in given}
         # These parameters are worked out at the start and then stay as they are.
@@ -90,13 +90,17 @@ class Network:
         found = {species: amount / self._units[species] for species, amount in amounts.items()}
         return found | {name: translate(rate, values) for name, rate in self._rates.items()}
 
-    def _event(self, above, changes):
-        """It happens where the formula `above` becomes positive, and gives each state in `changes` its new value."""
+    def _event(self, larger, smaller, changes):
+        """It happens where the first formula becomes larger than the second one, and gives each state in `changes` its new value."""
         def change(t, y, p):
             values = self.values(t, y, p)
             return {name: translate(new, values) for name, new in changes.items()}
 
-        return Event(change, when=lambda t, y, p: translate(above, self.values(t, y, p)), direction="up")
+        def when(t, y, p):
+            values = self.values(t, y, p)
+            return translate(larger, values) - translate(smaller, values)
+
+        return Event(change, when=when, direction="up")
 
     def _at_start(self, p):
         """The value of every name at the start."""
@@ -168,11 +172,11 @@ def _formula(element):
 
 
 def _event(event):
-    """A formula that is above zero where the trigger holds, and the formula of each new value."""
+    """The side of the trigger that is larger where it holds, the other side, and the formula of each new value."""
     trigger = _formula(event.getTrigger())
     if not isinstance(trigger, (sp.LessThan, sp.StrictLessThan, sp.GreaterThan, sp.StrictGreaterThan)):
         raise NotImplementedError(f"SBML: a trigger that is not one comparison is not supported yet (event {event.getId()!r})")
-    return sp.Add(trigger.gts, sp.Mul(-1, trigger.lts)), {a.getVariable(): _formula(a) for a in event.getListOfEventAssignments()}
+    return trigger.gts, trigger.lts, {a.getVariable(): _formula(a) for a in event.getListOfEventAssignments()}
 
 
 def _changes(reaction, still):
