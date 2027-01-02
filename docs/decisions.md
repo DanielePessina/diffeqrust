@@ -2,6 +2,15 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: states inside a step of a DAE, with ESDIRK methods
+
+A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones at 1e-10, and once ended with NaN at a saved time. Now Kvaerno5 takes 800, with 20 repeated.
+
+| Decision | | Why |
+|---|---|---|
+| `bind_slope` measures how fast the constraints change over a thousandth of the step, to both sides, and no longer over a millionth ahead | | the difference enlarged rounding a million times, however short the step. So at a tight tolerance no step with a saved time or an event in it was good enough, and steps shrank to nothing there. What the new one leaves out is a millionth of `h^3`, for as many calls |
+| At the start of a solve it only looks forwards, with one call more | | the model may have no value before, as `sqrt(t)` at 0 |
+
 ## 2 January 2027: large models with few equal formulas
 
 A full Jacobian whose steps read each other took time with about the fifth power of its size: 1.3 s for a beam of 9 parts, and no end for 40.

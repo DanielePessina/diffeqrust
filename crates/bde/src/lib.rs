@@ -5,6 +5,9 @@
 
 mod batch;
 mod choose;
+#[cfg(test)]
+#[path = "tests/constraint_tests.rs"]
+mod constraint_tests;
 mod derivatives;
 #[cfg(test)]
 #[path = "tests/late_start_tests.rs"]
