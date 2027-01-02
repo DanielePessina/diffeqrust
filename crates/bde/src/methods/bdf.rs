@@ -481,8 +481,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
             have = false;
             new_j = true;
             rate = 1.0;
-            // The history: the state, and below h times its slope.
-            cache.k.fill(0.0);
+            // The history: the state, and below h times its slope. Nobody reads the other differences before steps have written them.
             copy(&mut cache.k[..all], y);
             if sens.n_params > 0 && !sens.start(p, &mut cache.linear, t, dir * h, y, &cache.time_derivative, &mut cache.k[all + n..2 * all]) {
                 r.status = Status::NoDerivative;
