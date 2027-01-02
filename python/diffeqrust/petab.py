@@ -15,7 +15,7 @@ except ImportError as e:
     raise ImportError('this needs more packages: pip install "diffeqrust[petab]", with Python 3.12 or later') from e
 
 from .model import Model
-from .sbml import Network, translate
+from .sbml import Network, start_parameter, translate
 from .simulator import Experiment
 from .steady import steady
 
@@ -44,7 +44,8 @@ class Problem:
     unknown       The names of the unknown numbers. `log10` are those that the problem has on a logarithmic scale.
     nominal, lower, upper  The published values of the unknown numbers and their bounds, not as logarithms.
     priors        For each unknown number a `Prior`, or None.
-    experiments   An `Experiment` for each condition: the times of its measurements, and the parameters that the tables give. Its `name` is that of
+    experiments   An `Experiment` for each condition: the times of its measurements, and the parameters that the tables give. A species `x` that a
+                  condition sets begins with the parameter `initial_x`. Its `name` is that of
                   the condition. If the model first comes to rest in another condition, its `start` says so, and its name is "this after other".
     measurements  A dictionary for each: the name of its `observable`, `time`, `value`, the position of its `experiment`, its `transformation`, and
                   `parameters`, which only hold for this measurement: numbers, or the names of unknown ones. If the table
@@ -67,7 +68,8 @@ def read(path):
     files = petab.Problem.from_yaml(str(path))
     if petab.lint_problem(files):
         raise ValueError(f"{path} is not a valid PEtab problem: the log of `petab` says why")
-    network = Network(files.model.sbml_model)
+    sbml = files.model.sbml_model
+    network = Network(sbml, [s.getId() for s in sbml.getListOfSpecies() if s.getId() in files.condition_df])
     model, own = _with_observables(files, network)
     _check(files, network)
     table = files.parameter_df
@@ -100,7 +102,8 @@ def _conditions(files):
 def _experiments(files, network, conditions, fixed, unknown, measurements):
     """One for each condition. The table of conditions comes before that of the parameters, and can name an unknown."""
     table, everywhere = files.condition_df, {n: v for n, v in fixed.items() if n in network.parameters}
-    given = lambda condition: {n: _number(table.loc[condition, n], fixed, unknown) for n in table if n in network.parameters}
+    column = lambda name: start_parameter(name) if name in network.species else name
+    given = lambda condition: {column(n): _number(table.loc[condition, n], fixed, unknown) for n in table if column(n) in network.parameters}
     found = []
     for k, (before, name) in enumerate(conditions):
         start = None if before is None else steady(given(before))
@@ -180,8 +183,10 @@ def _check(files, network):
     for name in files.condition_df:
         if name == "conditionName":
             continue
-        if name not in network.parameters:
-            refuse(f"{name!r} in the table of conditions, which is no parameter of the model,")
+        if name not in network.parameters and name not in network.species:
+            refuse(f"{name!r} in the table of conditions, which is no parameter or species of the model,")
+        if name in network.species and any(before is not None for before, _ in _conditions(files)):
+            refuse(f"the species {name!r} in the table of conditions, in a problem that begins at rest,")
         if name in estimated:
             refuse(f"{name!r}, which is unknown and also in the table of conditions,")
         for v in files.condition_df[name]:
