@@ -6,7 +6,7 @@ import numpy as np
 import symengine as se
 
 from .. import cache
-from .machine import Loaded, Machine
+from .machine import Machine
 
 
 class Derivatives:
@@ -122,9 +122,6 @@ def _pull(f, powers, done):
     return done[f]
 
 
-PER_LETTER = 10  # About how many bytes SymEngine needs for a formula, for each letter of its text.
-
-
 class Numbers:
     """In place of machine code for a function whose values are all numbers, such as most starts, or that has none. Python takes the numbers as they are.
     `compile()` only makes machine code if the solver needs the `address`."""
@@ -143,23 +140,15 @@ class Numbers:
         return self._values[None].repeat(len(x), axis=0) if x.ndim == 2 else self._values.copy()
 
 
-def code(inputs, formulas, level):
-    """`Code` for these formulas, or their `Numbers`. The same formulas get the same code again, also in another model."""
+def code(inputs, formulas, level, folder=None):
+    """Machine code for some formulas, or their `Numbers`: `void f(double *out, const double *x, void *data)`, with `x` in the order of `inputs`. The same
+    formulas get the same code again, also in another model.
+
+    level   How much is done to make it fast, from 0 to 2: see `_compiled` in machine.py. From 1 on, SymEngine also looks for parts that several
+            formulas share, which takes time with the square of the size.
+    folder  Where it is saved, or None.
+    """
     def compile():
-        # Equal formulas have the same numbers to the last digit, but 0.0 and -0.0 count as equal. Their texts differ there.
-        key = level, tuple(map(str, inputs)), tuple(map(str, formulas)), tuple(formulas)
-        return cache.remembered(key, lambda: Code(inputs, formulas, level))
+        return cache.of_formulas(inputs, formulas, level, lambda: Machine.of_formulas(inputs, formulas, level), folder)
 
     return Numbers([float(f) for f in formulas], compile) if all(isinstance(f, (se.Integer, se.RealDouble)) for f in formulas) else compile()
-
-
-class Code(Loaded):
-    """Machine code for some formulas: `void f(double *out, const double *x, void *data)`, with `x` in the order of `inputs`.
-
-    level  How much is done to make it fast, from 0 to 2: see `_compiled` in machine.py. From 1 on, SymEngine also looks for parts that several
-           formulas share, which takes time with the square of the size.
-    """
-
-    def __init__(self, inputs, formulas, level=0):
-        super().__init__(cache.compiled(inputs, formulas, level, lambda: Machine.of_formulas(inputs, formulas, level)))
-        self.bytes += PER_LETTER * sum(len(str(f)) for f in formulas)  # They are in the key of the code in memory.

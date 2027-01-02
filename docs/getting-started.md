@@ -72,7 +72,7 @@ lower: [ 0.         33.46534082 10.07977253 19.7686396   5.95430171]
 - `start` and `parameters` give the names and the usual values.
 - The event adds to `upper`. The `schedule` says when and how much, and each solve can have its own.
 
-The first solve of a new model takes longer, because the equations are compiled. The compiled model is kept on disk.
+The first solve of a new model takes longer, because the equations are compiled. To keep the compiled model for the next session, name a folder: [Compile once](large-models.md#compile-once).
 
 ## Read the result
 
@@ -131,12 +131,9 @@ RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/Dan
 
 There are no releases yet, and names can change until there is one.
 
-Equations cannot contain `np.interp` or other tables of measured values. [`Model.from_function`](python.md#models-from-other-code) solves models with them, without derivatives.
-
 ## Future plans
 
 - Releases on PyPI
-- More of PEtab, the format for fitting problems
-- Tables of measured values in the equations
+- Version 2 of PEtab, the format for fitting problems
 - Results as xarray
 - Later: ready-made infusions and second derivatives

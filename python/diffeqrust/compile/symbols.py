@@ -82,6 +82,7 @@ class Switches:
 
     def __init__(self, changing):
         self.changing = set(changing)  # The symbols that change during a solve.
+        self.tables = []  # The points of each `np.interp` of the time: the solver stops at them.
         self.flags = {}  # (left, right, whether it also holds at equality) of `left < right`: the symbol of its flag.
 
     def replace(self, condition):
@@ -95,6 +96,16 @@ class Switches:
         flag = self.flags.setdefault((left, right, isinstance(condition, se.LessThan)), se.Symbol(f"s{len(self.flags)}"))
         self.changing.add(flag)
         return se.Rational(1, 2) < flag
+
+    def add_table(self, x, points):
+        """Notes the points of a table, if it is read by the time itself and they are the same for the whole solve."""
+        if not isinstance(x, Expr) or x.formula != se.Symbol("t0"):
+            return False
+        found = [formula(v) for v in points]
+        if any(f.free_symbols & self.changing for f in found):
+            return False
+        self.tables.append(found)
+        return True
 
     def keep(self, count, formulas):
         """Forgets the comparisons after the first `count` that these formulas do not need."""
@@ -243,6 +254,9 @@ class _Recorded:
     def __array_function__(self, function, types, args, kwargs):
         if function is np.where and len(args) == 3:
             return _each(_where, *args)
+        if function is np.interp:
+            from .tables import interp
+            return interp(*args, **kwargs)
         plain = lambda v: v.view(np.ndarray) if isinstance(v, Symbols) else [plain(x) for x in v] if isinstance(v, (list, tuple)) else np.asarray(v, dtype=object) if isinstance(v, Expr) else v
         out = function(*map(plain, args), **{k: plain(v) for k, v in kwargs.items()})
         return out.view(Symbols) if isinstance(out, np.ndarray) and out.dtype == object else out
