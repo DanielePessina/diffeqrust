@@ -10,7 +10,7 @@
 use crate::batch::{BatchInput, BatchResult};
 use crate::derivatives::rosenbrock_sens::RosenbrockSensitivities;
 use crate::derivatives::sens::{ForwardSensitivities, StateDerivative};
-use crate::linear::systems::{LinearSystem, part_left};
+use crate::linear::systems::{LinearSystem, NEGLIGIBLE, part_left};
 use crate::methods::dirk::MOST_STAGES;
 use crate::methods::rosenbrock::{RosenbrockState, SolverCache, refusal, rosenbrock, try_step, weights};
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
@@ -161,7 +161,7 @@ impl LaneArrays {
     /// One attempt in every lane, and what each system makes of it.
     pub(crate) fn step<M: Rosenbrock, P: OdeProblem + Send>(&mut self, lanes: &mut [BatchLane<P>], l: &LinearSystem, o: SolverOptions<'_>) {
         // The stages, the new states and their errors, for all lanes at once.
-        let exact = self.stages::<M, P>(lanes, l, o.rtol);
+        let exact = self.stages::<M, P>(lanes, l, o);
         let errors = self.estimate::<M>(o);
         // Each system takes its own results.
         for (m, lane) in lanes.iter_mut().enumerate() {
@@ -239,7 +239,12 @@ impl LaneArrays {
     }
 
     /// The stages, as `stages` does them for one system. Returns for each system whether the first stage is solved exactly.
-    pub(crate) fn stages<M: Rosenbrock, P: OdeProblem + Send>(&mut self, lanes: &mut [BatchLane<P>], l: &LinearSystem, rtol: f64) -> [bool; 4] {
+    pub(crate) fn stages<M: Rosenbrock, P: OdeProblem + Send>(
+        &mut self,
+        lanes: &mut [BatchLane<P>],
+        l: &LinearSystem,
+        o: SolverOptions<'_>,
+    ) -> [bool; 4] {
         // The factors, and the step size of each lane.
         let mut exact = self.factor::<M, P>(lanes, l);
         let s = M::stages();
@@ -276,7 +281,7 @@ impl LaneArrays {
             copy(k, &self.linear_rhs);
             self.factors.solve(&l.symbolic, k);
             if i == 0 {
-                let solved = self.solved(l, rtol);
+                let solved = self.solved(l, o, h.map(|h| NEGLIGIBLE / (h * M::gamma()).abs()));
                 exact = std::array::from_fn(|m| exact[m] && solved[m]);
             }
         }
@@ -295,7 +300,8 @@ impl<P: OdeProblem + Send> BatchLane<P> {
 
 impl LaneArrays {
     /// Whether the first stage is solved, for each system: see `LinearSystem::solved`. Uses `residual`, and `y_new` for the sizes.
-    pub(crate) fn solved(&mut self, l: &LinearSystem, rtol: f64) -> [bool; 4] {
+    /// A row may leave `per_c` of the error allowed in its state.
+    pub(crate) fn solved(&mut self, l: &LinearSystem, o: SolverOptions<'_>, per_c: [f64; 4]) -> [bool; 4] {
         let (rest, sizes) = (&mut self.residual, &mut self.y_new);
         copy(rest, &self.linear_rhs);
         for i in 0..self.n {
@@ -311,8 +317,13 @@ impl LaneArrays {
                 (quad(sizes, i) + term.abs()).store(sizes, 4 * i);
             }
         }
-        let enough = part_left(rtol);
-        std::array::from_fn(|m| (0..self.n).all(|i| rest[4 * i + m].abs() <= enough * sizes[4 * i + m]))
+        let enough = part_left(o.rtol);
+        std::array::from_fn(|m| {
+            (0..self.n).all(|i| {
+                let (left, y) = (rest[4 * i + m].abs(), self.y[4 * i + m].abs());
+                left <= enough * sizes[4 * i + m] || left <= per_c[m] * (o.floor(i) + o.rtol * y)
+            })
+        })
     }
 
     /// Puts the new states in `y_new`, and returns their estimated errors.
