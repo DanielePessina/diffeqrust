@@ -51,7 +51,7 @@ def _read_one(events, name, plan):
         raise wrong from None
     if rows.size and (rows.ndim != 1 + wide or wide and rows.shape[1] != 2):
         raise wrong
-    if not np.all(np.isfinite(rows)):
+    if not np.isfinite(rows).all():
         raise ValueError(f"a time or amount of event {name!r} is not finite")
     return rows.reshape(-1, 2) if wide else np.column_stack([rows.ravel(), np.zeros(rows.size)])
 
@@ -63,26 +63,31 @@ def in_order(events, delay_of, task, columns):
     if not schedules:
         nothing, no_numbers = np.empty(0), np.empty(0, np.uint64)
         return np.zeros(len(p) + 1, np.uint64), nothing, no_numbers, nothing, no_numbers, no_numbers
-    way = np.where(t1 >= t0, 1, -1)
     # Times, numbers, amounts, solves and columns of all events, those of the model's first event first.
-    rows = [np.empty((0, 6))]
+    tables = [np.empty((0, 6))]
     for i, name in enumerate(events):
         if name not in schedules:
             continue
-        delay = delay_of(name, p)
-        if not np.all(np.isfinite(delay)):
+        delay, plans = delay_of(name, p), schedules[name]
+        if not np.isfinite(delay).all():
             raise ValueError(f"a delay of event {name!r} is not finite")
-        sizes = np.array([len(plan) for plan in schedules[name]])
-        k, plan = np.repeat(np.arange(len(p)), sizes), np.concatenate(schedules[name])
-        own = plan[:, 0] + delay[k]
-        if (early := np.flatnonzero(np.isfinite(own) & (way[k] * (own - t0[k]) < 0))).size:
-            raise ValueError(f"event {name!r} at t = {own[early[0]]:g} is before the start at t = {t0[k[early[0]]]:g}")
-        row = np.arange(len(k)) - np.repeat(np.cumsum(sizes) - sizes, sizes)  # Its place in the schedule of its solve.
-        by = [np.array(numbers, int)[row] for numbers in columns.of_rows(name, sizes.max())]
-        rows.append(np.column_stack([own, np.full(len(k), i), plan[:, 1], k, *by]))
-    all = np.concatenate(rows)
-    own = all[:, 3].astype(int)
-    all = all[np.isfinite(all[:, 0]) & (way[own] * (t1[own] - all[:, 0]) > 0)]  # JAX gives times that are infinite to those not used.
-    all = all[np.lexsort((way[all[:, 3].astype(int)] * all[:, 0], all[:, 3]))]  # Stable: those at the same time keep their order.
-    begin = np.searchsorted(all[:, 3], np.arange(len(p) + 1))
+        sizes = np.array([len(plan) for plan in plans])
+        k, plan = np.arange(len(p)).repeat(sizes), np.concatenate(plans)
+        table = np.empty((len(k), 6))
+        table[:, 0], table[:, 1], table[:, 2], table[:, 3], table[:, 4:] = plan[:, 0] + delay[k], i, plan[:, 1], k, columns.count
+        if columns.count:
+            row = np.arange(len(k)) - (sizes.cumsum() - sizes).repeat(sizes)  # Its place in the schedule of its solve.
+            for column, numbers in enumerate(columns.of_rows(name, sizes.max()), 4):
+                table[:, column] = np.array(numbers, float)[row]
+        tables.append(table)
+    all = np.concatenate(tables)
+    times, k = all[:, 0], all[:, 3].astype(int)
+    way = (1 - 2 * (t1 < t0))[k]
+    finite = np.isfinite(times)  # JAX gives times that are infinite to those not used.
+    if (early := finite & (way * (times - t0[k]) < 0)).any():
+        first = early.argmax()
+        raise ValueError(f"event {list(events)[int(all[first, 1])]!r} at t = {times[first]:g} is before the start at t = {t0[k[first]]:g}")
+    order = np.lexsort((way * times, k))  # Stable: those at the same time keep their order.
+    order = order[(finite & (way * (t1[k] - times) > 0))[order]]
+    all, begin = all[order], k[order].searchsorted(np.arange(len(p) + 1))
     return begin.astype(np.uint64), all[:, 0].copy(), all[:, 1].astype(np.uint64), all[:, 2].copy(), *all[:, 4:].T.astype(np.uint64, order="C")

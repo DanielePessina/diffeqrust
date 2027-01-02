@@ -679,6 +679,7 @@ Trials on an M1 Pro: two states, four saved times, best of 15,000 solves. The so
 |---|---|---|
 | What is the same in every solve is made once: the default `BDF()`, "no derivatives asked", and empty arrays | | a solve without a `solver` takes 50 instead of 89 us. Checking the default method took 5 of them |
 | Small steps without general NumPy functions: no `tile`, `diff` of a list, or `where` for one row, and plain Python numbers for the statistics of one solve | | each such call takes 0.5 to 5 us, whatever its size. With Tsit5 a solve takes 44 instead of 74 us, with outputs 56 instead of 92. 100,000 saved times take half as long too |
+| `schedules.in_order` fills one table and looks at its times once, for all events together. Columns of derivatives are only looked up if some are asked for | | on 2 January, M1 Pro: a solve of seven states with one dose and one event takes 221 instead of 236 us with BDF and 127 instead of 141 with Tsit5, and one with 14 doses 831 instead of 847. 10,000 schedules take a tenth less. The order and the messages are the same |
 | An array goes to the library by trying the quick way, and not by asking first whether it can | | 0.28 instead of 0.43 us for each of about 13 arrays. Arrays with gaps are refused as before |
 | No separate way for one solve, and no results that are made late | | one solve and many share all code, and nothing has to stay in memory for a result that somebody may read later |
 
