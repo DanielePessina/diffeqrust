@@ -37,7 +37,7 @@ if os.environ.get("LOOPS"):
 
     def pytest_collection_modifyitems(items):
         """These are about the choice between the ways, and there is none here."""
-        choice = "test_another_model_or_option_is_compiled[other2]", "test_small_models_have_no_loops", "test_a_choice_of_the_user"
+        choice = "test_another_model_or_option_is_compiled[other2]", "test_small_models_have_no_loops", "test_a_choice_of_the_user", "test_two_sweeps[40]"
         for item in items:
             if item.name.startswith(choice):
                 item.add_marker(pytest.mark.skip(reason="every model has loops here"))

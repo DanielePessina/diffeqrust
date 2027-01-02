@@ -382,6 +382,7 @@ class Slopes:
     def _follow(self, rows, results, before, factor, direct, inside=False):
         """`rows` are values with one formula, and `results` change with them by `factor`, a formula of the slots `before`."""
         self._passes += len(rows)
+        self._count += 1  # Also of ways that lead nowhere yet: where each step reads the one before twice, their number doubles with each.
         if self._passes > N.ROWS:
             raise TooMuch("too many ways from a state to an equation", self.t.origin[rows])
         if self._count > MOST_DERIVATIVES:

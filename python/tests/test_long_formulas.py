@@ -56,6 +56,24 @@ def test_two_sweeps(n):
         assert len(steps.op) < 4 * n * len(model.f._trace.op)
 
 
+def test_many_chains_at_once():
+    """Loops can do the equations, but each step reads the one before twice, so the ways back to a state double with each step."""
+    n = 50
+    def rhs(t, y, p):
+        found = y
+        for _ in range(40):
+            found = found * np.cos(found) + y
+        return found
+    model = Model(rhs, np.ones(n))
+    y = np.linspace(-1, 1, n)
+    value, change = y, np.ones(n)
+    for _ in range(40):
+        value, change = value * np.cos(value) + y, (np.cos(value) - value * np.sin(value)) * change + 1.0
+    assert model.f._way.loops
+    np.testing.assert_allclose(model.f(0.0, y, []), value, rtol=1e-12)
+    np.testing.assert_allclose(dense(model.f.by_y, model._pack(0.0, y, [], 0.0)), np.diag(change), rtol=1e-11)
+
+
 def test_it_solves():
     """With a full matrix in each step, and second derivatives for the gradient."""
     model = Model(chain(30), np.linspace(0.2, 1, 30), [1.0])
