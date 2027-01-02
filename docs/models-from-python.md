@@ -97,6 +97,14 @@ A **switch** is a comparison inside `np.where`. The formula may jump there, alth
 - `max`, `min` and `abs` are continuous, so they make no stop.
 - `safe_where(condition, a, b)` is an `np.where` without a stop, for protecting a formula, as in `safe_where(y.x > 0, np.log(y.x), 0.0)`.
 
+### Tables
+
+`np.interp(x, points, values)` becomes the first value, plus the rise of each line times the part of it that lies below `x` (`compile/tables.py`). These are steps that the notes have anyway, so a long table is one loop, and its derivatives need no rule of their own.
+
+- **Read by `t`:** the points are known when a solve begins. They become an event of our own in its schedule, which changes nothing. The user does not see it in `r.event_times`.
+- **Read by another number,** such as a state or `t - p.lag`: each line is chosen with `np.where`, so there is a switch at each point.
+- **Read by an array,** or in `outputs`, outside an integral: no stops.
+
 ### States that follow from an equation
 
 With `constraint(a, b)` the model is a DAE, a differential-algebraic equation. The solver keeps `a - b` at zero.

@@ -14,6 +14,16 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | Code in memory is written too, if the folder does not have it | models share that code. The folder would else miss what another model had compiled |
 | `Model.from_c`, `petab.read` and `Network.model` have the argument too, `Model.from_function` does not | that one compiles nothing. A model from C without a folder is compiled each time it is made |
 
+## 2 January 2027: tables of measured values
+
+| Decision | Why |
+|---|---|
+| `np.interp` in the equations, and no name of our own. Only straight lines, and the ends hold | it is what people write in NumPy already |
+| The solver stops at each point of a table that the time reads | each line then has steps of its own, and no peak is missed. The points are known before, so the event of the schedule serves for it, and nothing new is in Rust |
+| A number that changes otherwise, such as a state, reads the table through `np.where` | the stops are worth it: with one state that falls through 25 points, at a tolerance of 1e-6, the error of Rodas5P was 80,000 times smaller for half the evaluations, and that of Radau5 9 times for two thirds |
+| No stops for an array of states | a grid of 100 cells made 1,500 stops, and BDF needed 2,703 steps in place of 242, at the same error. `np.maximum` does not stop either |
+| The table is a sum over its lines, and not a search | it works with the loops and the derivatives that are there |
+
 ## 2 January 2027: types in the Python package
 
 | Decision | | Why |
