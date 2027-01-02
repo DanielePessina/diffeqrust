@@ -26,6 +26,29 @@ def _larger(a, b):
     return _choice(np.less_equal(b, a), a, b)
 
 
+def _power(notes, a, b):
+    """As `_power` in symbols.py: a root of a choice has no slope at 0."""
+    found = notes.values(notes.apply(N.POW, notes.rows(a), notes.rows(b)))
+    known = not isinstance(b, Traced)
+    if known and (np.ndim(b) or float(b).is_integer() or b < 0) or not _has_choice(notes, notes.rows(a)):
+        return found
+    apart = np.logical_or(np.less(a, 0.0), np.less(0.0, a))
+    return _choice(apart if known else np.logical_or(apart, np.less_equal(b, 0.0)), found, 0.0)
+
+
+def _has_choice(notes, rows):
+    """Whether one of these values is a choice, or a sum, a product or the like of one."""
+    rows = np.unique(rows)
+    while len(rows):
+        kinds, a, b = notes.look(rows)
+        if (kinds == N.WHERE).any():
+            return True
+        rows = np.unique(np.concatenate([a[np.isin(kinds, _SIMPLE)], b[np.isin(kinds, _SIMPLE[1:])]]))
+    return False
+
+
+_SIMPLE = N.NEG, N.ADD, N.SUB, N.MUL, N.DIV
+
 # Functions that are a few steps.
 _WRITTEN_OUT = {
     np.positive: lambda a: a, np.square: lambda a: a ** 2, np.reciprocal: lambda a: 1 / a, np.sqrt: lambda a: a ** 0.5, np.cbrt: lambda a: a ** (1 / 3),
@@ -66,6 +89,8 @@ class Traced:
 
     def _step(self, function, *values):
         notes = self.notes
+        if function in (np.power, np.float_power):
+            return _power(notes, *values)
         if function in _STEPS:
             return notes.values(notes.apply(_STEPS[function], *map(notes.rows, values)))
         if function in _WRITTEN_OUT:
