@@ -779,3 +779,10 @@ Trials on an M1 Pro, one thread.
 | Sums keep their loops, and derivatives too | *open* | sums of neighbours need a simple form. For derivatives it was not tried |
 | Steps on an array go along its nearest neighbours, if those of the last axis are more than 8 numbers apart | | `h.T` gave loops that took each place from a table. NumPy orders its axes by distance too |
 | The smaller and the larger of two numbers are two formulas | | as one formula, each loop read a mix of values from two others, which then had to be stored |
+
+## 2 January 2027: work that nobody reads in the implicit methods
+
+| Decision | | Why |
+|---|---|---|
+| `evals` of an ESDIRK method no longer counts one evaluation for each Jacobian that the model gives | | only differences need `f` at the start of them, so it is no longer evaluated. The results are the same bit for bit |
+| A sum over the history of BDF is written once for all orders, with the number of differences as a constant | | the history is read and written once per step instead of once per difference. Products with that constant are what LLVM makes vectors of |
