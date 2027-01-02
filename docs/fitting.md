@@ -191,11 +191,13 @@ The misfit is yours to write, and the problem has what it needs:
 
 - `problem.measurements` has a dictionary for each measurement. If its `transformation` is `"log"` or `"log10"`, then the noise is that of the logarithm.
 - `problem.priors` says what was known about each unknown before: a distribution and its two parameters, or `None`.
+- A condition can set how much there is of a species `x` at the start. In the experiment, that is the parameter `initial_x`, as a number or the name of an unknown.
 - If the cells were at rest in another condition before an experiment, the experiment already [starts there](steady-starts.md).
+- A measurement in the state at rest has the time infinity, and so has [the experiment](steady-starts.md#measure-at-rest).
 
 `workflows/fit_petab.py` in the repository is a complete fit with all of this. What `petab.read` does not support raises an error that names it.
 
-**A model in SBML.** The states of the model are the concentrations of the species:
+**A model in SBML.** Each species is a state: its concentration, or its amount if the file counts it as an amount (`hasOnlySubstanceUnits`). A species that a rule of the file gives follows from the others, and is no state:
 
 ```python
 import libsbml

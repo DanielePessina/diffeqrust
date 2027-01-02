@@ -24,8 +24,8 @@ t = np.linspace(0, 48, 97)
 | a part arrives, later | `Event(add("gut", fraction=lambda p: p.part), delay=lambda p: p.lag)` | times and amounts |
 | any other change | `Event(lambda t, y, p: {"blood": 0.5 * y.blood})` | times |
 | any other change, with an amount | `Event(lambda t, y, p, amount: {"gut": amount}, amount=True)` | times and amounts |
-| at a threshold | `Event(add("gut", 50.0), when=lambda t, y, p: y.blood - 5.0, way="down")` | nothing |
-| only note the time | `Event(when=..., way="up")` | nothing |
+| at a threshold | `Event(add("gut", 50.0), when=lambda t, y, p: y.blood - 5.0, direction="down")` | nothing |
+| only note the time | `Event(when=..., direction="up")` | nothing |
 | end the solve | `Event(when=..., stop=True)` | nothing |
 
 ```python
@@ -35,7 +35,7 @@ model = Model(
     parameters,
     events={
         "dose": Event(add("gut", fraction=lambda p: p.part), delay=lambda p: p.lag),
-        "low": Event(when=lambda t, y, p: y.blood - 5.0, way="down"),
+        "low": Event(when=lambda t, y, p: y.blood - 5.0, direction="down"),
     },
 )
 r = model.solve(t, schedule={"dose": [(0, 100), (24, 50)]})
@@ -46,7 +46,7 @@ print("arrives at:", r.event_times.dose)
 arrives at: [ 2. 26.]
 ```
 
-- `way` is the direction in which `when` crosses zero. Left out, both count.
+- `direction` is the one in which `when` crosses zero. Left out, both count.
 - At the time of an event the result has the value after it, or with `at_events="before"` the one before.
 - An event at the last time in `t` does not happen. Add a later time.
 - A function that changes the state names only what changes. For a state that is an array it returns all of it.
@@ -133,7 +133,7 @@ print(turnover.solve([0, 12], {"lost": 0.4}, start=steady({"lost": 0.1})).y.x[0]
 20.0
 ```
 
-Do not solve for a long time by hand first: derivatives go through `steady`. If it is only slow, give `t_max`, which is 1e6.
+Do not solve for a long time by hand first: derivatives go through `steady`. To measure at rest at the end, make infinity the last time: `turnover.solve([0, np.inf])`. If it is only slow, give `t_max`, which is 1e6.
 
 To get a derivative by a start value, compute the start from a parameter: `start=lambda p: {"gut": p.first, "blood": 0.0}`.
 

@@ -15,13 +15,17 @@ FILES = Path(__file__).parents[1] / "python" / "tests" / "petab_problems"
 TIGHT = BDF(rtol=1e-9, atol=1e-12)  # Some concentrations of Fujita are far below 1.
 # Minus the log-likelihood at the published parameters, from the tests of AMICI (tests/benchmark_models/benchmark_models.yaml).
 # Borghans has the logarithms of its measurements, and the cells of Brannmark come to rest before each experiment.
-PUBLISHED = {"boehm": 138.22199693517703, "fujita": -53.08377736998929, "borghans": -83.3237191357272, "brannmark": 141.889113770537}
+PUBLISHED = {"boehm": 138.22199693517703, "fujita": -53.08377736998929, "borghans": -83.3237191357272, "brannmark": 141.889113770537,
+             "elowitz": -63.20279991419332, "zheng": -278.33353271001477}
+# The tests of AMICI have no likelihood for these, so only their simulations are compared. All measurements of Blasi are in the state at rest, and
+# Bertozzi has a parameter that is worked out from others at the start.
+SIMULATED = ["bertozzi", "blasi"]
 
 
 @pytest.fixture(scope="module")
 def cases():
     """The misfit of each problem, and the published numbers as it takes them."""
-    problems = {name: petab.read(FILES / name / "problem.yaml") for name in PUBLISHED}
+    problems = {name: petab.read(FILES / name / "problem.yaml") for name in [*PUBLISHED, *SIMULATED]}
     return {name: (example.misfit(p, TIGHT), example.scaled(p, p.nominal)) for name, p in problems.items()}
 
 
@@ -31,7 +35,7 @@ def test_likelihood_at_the_published_parameters(cases, name):
     np.testing.assert_allclose(misfit.value(x), PUBLISHED[name], rtol=0, atol=1e-4)
 
 
-@pytest.mark.parametrize("name", PUBLISHED)
+@pytest.mark.parametrize("name", [*PUBLISHED, *SIMULATED])
 def test_gradient(cases, name):
     m, x = cases[name]
     value, gradient = m.value_and_gradient(x + 0.02)
@@ -42,11 +46,16 @@ def test_gradient(cases, name):
 
 # The published file of Fujita is not exact: the likelihood computed from it is -52.84, not -53.08. The noise is 0.01 or more.
 @pytest.mark.parametrize("name, error", [("boehm", dict(rtol=1e-4)), ("fujita", dict(rtol=0, atol=0.005)),
-                                         ("borghans", dict(rtol=1e-4)), ("brannmark", dict(rtol=1e-4))])
+                                         ("borghans", dict(rtol=1e-4)), ("brannmark", dict(rtol=1e-4)),
+                                         ("bertozzi", dict(rtol=1e-6)), ("blasi", dict(rtol=1e-6))])
 def test_every_measurement(cases, name, error):
     with open(FILES / name / "simulations.tsv") as f:
-        published = np.array([float(row["simulation"]) for row in csv.DictReader(f, delimiter="\t")])
+        rows = list(csv.DictReader(f, delimiter="\t"))
     misfit, x = cases[name]
+    if name == "blasi":  # Its file has more rows than measurements, and those of one observable are all alike.
+        each = {row["observableId"]: row for row in rows}
+        rows = [each[m["observable"]] for m in petab.read(FILES / name / "problem.yaml").measurements]
+    published = np.array([float(row["simulation"]) for row in rows])
     np.testing.assert_allclose(misfit.simulated(x), published, **error)
 
 

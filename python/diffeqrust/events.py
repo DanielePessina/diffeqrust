@@ -2,7 +2,7 @@
 from dataclasses import KW_ONLY, dataclass
 from typing import Callable
 
-WAYS = {"up": 1, "down": -1, "both": 0}
+CROSSINGS = {"up": 1, "down": -1, "both": 0}
 
 
 @dataclass(frozen=True)
@@ -28,18 +28,18 @@ class add:
 class Event:
     """An instant at which the state changes at once.
 
-    change  `add(...)`, or `change(t, y, p)`, which returns the new values of the states that change, from those just
-            before: `{"blood": 0.5 * y.blood}`. If the state is one array, all of it. Left out: nothing changes.
-    when    It happens where `when(t, y, p)` crosses zero. Without it, at the times in the `schedule` of each solve.
-    way     "up", "down" or "both": the direction in which `when` has to cross, as the solve goes along.
-    delay   A number or `delay(p)`, which is added to the times in the schedule.
-    stop    The solve ends there. Only with `when`.
-    amount  True: the change is `change(t, y, p, amount)`, and the schedule has pairs of a time and an amount.
+    change     `add(...)`, or `change(t, y, p)`, which returns the new values of the states that change, from those just
+               before: `{"blood": 0.5 * y.blood}`. If the state is one array, all of it. Left out: nothing changes.
+    when       It happens where `when(t, y, p)` crosses zero. Without it, at the times in the `schedule` of each solve.
+    direction  "up", "down" or "both": how `when` has to cross zero, as the solve goes along.
+    delay      A number or `delay(p)`, which is added to the times in the schedule.
+    stop       The solve ends there. Only with `when`.
+    amount     True: the change is `change(t, y, p, amount)`, and the schedule has pairs of a time and an amount.
     """
     change: Callable | add | None = None
     _: KW_ONLY
     when: Callable | None = None
-    way: str = "both"
+    direction: str = "both"
     delay: float | Callable | None = None
     stop: bool = False
     amount: bool = False
@@ -47,16 +47,16 @@ class Event:
     def __post_init__(self):
         if self.change is not None and not callable(self.change) and not isinstance(self.change, add):
             raise TypeError(f"the change of an event is add(...) or a function, not {self.change!r}")
-        if self.way not in WAYS:
-            raise ValueError(f"way is 'up', 'down' or 'both', not {self.way!r}")
+        if self.direction not in CROSSINGS:
+            raise ValueError(f"direction is 'up', 'down' or 'both', not {self.direction!r}")
         if self.amount and not callable(self.change):
             raise ValueError("`amount=True` is for a change that is a function; add(state) takes its amount from the schedule by itself")
         if self.when is not None and self.delay is not None:
             raise ValueError("an event with `when` has no delay")
         if self.when is not None and self.takes_amount:
             raise ValueError("an event with `when` has no schedule that could give an amount: write add(state, amount)")
-        if self.when is None and (self.stop or self.way != "both"):
-            raise ValueError("`stop` and `way` need `when`")
+        if self.when is None and (self.stop or self.direction != "both"):
+            raise ValueError("`stop` and `direction` need `when`")
 
     @property
     def takes_amount(self):

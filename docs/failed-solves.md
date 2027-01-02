@@ -41,11 +41,33 @@ The message begins with one of these:
 |---|---|---|
 | too many steps | a stiff model with an explicit method, or two events that keep causing each other | `BDF` |
 | no step was short enough | the solution goes to infinity or jumps, or the tolerance is too tight | look at the state at the time where it stopped |
-| became NaN or infinite | the equations gave NaN or infinity, such as the logarithm of a negative state | guard that expression |
+| became NaN or infinite | the equations gave NaN or infinity, such as the logarithm of a negative state | guard that expression: [below](#a-state-just-below-zero) |
 | the matrix of the method is singular | the equations do not determine every state, for example two constraints that say the same | check that each state has its own rate or `constraint` |
 | no state in which every constraint holds | no state near the start, or after an event, satisfies the constraints | a better first guess |
 | the steady start did not come to rest | the model oscillates, keeps growing, or is slow | a larger `t_max`: [Start at rest](steady-starts.md) |
 | takes more than half of the memory | `record=True` remembers every step | a larger `rtol`, fewer solves at once, or `sensitivities=` |
+
+### A state just below zero
+
+A tank that runs empty ends at zero. On the way, the solver tries values with a small error, such as -1e-10, and the square root of that is NaN. Say in the model what the rate is for an empty tank:
+
+```python
+import numpy as np
+from diffeqrust import Model, safe_where
+
+def rhs(t, y, p):
+    outflow = safe_where(y.level > 0, p.k * np.sqrt(y.level), 0.0)
+    return {"level": -outflow}
+
+tank = Model(rhs, start={"level": 1.0}, parameters={"k": 1.0})
+print(np.round(tank.solve([0, 1, 2, 3]).y.level, 6) + 0.0)
+```
+
+```text
+[1.   0.25 0.   0.  ]
+```
+
+The same guard suits `np.log(y.level)` and powers such as `y.level**0.7`.
 
 ## The numbers are there, but look wrong
 

@@ -79,7 +79,7 @@ refilled = Model(
     parameters={"k1": 1.0, "k2": 0.1},
     events={
         "refill": Event(
-            add("upper", 50.0), when=lambda t, y, p: y.upper - 1.0, way="down"
+            add("upper", 50.0), when=lambda t, y, p: y.upper - 1.0, direction="down"
         )
     },
 )
@@ -91,7 +91,7 @@ print("refilled at:", r.event_times.refill)
 refilled at: [ 3.91203564  7.84387979 11.77572679]
 ```
 
-`way="down"` means that only a fall through zero counts, and `way="up"` only a rise. Without `way`, both do.
+`direction="down"` means that only a fall through zero counts, and `direction="up"` only a rise. Without `direction`, both do.
 
 An event without a change only notes its times. Here it notes when less than 20 litres are left in the lower tank:
 
@@ -101,7 +101,7 @@ low = Model(
     start={"upper": 100.0, "lower": 0.0},
     parameters={"k1": 1.0, "k2": 0.1},
     events={
-        "low": Event(when=lambda t, y, p: y.lower - 20.0, way="down"),
+        "low": Event(when=lambda t, y, p: y.lower - 20.0, direction="down"),
     },
 )
 print("below 20 at:", low.solve([0, 24]).event_times.low)
@@ -126,7 +126,7 @@ ball = Model(
         "bounce": Event(
             lambda t, y, p: {"speed": -0.8 * y.speed},
             when=lambda t, y, p: y.height,
-            way="down",
+            direction="down",
         )
     },
 )
