@@ -287,7 +287,9 @@ class Simulator:
 
     def _gradient_of(self, w, columns):
         """`w` times the Jacobian, without the Jacobian, which is mostly zeros if experiments have unknown numbers of their own. Each solve adds up its
-        rows. Then each unknown number adds up its solves."""
+        rows. Then each unknown number adds up its solves. A value without a weight adds nothing, even if it is NaN because its experiment does not
+        give a parameter that only this output needs."""
+        columns = np.where(w[..., None] == 0, 0.0, columns)
         first = np.searchsorted(self._solve_of, np.arange(len(self._filled)))
         by_column = np.add.reduceat(np.einsum("rn,rnk->rk", w, columns), first)
         solve, number = np.nonzero(self._active)
@@ -302,7 +304,8 @@ class Simulator:
         gradient = self._back(raw, x, w)
         if any(raw.errors) or np.isfinite(gradient).all() or not np.isfinite(w).all():
             return value, gradient
-        return value, self._weights(w) @ self.jacobian(x)
+        values, columns = self._values_and_columns(x)
+        return value, self._gradient_of(self._weights(w).reshape(values.shape), columns)
 
     def _back(self, raw, x, w):
         w = self._weights(w).reshape(-1, len(self._observed))
