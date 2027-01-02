@@ -17,9 +17,28 @@ MOST = 60_000   # Terms of all sums together. That takes about half a second to 
 
 
 def irregular(loops):
-    """Whether most passes read or write at places that follow no rule, which a loop has to take from a table."""
-    odd = sum(len(loop) for loop in loops if len(loop) > 1 and len(loop) < 4 * len(M._runs(_places(loop))[1]))
-    return 2 * odd > sum(map(len, loops))
+    """Whether most passes only look numbers up: they read or write at places that follow no rule, and do little with what they find there. Written out,
+    the places are free, but all arithmetic is there once more for each pass."""
+    return 2 * sum(len(loop) for loop in loops if _looks_up(loop)) > sum(map(len, loops))
+
+
+def _looks_up(loop):
+    """Whether a pass takes more places from a table than it has operations."""
+    places = _places(loop)
+    if not 1 < len(loop) < 4 * len(M._runs(places)[1]):
+        return False
+    return (np.diff(places, 2) != 0).any(axis=1).sum() > len(_operations([se.sympify(f) for _, f in loop.statements]))
+
+
+def _operations(formulas):
+    """The different operations in some formulas."""
+    found, rest = set(), list(formulas)
+    while rest:
+        f = rest.pop()
+        if f.args and f not in found:
+            found.add(f)
+            rest += f.args
+    return found
 
 
 def short(loops):

@@ -898,3 +898,11 @@ Trials on an M1 Pro, one thread.
 |---|---|---|
 | `evals` of an ESDIRK method no longer counts one evaluation for each Jacobian that the model gives | | only differences need `f` at the start of them, so it is no longer evaluated. The results are the same bit for bit |
 | A sum over the history of BDF is written once for all orders, with the number of differences as a constant | | the history is read and written once per step instead of once per difference. Products with that constant are what LLVM makes vectors of |
+
+## 2 January 2027: which form long formulas get
+
+| Decision | | Why |
+|---|---|---|
+| Code is written out if most passes look up more places than they have operations: `irregular` in `written.py`. Before, it was enough that they needed a table | | writing out only saves the looking up. The arithmetic is the same, and is there once more for each pass. A Jacobian with limiters in two directions, 1,152 states, was 224 MB of text for LLVM: 14.2 s until ready. With loops it takes 1.2 s, and one `J` 0.36 instead of 4.8 ms |
+| No limit on the length of a formula | | it would hide the reason, and be one more number to choose. Random networks with rates of 2 to 67 operations cross where the rule says: numbers in [loops.md](loops.md#networks) |
+| Of 18 models, two functions changed: the Jacobian above, and `df/dp` of a power grid, 3.9 instead of 4.9 us | | egfr and bcr do 0.1 to 0.4 operations for each place, and keep what they had |
