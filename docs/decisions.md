@@ -56,6 +56,12 @@ Logarithms of measurements, priors and steady starts, which 11 of the 35 problem
 | A column that PEtab does not define gives a warning. It was an error | the format allows more columns, and five problems have some. A misspelt name still shows |
 | Another `initializationPrior` than the bounds is an error | `Problem` has no place for it, and no problem of the collection has one |
 
+## 2 January 2027: `direction` of an event
+
+| Decision | | Why |
+|---|---|---|
+| `Event(way=...)` is now `Event(direction=...)`. The values stay `"up"`, `"down"` and `"both"` | | the word that SciPy has for the same, and it says what it means. The old name is gone, as no version is released yet |
+
 ## 2 January 2027: the timings page has 29 models
 
 | Decision | Why |

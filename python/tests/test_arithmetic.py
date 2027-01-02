@@ -112,7 +112,7 @@ def test_derivatives_events_and_outputs():
     def rhs(t, y, p):
         return {"x": 0.1 * every(y.x, p) + 0.01 * (np.roll(y.x, 1) - y.x) - y.x}
 
-    refill = Event(lambda t, y, p: {"x": y.x + np.exp(-y.x)}, when=lambda t, y, p: np.exp(y.x).sum() - 60 * np.exp(p.b / 2), way="down")
+    refill = Event(lambda t, y, p: {"x": y.x + np.exp(-y.x)}, when=lambda t, y, p: np.exp(y.x).sum() - 60 * np.exp(p.b / 2), direction="down")
     more = dict(events={"refill": refill}, outputs=lambda t, y, p: {"o": every(y.x, p), "s": np.sin(y.x).sum()})
     start, parameters = {"x": np.linspace(0.5, 1.5, 60)}, {"a": 0.7, "b": 1.3, "n": 2.3}
     ours, usual = (Model(rhs, start, parameters, compile=how, **more) for how in ("auto", "quick"))
