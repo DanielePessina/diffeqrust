@@ -45,7 +45,7 @@ The solver estimates the error of each step, and keeps it below `atol + rtol * |
 
 With several states, the limit holds for their root mean square, so the error of one state can be somewhat larger.
 
-The errors of all steps add up, so the error at the end of a solve is usually larger than the tolerance. How much larger depends on the model: with `BDF` at `rtol=1e-6`, it was less than 100 times as large on 9 of the 17 models in [Timings](timings.md), and far larger on models that magnify small errors, such as the paths of stars. More measurements: [Error control](error-control.md).
+The errors of all steps add up, so the error at the end of a solve is usually larger than the tolerance. How much larger depends on the model: with `BDF` at `rtol=1e-6`, the largest error was less than 100 times as large on 9 of 17 models that we [timed](timings.md), and far larger on models that magnify small errors, such as the paths of stars. More measurements: [Error control](error-control.md).
 
 ## Choose `atol` for small states
 
