@@ -127,6 +127,15 @@ Large networks have groups of up to a hundred reactions like this. The sums of b
 
 The rule looks at the work, not at the model: in more than half of all passes, a loop would take more places from a table than it has operations. `irregular` in `written.py` has it. For networks that is so: they look up 3 to 10 places for each operation. A grid, a convolution or a full matrix keep their loops, and so does a long formula at places without a rule, such as the derivative of a limiter along two directions: its arithmetic is the same in both forms, and written out it would be there once more for each cell. Functions with more than 60,000 terms keep them too, as the code would not be ready within about half a second: the Jacobian of bcr is one. The rule never looks at the time, so a model gets the same code on every run.
 
+Where the two forms cross, 2 January 2027, M1 Pro, one thread. Random networks of 4,000 reactions, with rates of more and more operations. Each reaction with more than two operations looks up 4 or 5 places:
+
+| Operations in a rate | Ready: loops | written out | one f: loops | written out |
+|---:|---:|---:|---:|---:|
+| 2 | 20 ms | 84 ms | 5.7 us | 4.2 us |
+| 6 | 19 ms | 123 ms | 5.9 us | 7.0 us |
+| 17 | 35 ms | 329 ms | 11.7 us | 15.2 us |
+| 65 | 101 ms | 896 ms | 42 us | 64 us |
+
 31 December 2026, M1 Pro, one thread, nothing saved on disk. Solves at 1e-9, with their error against an accurate solution:
 
 | | egfr: loops | written out | bcr: loops | written out |

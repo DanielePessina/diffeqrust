@@ -97,7 +97,10 @@ def test_more_inputs_than_steps():
     assert not share_sums(read.way.trace(read.equations))
 
 
-def test_functions_conditions_and_numbers():
+def test_functions_conditions_and_numbers(monkeypatch):
+    """Rates with more operations than places to look up would keep their loops, so this asks for written code."""
+    monkeypatch.setattr(functions, "irregular", lambda loops: True)
+    cache.recent.clear()
     random = np.random.default_rng(1)
     i, j, k = (random.integers(0, 300, 3000) for _ in range(3))
     weight = random.choice([1.0, -1.0, 2.5, -0.5], 3000)
