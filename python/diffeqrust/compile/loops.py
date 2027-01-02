@@ -388,7 +388,7 @@ class Slopes:
         if dense:
             place = lambda target: target
         loops = [Loop(slots, [(place(target), f) for target, f in some], "out", True) for slots, some in found]
-        self.loops = self._reads(loops) + loops
+        self.loops = self._reads(loops) + _side_by_side(loops)
 
     def _follow(self, rows, results, before, factor, direct, inside=False):
         """`rows` are values with one formula, and `results` change with them by `factor`, a formula of the slots `before`."""
@@ -444,6 +444,31 @@ class Slopes:
             if len(more) == len(needed):
                 return before
             needed = more
+
+
+def _side_by_side(loops):
+    """Loops of derivatives with the same passes as one, whatever the order of the passes. All derivatives of a flux need the same limiters: one pass works
+    them out once for all its entries. A pass is known by a number that no other pass reads. The order is that of the first loop."""
+    joined, lengths = [], [len(loop) for loop in loops]
+    for loop in loops:
+        passes = {}
+        if lengths.count(len(loop)) > 1 and all(_all_differ(target) for target, _ in loop.statements):  # Then it does not matter which pass comes first.
+            passes = {(array, np.sort(column).tobytes()): np.argsort(column) for array, column in loop.slots.columns.values() if _all_differ(column)}
+        into, known, key = next(((into, known, key) for into, known in joined for key in passes if key in known), (None, None, None))
+        if into is None:
+            joined.append((loop, passes))
+            continue
+        pick = np.empty(len(loop), np.int64)
+        pick[known[key]] = passes[key]  # Which pass of this loop belongs to each of the other.
+        into.statements += [(target[pick], into.slots.take(loop.slots, f, pick)) for target, f in loop.statements]
+        place = np.argsort(pick)
+        for other, order in passes.items():
+            known.setdefault(other, place[order])
+    return [loop for loop, _ in joined]
+
+
+def _all_differ(column):
+    return len(np.unique(column)) == len(column)
 
 
 def _pattern(targets, height, n):

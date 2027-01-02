@@ -896,7 +896,7 @@ Trials on an M1 Pro, one thread.
 | A pass keeps such a value under a name, `Loop.own`. It is not put into the formulas that read it | | with `x = g(x, x)` in 30 rounds, one formula would have 2^30 parts. And the arithmetic stays the same |
 | A loop that calls `exp` or another function stays as it is | | joined to one that writes every fourth number, it lost our own `exp` for the system's |
 | A formula keeps its own symbols when it moves | | SymEngine orders a sum by their names. So the results are the same bit for bit, until LLVM makes one instruction of a product and a sum |
-| Sums keep their loops, and derivatives too | *open* | sums of neighbours need a simple form. For derivatives it was not tried |
+| Sums keep their loops | *open* | sums of neighbours need a simple form. Derivatives kept theirs too, until [later the same day](#2-january-2027-loops-of-derivatives-become-one) |
 | Steps on an array go along its nearest neighbours, if those of the last axis are more than 8 numbers apart | | `h.T` gave loops that took each place from a table. NumPy orders its axes by distance too |
 | The smaller and the larger of two numbers are two formulas | | as one formula, each loop read a mix of values from two others, which then had to be stored |
 
@@ -927,3 +927,11 @@ Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without 
 | Code is written out if most passes look up more places than they have operations: `irregular` in `written.py`. Before, it was enough that they needed a table | | writing out only saves the looking up. The arithmetic is the same, and is there once more for each pass. A Jacobian with limiters in two directions, 1,152 states, was 224 MB of text for LLVM: 14.2 s until ready. With loops it takes 1.2 s, and one `J` 0.36 instead of 4.8 ms |
 | No limit on the length of a formula | | it would hide the reason, and be one more number to choose. Random networks with rates of 2 to 67 operations cross where the rule says: numbers in [loops.md](loops.md#networks) |
 | Of 18 models, two functions changed: the Jacobian above, and `df/dp` of a power grid, 3.9 instead of 4.9 us | | egfr and bcr do 0.1 to 0.4 operations for each place, and keep what they had |
+
+## 2 January 2027: loops of derivatives become one
+
+| Decision | | Why |
+|---|---|---|
+| Loops of derivatives that read the same numbers become one, also if their passes come in another order: `_side_by_side` in `loops.py` | | each derivative of a flux worked out the limiters again. Shallow water with 1,152 states: 3.1 to 0.72 million operations, a fifth of the time in LLVM, a quarter of the time for one Jacobian. No model that we measured got slower |
+| Not each step once for all derivatives, as `along.py` does it for second derivatives | | it comes as near for the limiters, but a Jacobian of coagulation took 2.7 times as long, and one of Cahn and Hilliard's equation 1.7 times: values that are stored and loaded cost more than the few operations that they save |
+| A flux is still worked out by both of its cells | *open* | 0.41 million operations would be enough. It needs stored values that only the Jacobian reads |
