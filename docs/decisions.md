@@ -2,6 +2,17 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: a row of a linear solve may be nothing
+
+The test of each row, below, made `Rodas5P` up to 40 % slower at 1e-9 in large sparse models. At `akzo` 46 % of the steps failed it, and at `nerve` 80 %, and then every stage was corrected. Nearly all of these rows had only terms close to zero.
+
+| Decision | | Why |
+|---|---|---|
+| A row is also good if it leaves less than 1e-7 of the error allowed in its state, divided by the step size and `gamma` | | then even 100,000 steps that all err in the same direction add up to less than a tenth of the allowed error. The time at 1e-9 went from 104 to 73 ms on `akzo` and from 2.42 to 1.61 s on `nerve` (2 January 2027, M1 Pro, one thread). In the air chemistry model the error stays alike at five of six tolerances. At 1e-8 it is 7.5e-8 and was 8e-9 |
+| Not in a model with a mass matrix | | there a row may have no rate, and the division says nothing |
+| Not the size of the first correction as the test | | in the air chemistry model such errors all point in one direction. With a limit of 1e-5 of the allowed error, its error at 1e-9 was more than 40 times as large |
+| `foodweb` still corrects most steps at 1e-9, which costs a quarter of its time | *open* | its solves really are less exact: they leave up to 5e-10 of the terms, and up to a thousandth of the allowed error |
+
 ## 2 January 2027: `constraint` and `safety_factor`
 
 | Decision | | Why |

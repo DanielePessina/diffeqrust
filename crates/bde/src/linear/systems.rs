@@ -55,6 +55,10 @@ pub(crate) fn part_left(rtol: f64) -> f64 {
     (1e-3 * rtol).max(1e-14)
 }
 
+/// A linear solve may always leave so much, in units of the error allowed in the state: if each of 8 stages of 100,000 steps does, and all in the same
+/// direction, the sum is still below a tenth of that error. Without it, rows whose terms are all next to nothing would fail for no reason.
+pub(crate) const NEGLIGIBLE: f64 = 1e-7;
+
 /// The pattern with the diagonal added, where the old entries went, and where the diagonal is.
 pub(crate) fn with_diagonal(n: usize, p: &SparsityPattern) -> (SparsityPattern, Vec<usize>, Vec<usize>) {
     let mut starts = vec![0];
@@ -477,7 +481,9 @@ impl LinearSystem {
     ///
     /// The factors have limited pivoting, so this has to be looked at. One number for all rows would not do: where a row of a large state is the pivot
     /// of a small one, the small one is what is left between large numbers, and far off while no row looks wrong next to the largest. `sizes` is room for a number for each row.
-    pub fn solved(&self, x: &[f64], b: &[f64], out: &mut [f64], sizes: &mut [f64], rtol: f64) -> bool {
+    ///
+    /// Without a mass matrix, a row may also leave `negligible(i)`, whatever its terms are.
+    pub fn solved(&self, x: &[f64], b: &[f64], out: &mut [f64], sizes: &mut [f64], rtol: f64, negligible: impl Fn(usize) -> f64) -> bool {
         let (out, sizes) = (&mut out[..self.n], &mut sizes[..self.n]);
         for ((r, size), b) in out.iter_mut().zip(&mut *sizes).zip(b) {
             (*r, *size) = (*b, b.abs());
@@ -491,7 +497,8 @@ impl LinearSystem {
             }
         }
         let enough = part_left(rtol);
-        out.iter().zip(&*sizes).all(|(r, size)| r.abs() <= enough * size)
+        let plain = self.mass_matrix.is_empty();
+        out.iter().zip(&*sizes).enumerate().all(|(i, (r, size))| r.abs() <= enough * size || plain && r.abs() <= negligible(i))
     }
 
     /// Puts `b - W x` in `out`.

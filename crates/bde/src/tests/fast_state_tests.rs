@@ -80,3 +80,29 @@ fn a_constant_input_next_to_a_large_state_stays_constant() {
     }
     assert!(good, "{found}");
 }
+
+/// Two states that fade, the second one far below what its tolerance sees.
+struct Fading;
+
+impl OdeProblem for Fading {
+    fn n_states(&self) -> usize {
+        2
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out.copy_from_slice(&[-y[0], -y[1]]);
+    }
+}
+
+#[test]
+fn a_row_that_leaves_next_to_nothing_is_solved() {
+    let mut linear = SolverCache::new(&Fading).linear;
+    linear.jac.fill(0.0);
+    assert!(linear.factor(10.0));
+    let (mut left, mut sizes) = ([0.0; 2], [0.0; 2]);
+    // The matrix is 10, and the second state is off by a thousandth of itself.
+    let mut solved =
+        |small: f64, negligible: f64| linear.solved(&[1.0, 1.001 * small], &[10.0, 10.0 * small], &mut left, &mut sizes, 1e-9, |_| negligible);
+    assert!(!solved(1e-20, 0.0));
+    assert!(solved(1e-20, 1e-15));
+    assert!(!solved(1e-3, 1e-15));
+}

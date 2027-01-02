@@ -4,7 +4,7 @@
 use crate::choose::Method;
 use crate::derivatives::rosenbrock_sens::RosenbrockSensitivities;
 use crate::linear::gmres::GmresCache;
-use crate::linear::systems::LinearSystem;
+use crate::linear::systems::{LinearSystem, NEGLIGIBLE};
 use crate::methods::dirk::MOST_STAGES;
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
@@ -116,7 +116,10 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
         cache.linear.solve(k);
         // The first stage tells whether the factors are good.
         if i == 0 {
-            cache.linear.inexact = !cache.linear.solved(k, &cache.linear_rhs, &mut cache.residual, &mut cache.y_new, o.rtol);
+            // Divided by `c` of `c M - J`, what is left is about the error in the state.
+            let per_c = NEGLIGIBLE / (h * M::gamma()).abs();
+            let negligible = |i: usize| per_c * (o.floor(i) + o.rtol * y[i].abs());
+            cache.linear.inexact = !cache.linear.solved(k, &cache.linear_rhs, &mut cache.residual, &mut cache.y_new, o.rtol, negligible);
         }
         if cache.linear.inexact && !correct(cache, i * n, y, o) {
             return false;
