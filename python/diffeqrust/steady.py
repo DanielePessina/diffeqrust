@@ -159,7 +159,7 @@ def _largest(model, runs, k):
 
 
 def until_rest(model, task):
-    """`task` with a late time in place of infinity: `LONG` after the last other time and the last event in the schedule."""
+    """`task` with a late time in place of infinity: `LONG` after the last other time and the last event in the schedule, and after the last point of a table."""
     if not np.isinf(task.at).any():
         return task
     endless = np.isinf(task.t1)
@@ -174,6 +174,7 @@ def until_rest(model, task):
     for name, plans in task.schedules.items():
         ends = [np.append(plan[:, 0] + wait, -np.inf) for plan, wait in zip(plans, model._delay(name, task.p))]
         last = np.maximum(last, [end[np.isfinite(end)].max(initial=-np.inf) for end in ends])  # JAX gives times that are infinite to those not used.
+    last = np.fmax(last, np.fmax.reduce(model._points(task.p), axis=1, initial=-np.inf))
     at = np.where(np.isinf(task.at), last[:, None] + LONG, task.at)
     return task._replace(at=at, t1=np.where(endless, last + LONG, task.t1), at_rest=endless)
 

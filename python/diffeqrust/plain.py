@@ -58,6 +58,9 @@ class PlainModel(Model):
             raise ValueError("a model from a function has no sensitivities: write it as Model(rhs, start, parameters)")
         return super()._columns(None, count)
 
+    def _points(self, p):
+        return np.empty((len(p), 0))  # Nobody can see a table in a function.
+
     def _delay(self, name, p):
         return np.full(len(p), self.events[name].delay or 0.0)
 

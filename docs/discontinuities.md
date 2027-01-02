@@ -1,13 +1,14 @@
 # Events and discontinuities
 
-At a discontinuity, the solution of a model jumps or bends. There are two kinds:
+At a discontinuity, the solution of a model jumps or bends. There are three kinds:
 
 | What jumps | Examples | Write |
 |---|---|---|
 | a state | an amount is added, a ball bounces | an `Event` |
 | a rate of change | a valve closes, a heater turns on | `np.where` in the equations |
+| the slope of a rate | a rate follows measured values | `np.interp` in the equations |
 
-In both cases the solver stops at the discontinuity and begins a new step there, so the result stays accurate.
+In each case the solver stops at the discontinuity and begins a new step there, so the result stays accurate.
 
 ## Events at times that you give
 
@@ -168,5 +169,39 @@ when the tap closes: 51.83637094551771
 ```
 
 Use `np.where` for every choice that depends on the time, a state or a parameter. A Python `if` on them is an error, since the function is called only once, with symbols in place of numbers. If a choice only protects a formula from a value that it cannot take, as in `safe_where(y.x > 0, np.log(y.x), 0.0)`, use `safe_where` from this package, and the solver does not stop there.
+
+## Rates from measured values
+
+Often a rate depends on something that was measured, such as an inflow that was logged every few hours. `np.interp` reads it from the table, with a straight line from each point to the next. Before the first point and after the last one, the first or the last value holds, as in NumPy:
+
+```python
+def with_log(t, y, p):
+    inflow = np.interp(t, p.hours, p.measured)
+    return {"lower": inflow - p.k2 * y.lower}
+
+logged = Model(
+    with_log,
+    start={"lower": 0.0},
+    parameters={
+        "hours": np.array([0.0, 6.0, 12.0, 24.0]),
+        "measured": np.array([2.0, 8.0, 3.0, 3.0]),
+        "k2": 0.1,
+    },
+)
+r = logged.solve([0, 12, 24], sensitivities=["measured"])
+print(r.y.lower)
+print("by each value:", r.sensitivities.y.lower.measured[-1])
+```
+
+```text
+[ 0.         36.81340151 32.05215755]
+by each value: [0.33583606 1.0219066  3.55845855 4.17661899]
+```
+
+- The solver stops at each point, where the line bends, so a short peak is not missed.
+- As parameters, the table can be another one in each solve, and there are derivatives by its values, such as for a fit of an unknown inflow. All tables have as many points then: a shorter one repeats its last point. A table that never changes can be plain arrays.
+- A state can be read from a table too: `np.interp(y.temperature, temps, densities)`. The solver also stops when the temperature passes a point. It does not for an array of states, such as the cells of a grid, where that would happen all the time.
+- For a table that begins later, move its points: `np.interp(t, p.hours + p.delay, p.measured)`.
+- The points go up. For a value that jumps, use `np.where`.
 
 What counts as a crossing, and what happens first if two events fall together: [Events](events.md).

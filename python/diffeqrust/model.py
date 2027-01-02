@@ -9,7 +9,7 @@ import numpy as np
 from . import _core, failures, schedules, steady
 from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
-from .events import Event
+from .events import TABLES, Event
 from .compile.functions import changes, places_of
 from .handle import Handle
 from .compile.reading import positions
@@ -65,7 +65,7 @@ class Model:
                 a list in that order can be returned for one too.
                 Use NumPy for functions, `sparse_dot(matrix, y)` for a sparse matrix, and `np.where` instead of `if`. The
                 solver stops where a comparison in `np.where` changes, but not for `safe_where`, `np.maximum`,
-                `np.minimum` and `abs`.
+                `np.minimum` and `abs`. It also stops at the points of a table, `np.interp(t, hours, measured)`.
     start       The first state, or a function `start(p)` that returns it.
     parameters  The usual values of the parameters, arranged in any way that a state can be: `p` looks the same.
     events      A dictionary of `Event`, by name.
@@ -104,6 +104,7 @@ class Model:
         self.f = way.function(self, read.equations, diagonal=moving if self.constrained else (), often=True)
         self.start = way.function(self, read.start)
         self.changes = changes(self, way, read.changes)
+        self._tables = [way.function(self, points) for points in read.tables]
         self.delays = {name: way.function(self, rows) for name, rows in read.delays.items()}
         self.outputs = None if read.outputs is None else way.function(self, read.outputs)
         if self.constrained:
@@ -121,7 +122,7 @@ class Model:
 
     @staticmethod
     def from_function(f, start, *, events=None, jacobian=None, pattern=None, mass=None):
-        """A model from a function that cannot be traced, such as a table or compiled code. Each call of it is a call of
+        """A model from a function that cannot be traced, such as compiled code. Each call of it is a call of
         Python, and there are no sensitivities.
 
         f         `f(t, y)` gets and returns an array like `start`. Or the address (int) of a native function
@@ -268,7 +269,9 @@ class Model:
         first = self._first(task, None if record else columns)
         n = len(self._y) if record else first.shape[1]
         t1, (count, times) = task.t1, task.at.shape
-        plans = schedules.in_order(self.events, self._delay, task, columns)
+        # Behind the user's events comes our own, for the points of tables.
+        events = {**self.events, TABLES: Event()} if self._tables else self.events
+        plans = schedules.in_order(events, self._delay, self._with_tables(task), columns)
         saved = np.empty((count, times, n))
         ends, counters, codes = np.empty(count), np.zeros((count, _core.PLACES), np.uint64), np.zeros(count, np.int32)
         numbers = np.full(count, max(_core.room() // max(count, 1), 1), np.uint64) if record else np.empty(0, np.uint64)
@@ -288,7 +291,7 @@ class Model:
         n_y = len(self._y)
         errors = failures.reasons(self, codes, ends, y, task.p, columns, not record, curved)
         recorded = Recorded(self, task, wanted, columns, kept, numbers, saved) if record else None
-        return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum()) if self.events else 0), kept, recorded)
+        return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum()) if events else 0), kept, recorded)
 
     def _everything(self, task, moving=None, first=True):
         """What the way back is for: all parameters, and every time and amount in the schedules, or only those `moving`: `("dose", "time")`."""
@@ -501,6 +504,25 @@ class Model:
     def _delay(self, name, p):
         """The delay of an event in each solve."""
         return self.delays[name].code(self._inputs_for(p))[:, 0] if name in self.delays else np.zeros(len(p))
+
+    def _points(self, p):
+        """The points of all tables that the equations read by the time, solves x points."""
+        inputs, points = self._inputs_for(p), [np.empty((len(p), 0))]
+        for table in self._tables:
+            points.append(table.code(inputs))
+            if (np.diff(points[-1]) < 0).any():
+                raise ValueError("the points of np.interp have to go up")
+        return np.concatenate(points, axis=1)
+
+    def _with_tables(self, task):
+        """The task with an event at each point of the tables that the equations read by the time."""
+        if not self._tables:
+            return task
+        points = self._points(task.p)
+        begin, end = np.minimum(task.t0, task.t1)[:, None], np.maximum(task.t0, task.t1)[:, None]
+        inside = (begin < points) & (points < end)  # Also false for NaN.
+        plans = [np.column_stack([own := np.unique(row[there]), np.zeros(own.size)]) for row, there in zip(points, inside)]
+        return task._replace(schedules={**task.schedules, TABLES: plans})
 
     def _after_a_trap(self):
         """The solver of this thread was left in the middle of something: the next solve makes a new one."""
