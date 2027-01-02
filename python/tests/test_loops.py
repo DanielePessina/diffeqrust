@@ -5,11 +5,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import symengine as se
+from scipy import sparse
 
 from diffeqrust import BDF, Event, Model, Rodas5P, add, balance, cache, integral, safe_where, sparse_dot
-from diffeqrust.compile import ways
+from diffeqrust.compile import ways, written
 from diffeqrust.compile import notes as N
 from diffeqrust.compile.arrays import Recorder
+from diffeqrust.compile.formulas import gradient
 from diffeqrust.compile.functions import TracedFunction
 from diffeqrust.compile.machine import Loaded
 from diffeqrust.compile.reading import Reading
@@ -60,6 +63,29 @@ def same(rhs, start, parameters=None, points=2, tolerance=1e-12, t=0.7, **more):
     return loops
 
 
+def test_pairs_with_weights(small, monkeypatch):
+    """Particles on a grid of sizes that stick together: two make one, shared between the two nearest sizes (fixed pivots, S. Kumar and D. Ramkrishna, Chemical
+    Engineering Science 51 (1996), 1311). `f` has long sums over pairs that follow no rule, and df/dy many short ones."""
+    monkeypatch.setattr(written, "MOST", 0)  # As for more sizes, where the passes are too many to write out.
+    volume = (np.arange(60) + 0.5) ** 3
+    i, j = np.triu_indices(60)
+    low = np.searchsorted(volume, volume[i] + volume[j], side="right") - 1
+    i, j, low = (a[low < 59] for a in (i, j, low))
+    up = (volume[i] + volume[j] - volume[low]) / (volume[low + 1] - volume[low])
+    joins = sparse.csr_array((np.r_[1 - up, up], (np.r_[low, low + 1], np.tile(np.arange(len(i)), 2))), (60, len(i)))
+    same(lambda t, n, p: p.k * (sparse_dot(joins, n[i] * n[j]) - n * n.sum()), np.linspace(0.1, 1, 60), {"k": 0.5})
+
+
+def test_a_choice_by_what_is_not_in_it():
+    """SymEngine's derivative of `max(x, 0)` by another symbol is a choice between 0 and 0."""
+    a, b, x = se.symbols("a b x")
+    above = se.Piecewise((x, 0 < x), (0, True))
+    inside = se.Piecewise((above * b, a < 1), (0, True))
+    assert gradient(a * b * above**2, [a, b]) == [b * above**2, a * above**2]
+    assert gradient(a + inside, [a]) == [1]
+    assert gradient(a * above**b, [a]) == [above**b]
+
+
 @pytest.mark.parametrize("model", loop_models.ALL, ids=lambda f: f.__name__)
 def test_models(either, model):
     rhs, start, parameters, *more = model()
@@ -102,7 +128,6 @@ def _written(a, b):
 
 
 def _banded():
-    from scipy import sparse
     return sparse.diags_array([1.0, -2.0, 1.0], offsets=[-1, 0, 1], shape=(3, 3))
 
 

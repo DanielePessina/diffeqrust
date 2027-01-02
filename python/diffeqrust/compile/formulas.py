@@ -77,7 +77,7 @@ def gradient(f, by):
     powers = {}
     outer = _pull(f, powers, {})
     if not powers:
-        return [f.diff(s) for s in by]
+        return [_without_empty_choices(f.diff(s)) for s in by]
     parts = [(outer.diff(symbol), base, exponent) for symbol, base, exponent in powers.values()]
     back = {symbol: base ** exponent for symbol, base, exponent in powers.values()}
     total = [outer.diff(s).subs(back) for s in by]
@@ -88,7 +88,14 @@ def gradient(f, by):
                 total[i] += slope * exponent * base ** (exponent - 1) * db
             if de != 0:
                 total[i] += slope * se.Piecewise((base ** exponent * se.log(base), base > 0), (0, True)) * de
-    return total
+    return [_without_empty_choices(slope) for slope in total]
+
+
+def _without_empty_choices(slope):
+    """The derivative of `max(x, 0)` by another symbol is `0 if x > 0 else 0` in SymEngine. Here it is 0, and with it all that it multiplies."""
+    while empty := {p: se.Integer(0) for p in slope.atoms(se.Piecewise) if all(value == 0 for value in p.args[::2])}:
+        slope = slope.xreplace(empty)
+    return slope
 
 
 def _pull(f, powers, done):

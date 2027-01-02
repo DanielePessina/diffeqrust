@@ -32,6 +32,19 @@ A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones 
 |---|---|---|
 | `bind_slope` measures how fast the constraints change over a thousandth of the step, to both sides, and no longer over a millionth ahead | | the difference enlarged rounding a million times, however short the step. So at a tight tolerance no step with a saved time or an event in it was good enough, and steps shrank to nothing there. What the new one leaves out is a millionth of `h^3`, for as many calls |
 | At the start of a solve it only looks forwards, with one call more | | the model may have no value before, as `sqrt(t)` at 0 |
+## 2 January 2027: sums over pairs with weights
+
+Measured on 500 sizes of particles that stick together, where each pair is shared between two sizes. M1 Pro, one thread.
+
+| Decision | | Why |
+|---|---|---|
+| A choice between zeros is 0 in `gradient`, `compile/formulas.py` | | SymEngine's derivative of `max(x, 0)` by another symbol is `0 if x > 0 else 0`. If growth has a limiter, all that this multiplied stayed in the loops over the pairs, and one `J` took 2.7 ms. Now it takes 0.4 |
+| The weights of a loop that follows no rule are kept in the order in which it reads them | | each is read once, so nobody needs a table of their places. `J` takes 0.39 ms in place of 0.44, for 4 more bytes for each weight |
+| Long sums are four that take turns, `AT_ONCE` | | with LLVM's two, each addition waited for the one before. With the row above, one `f` takes 89 us in place of 147. Eight were not faster |
+| Only stored values that are added to begin at zero | | nobody read the zeros under all others |
+| GMRES takes over a Jacobian once | | it did so again when only the step size changed, which it does not need |
+| Short sums are still added up before they are written | | added to the matrix one by one, `J` took twice as long |
+| Products are not stored in the order in which the sums read them | | in C, both took the same time |
 
 ## 2 January 2027: large models with few equal formulas
 

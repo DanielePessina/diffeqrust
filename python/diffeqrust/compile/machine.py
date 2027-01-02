@@ -18,6 +18,7 @@ FAST = ("contract",)              # `a * b + c` may be one instruction.
 SUMS = ("contract", "reassoc")    # The terms of a sum may be added in any order, so several at once.
 ON_STACK = 512                    # So many stored values go on the stack. To ask for memory takes about 50 ns.
 LONG = 16                         # A sum of more terms than this is written after all others.
+AT_ONCE = 4                       # So many sums take turns in a loop with more terms than that. With LLVM's usual 2, an M1 waits for each addition.
 FUNCTIONS = {name: f"llvm.{name}" for name in ("exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh")}
 
 
@@ -35,13 +36,18 @@ class Machine:
             self.code = _compiled(writer.written(code.pieces, code.functions), level=0)
             return
         # What is only added to begins at zero. So does what no loop writes, such as an entry that is always zero.
-        writer.clear({loop.base for loop in loops if loop.add} | ({"out"} if all(loop.base == "stored" for loop in loops) else set()))
+        if any(loop.add and loop.base == "out" for loop in loops) or all(loop.base == "stored" for loop in loops):
+            writer.clear("out", 0, size)
+        written_whole = [stored[loop.statements[0][0]] for loop in loops if loop.base == "stored" and not loop.add]
+        if len(rest := np.setdiff1d(stored[stored >= 0], np.concatenate([[], *written_whole]))):
+            writer.clear("stored", int(rest[0]), int(rest[-1] - rest[0]) + 1)
+        writer.numbers = [self.doubles]
         for loop in loops:
             place = {"stored": stored, "const": constants}
             columns = [column if array not in place else place[array][column] for array, column in loop.slots.columns.values()]
             targets = [stored[target] if loop.base == "stored" else target for target, _ in loop.statements]
             writer.loop(loop, targets, columns)
-        self.ints = np.concatenate([np.zeros(1, np.int64), *writer.ints]).astype(np.int32)
+        self.ints, self.doubles = np.concatenate([np.zeros(1, np.int64), *writer.ints]).astype(np.int32), np.concatenate(writer.numbers)
         self.code = _compiled(writer.text())
 
     @classmethod
@@ -79,8 +85,8 @@ def _runs(columns):
 class _For:
     """`with _For(b, n) as i:` is `for i in range(n)`, for n > 0."""
 
-    def __init__(self, b, n):
-        self.b, self.n = b, n
+    def __init__(self, b, n, at_once=None):
+        self.b, self.n, self.at_once = b, n, at_once
 
     def __enter__(self):
         b, before = self.b, self.b.block
@@ -95,7 +101,12 @@ class _For:
         b = self.b
         next = b.add(self.i, I64(1), flags=("nsw",))
         self.i.add_incoming(next, b.block)
-        b.cbranch(b.icmp_signed("<", next, self.n), self.body, self.after)
+        again = b.cbranch(b.icmp_signed("<", next, self.n), self.body, self.after)
+        if self.at_once:
+            hint = b.module.add_metadata(["llvm.loop.interleave.count", I32(self.at_once)])
+            own = b.module.add_metadata([hint, f"loop {len(b.module.metadata)}"])
+            own.operands = (own, hint)  # LLVM knows the hints of a loop by this: the first one is the node itself.
+            again.set_metadata("llvm.loop", own)
         b.position_at_end(self.after)
 
 
@@ -120,11 +131,10 @@ class _Writer:
         self.b = _Builder(self.function.append_basic_block())
         self._lanes, self._again = arithmetic.Lanes(self.function) if inline else None, ""
 
-    def clear(self, bases):
-        """Sets arrays to zero."""
-        memset = ir.Function(self.module, ir.FunctionType(F64.as_pointer(), [F64.as_pointer(), I32, I64]), "memset")
-        for base in sorted(bases):
-            self.b.call(memset, [self.arrays[base], I32(0), I64(8 * (self.size if base == "out" else self.stored))])
+    def clear(self, base, first, count):
+        """Sets a part of an array to zero."""
+        memset = self.module.globals.get("memset") or ir.Function(self.module, ir.FunctionType(F64.as_pointer(), [F64.as_pointer(), I32, I64]), "memset")
+        self.b.call(memset, [self.b.gep(self.arrays[base], [I64(first)]), I32(0), I64(8 * count)])
 
     def values(self, inputs, formulas, level):
         """The text of the module for one formula after another, without a loop."""
@@ -166,9 +176,9 @@ class _Writer:
         elif loop.add and len(targets) == 1:
             self._sums(loop, all[:, np.argsort(all[0], kind="stable")])
         else:
-            tables = [self._table(c) for c in all]
+            places = self._places(loop, all)
             with _For(b, I64(count)) as i:
-                self._pass(loop, [self._int(table, i) for table in tables])
+                self._pass(loop, [place(i) for place in places])
 
     def _neighbours(self, loop, begin, steps, blocks, lengths, moves):
         """Blocks of sums that are added up together, see neighbours.py. `begin`: what the first pass of each sum reads."""
@@ -191,13 +201,13 @@ class _Writer:
         """All that goes to one target is added up before it is written."""
         b, starts = self.b, np.append(0, np.flatnonzero(np.diff(all[0])) + 1)
         begin, lengths, targets = self._table(starts), self._table(np.diff(starts, append=all.shape[1])), self._table(all[0][starts])
-        tables = [self._table(c) for c in all[1:]]
+        places = self._places(loop, all[1:])
         with _For(b, I64(len(starts))) as r:
             first, length, before = self._int(begin, r), self._int(lengths, r), b.block
-            with _For(b, length) as i:
+            with _For(b, length, AT_ONCE if all.shape[1] >= LONG * len(starts) else None) as i:
                 sum = b.phi(F64)
                 k = b.add(first, i)
-                new, = self._formulas(loop, [self._int(table, k) for table in tables])
+                new, = self._formulas(loop, [place(k) for place in places])
                 total = b.fadd(sum, new, flags=SUMS)
                 sum.add_incoming(F64(0), before)
                 sum.add_incoming(total, b.block)
@@ -212,6 +222,19 @@ class _Writer:
     def _int(self, first, i):
         b = self.b
         return b.sext(b.load(b.gep(self.arrays["ints"], [b.add(I64(first), i)])), I64)
+
+    def _places(self, loop, columns):
+        """For each column a function that gives the place in each pass: from a table, or without one if the places go up by equal steps. Constants that do
+        not are kept once more, in the order in which this loop reads them. Columns of targets may come before those of the symbols."""
+        arrays, found = [array for array, _ in loop.slots.columns.values()], []
+        for array, places in zip([loop.base] * (len(columns) - len(arrays)) + arrays, columns):
+            (step,), starts = _runs(places[None])
+            first = int(places[0])
+            if len(starts) > 1 and array == "const":
+                first, step, starts = sum(map(len, self.numbers)), 1, [0]
+                self.numbers.append(self.numbers[0][places])
+            found.append(partial(self._line, I64(first), step) if len(starts) == 1 else partial(self._int, self._table(places)))
+        return found
 
     def _line(self, first, step, i):
         return self.b.add(first, self.b.mul(i, I64(int(step)))) if step else first
