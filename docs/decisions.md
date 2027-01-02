@@ -189,7 +189,7 @@ Only names changed, so steps and results are the same. Older entries on this pag
 
 ## 1 January 2027: wheels for PyPI
 
-Nothing is published yet. Until the first release, the guides and `python/README.md` install from GitHub. They change to `pip install diffeqrust` with it.
+The guides and `python/README.md` install from PyPI since release 0.1.0.
 
 | Decision | | Why |
 |---|---|---|

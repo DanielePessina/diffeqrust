@@ -7,26 +7,25 @@ Install the package and solve a first model. You write the equations as a Python
 In a project of [uv](https://docs.astral.sh/uv/), or with pip:
 
 ```sh uv
-uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+uv add diffeqrust
 ```
 
 ```sh pip
-pip install "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+pip install diffeqrust
 ```
 
-This compiles the solver on your computer, which takes about a minute the first time. It needs:
+The package contains the compiled solver. It needs Python 3.11 or later, and works on:
 
-- **Rust 1.101** or later, from [rustup](https://rustup.rs).
-- **Clang**, or another C compiler, which Rust uses to put the library together. On a Mac: `xcode-select --install`.
-- **Python 3.11 or later**.
+- **macOS 15** or later with Apple silicon.
+- **Linux** with glibc 2.28 or later, on x86-64 and Arm. On x86-64, the processor needs AVX2, which most have since about 2013. For others, see [Install for an older processor](#install-for-an-older-processor).
 
-It works on macOS 15 or later with Apple silicon, and on Linux. Windows and Macs with Intel processors are not supported.
+Windows and Macs with Intel processors are not supported.
 
 To get a newer version: `uv lock --upgrade-package diffeqrust`, then `uv sync`.
 
 ### Extra packages
 
-Some parts need more packages. Name them in brackets, as in `"diffeqrust[jax] @ git+..."`:
+Some parts need more packages. Name them in brackets, as in `uv add "diffeqrust[jax]"`:
 
 | | For |
 |---|---|
@@ -121,7 +120,7 @@ Solve each new model twice, the second time with smaller tolerances, and compare
 
 ## Install for an older processor
 
-On Linux with an x86-64 processor, the solver is built for the computer on which you install it. To run it on an older one too, such as on a cluster with different computers, build it for all of them. It is then several times slower:
+On Linux with an x86-64 processor without AVX2, `import diffeqrust` is an error that names what the processor lacks. Compile the solver for it instead, which takes about a minute and needs [Rust](https://rustup.rs) 1.101 or later and a C compiler. With this setting it runs on all x86-64 processors, such as those of a cluster with different computers, but it is several times slower:
 
 ```sh
 RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
@@ -129,13 +128,12 @@ RUSTFLAGS="-C target-cpu=x86-64" uv add "diffeqrust @ git+https://github.com/Dan
 
 ## Versions
 
-There are no releases yet, and names can change until there is one.
+Names can still change until version 1.0. [Decisions](decisions.md) says which did, and why.
 
 Equations cannot contain `np.interp` or other tables of measured values. [`Model.from_function`](python.md#models-from-other-code) solves models with them, without derivatives.
 
 ## Future plans
 
-- Releases on PyPI
 - More of PEtab, the format for fitting problems
 - Tables of measured values in the equations
 - States kept at or above zero

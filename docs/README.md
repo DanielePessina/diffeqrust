@@ -3,7 +3,7 @@
 `diffeqrust` solves ordinary differential equations (ODEs), and ODEs with constraints (DAEs), with events, many at once, and with exact derivatives. You write the equations as a Python function. The package derives exact derivatives, compiles the equations, and solves them with a solver written in Rust, a compiled language. You can use it without knowing Rust.
 
 ```sh
-uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+uv add diffeqrust
 ```
 
 What it needs: [Install](getting-started.md#install).
