@@ -2,8 +2,8 @@
 namespace site
 
 /// The left and right end of the axis, in milliseconds.
-priv const LEFT: f64 = 0.1
-priv const RIGHT: f64 = 200000.0
+priv const LEFT: f64 = 0.08
+priv const RIGHT: f64 = 250000.0
 priv const TICKS: [(f64, str); 7] = [(0.1, "0.1 ms"), (1.0, "1 ms"), (10.0, "10 ms"), (100.0, "100 ms"), (1000.0, "1 s"), (10000.0, "10 s"), (100000.0, "100 s")]
 
 /// A table whose first column is "Kind" becomes a chart. The bold line before it names it.
@@ -85,7 +85,7 @@ priv fn place(ms: f64) -> f64 { (std.f64.ln(ms / LEFT) / std.f64.ln(RIGHT / LEFT
 
 test "a time is placed on a logarithmic axis" {
     assert place(LEFT) == 0.0 && place(RIGHT) == 100.0
-    assert place(1.0) == 15.9
+    assert place(1.0) == 16.9
 }
 
 test "a table of times becomes a chart, and another stays" {

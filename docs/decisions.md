@@ -2,6 +2,14 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: the timings page has 29 models
+
+| Decision | Why |
+|---|---|
+| 12 more models in `timings.md`: fast swings, steep fronts, grids in three dimensions, a battery, a grid of power lines, many events | the first 17 are those that we worked with, so they say little about a new model |
+| An error is now the geometric mean over the saved times, and was the largest one | the largest error often comes from one moment in which a state changes fast, and then moves the whole comparison |
+| `shallow_water` counts as lost with `Rodas5P` | diffeqrust did not end in 300 s. A model is not left out because we have no time for it |
+
 ## 2 January 2027: a row of a linear solve may be nothing
 
 The test of each row, below, made `Rodas5P` up to 40 % slower at 1e-9 in large sparse models. At `akzo` 46 % of the steps failed it, and at `nerve` 80 %, and then every stage was corrected. Nearly all of these rows had only terms close to zero.
