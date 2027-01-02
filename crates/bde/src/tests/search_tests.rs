@@ -159,7 +159,7 @@ fn many_functions_searched_at_once_give_the_events_of_a_plain_search() {
         }
         shared += m - s.order.chunk_by(|&i, &j| s.group[i] == s.group[j]).count();
         inside(1.0, &mut y);
-        let step = Step { t0: 2.0, t1: 3.0, y_new: &y, inside };
+        let step = Step { t0: 2.0, t1: 3.0, h: 1.0, y_new: &y, inside };
         s.look(&mut p, &step, &some);
         let found = s.found.clone();
         for (i, found) in found.iter().enumerate() {

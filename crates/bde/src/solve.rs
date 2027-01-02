@@ -4,7 +4,7 @@ use crate::methods::tableaus::Tableau;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
 use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{StepSizeController, initial_step, least_step};
+use crate::stepping::size::{StepClock, StepSizeController, initial_step};
 use crate::vector::{all_finite, for_size};
 use lu::F64x4;
 
@@ -236,6 +236,7 @@ fn solve_steps<M: Tableau, A: StepAtol>(
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     let mut t = t0;
+    let mut clock = StepClock::new(t0);
     let asked = o;
     // Each round is one attempt at a step.
     while r.accepted + r.rejected < o.max_steps {
@@ -247,7 +248,7 @@ fn solve_steps<M: Tableau, A: StepAtol>(
             h = left;
         }
         // Give up if the step is lost in the rounding of t.
-        if !last && h <= least_step(t) {
+        if !last && h <= clock.least_step() {
             r.status = trouble;
             return r;
         }
@@ -259,7 +260,8 @@ fn solve_steps<M: Tableau, A: StepAtol>(
         // A non-finite stage makes `err` NaN or infinite, which fails this test.
         if err <= 1.0 {
             // The step is good: go on to the new state.
-            t = if last { t1 } else { t + dir * h };
+            t = if last { t1 } else { clock.after(dir * h) };
+            clock.advance(dir * h, t, false);
             y.copy_from_slice(&cache.y_new);
             step_atol.update(y, asked.rtol, &mut []);
             r.accepted += 1;

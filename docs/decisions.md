@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: steps shorter than the rounding of the time
+
+`y' = -k (y - 1)` from 100 with `k = 1e8` worked from `t = 0`, and failed from `t = 14,400` at its first step.
+
+| Decision | | Why |
+|---|---|---|
+| The solver counts the time from the last start, and adds that to the time of the start | | a step is then never lost in rounding. What a model is given is still the usual `t`, rounded |
+| The other way was to forbid steps that are too short | | it works only if the method forgives a first step that is far too long, and the error there is not known |
+| An event in such a step is found by its state | | its time is rounded, but the state at it still counts. The tape notes the point of the step for the way back |
+
 ## 1 January 2027: descriptive names
 
 Only names changed, so steps and results are the same. Older entries on this page keep the names of their time.

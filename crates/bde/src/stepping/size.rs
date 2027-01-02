@@ -4,12 +4,48 @@ use crate::options::SolverOptions;
 use crate::problem::OdeProblem;
 use crate::vector::scaled_norm;
 
-/// No step from `t` is shorter than this: next to `t`, a shorter one would be lost in rounding. At `t = 0` nothing gets lost, and the
-/// second number only ends a solve that fails with every step. The length of the solve has no part in this: a solve to 1e11 may
-/// have to start with steps of 1e-6.
-pub(crate) fn least_step(t: f64) -> f64 {
-    (4.0 * f64::EPSILON * t.abs()).max(1e-40)
+/// The time of a solve, counted from where it last started, as after a dose. A model that is fast there needs steps that are shorter than the
+/// distance between two numbers near `t`: near 14,400 that is 2e-12. Added to `t` itself, such steps would be lost. So a solve can take the same
+/// steps wherever it starts.
+#[derive(Clone)]
+pub(crate) struct StepClock {
+    start: f64,
+    /// How far the solve is from there, with its sign.
+    elapsed: f64,
 }
+
+impl StepClock {
+    pub(crate) fn new(t: f64) -> StepClock {
+        StepClock { start: t, elapsed: 0.0 }
+    }
+
+    /// The time after a step of `h`.
+    #[inline]
+    pub(crate) fn after(&self, h: f64) -> f64 {
+        self.start + (self.elapsed + h)
+    }
+
+    /// A good step of `h` was made. With `restart`, the solve starts anew from `t`.
+    #[inline]
+    pub(crate) fn advance(&mut self, h: f64, t: f64, restart: bool) {
+        if restart {
+            *self = StepClock::new(t);
+        } else {
+            self.elapsed += h;
+        }
+    }
+
+    /// No step is shorter than this: it would be lost in the rounding of the time since the start. At the start nothing gets lost, and the
+    /// second number only ends a solve that fails with every step. The length of the solve has no part in this: a solve to 1e11 may
+    /// have to start with steps of 1e-6.
+    #[inline]
+    pub(crate) fn least_step(&self) -> f64 {
+        (4.0 * f64::EPSILON * self.elapsed.abs()).max(LEAST)
+    }
+}
+
+/// The shortest step at a start.
+const LEAST: f64 = 1e-40;
 
 /// The PI control of the step size: the factor is `0.9 err^-alpha err_prev^beta`. E. Hairer and G. Wanner, Solving Ordinary Differential
 /// Equations II, section IV.2.
@@ -127,5 +163,5 @@ pub(crate) fn initial_step(
         h = h0;
     }
     // A guess that is too short is worth an attempt with a step that is not.
-    h.max(4.0 * least_step(t)).min(span)
+    h.max(4.0 * LEAST).min(span)
 }

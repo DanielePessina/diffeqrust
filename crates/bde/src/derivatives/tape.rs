@@ -15,6 +15,7 @@ use crate::linear::systems::LinearSystem;
 use crate::methods::bdf::{DRIFT, HARMONIC, MOST, ROW, SLOW, alpha, relaxation, rescaling};
 use crate::methods::rosenbrock::SolverCache;
 use crate::problem::{OdeProblem, SparsityPattern};
+use crate::stepping::track::point_in_step;
 use crate::vector::{all_finite, column_times, copy};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,6 +39,8 @@ pub(crate) struct TapeEntry {
     pub(crate) h: f64,
     pub(crate) k: usize,
     pub(crate) at: usize,
+    /// Where in the step the solve went on: 1 at its end, less at an event.
+    pub(crate) end: f64,
 }
 
 /// Which kind of method made the steps.
@@ -186,12 +189,12 @@ impl Tape {
 
     /// Notes anything but a step.
     fn note(&mut self, what: TapeEntryKind, t: f64, at: usize) {
-        self.entries.push(TapeEntry { kind: what, t, h: 0.0, k: 0, at });
+        self.entries.push(TapeEntry { kind: what, t, h: 0.0, k: 0, at, end: 1.0 });
     }
 
     /// A step ended at `t`. What it leaves, such as `J`, comes next.
     pub(crate) fn note_step(&mut self, t: f64, h: f64, order: usize) {
-        self.entries.push(TapeEntry { kind: TapeEntryKind::Step, t, h, k: order, at: self.slopes });
+        self.entries.push(TapeEntry { kind: TapeEntryKind::Step, t, h, k: order, at: self.slopes, end: 1.0 });
     }
 
     /// A step of BDF ended at `t` in the state `y`.
@@ -203,6 +206,13 @@ impl Tape {
     /// The step from `t` was thrown away, because the model switched its equations at its start.
     pub(crate) fn drop_step(&mut self) {
         self.entries.pop_if(|last| last.kind == TapeEntryKind::Step);
+    }
+
+    /// The solve goes on from the point `end` inside the last step, where an event is.
+    pub(crate) fn cut_step(&mut self, end: f64) {
+        if let Some(step) = self.entries.last_mut().filter(|last| last.kind == TapeEntryKind::Step) {
+            step.end = end;
+        }
     }
 
     /// The way back needs J and df/dp here. False if the model does not give both, or if there is no room for them.
@@ -558,7 +568,7 @@ impl Tape {
                 }
                 TapeEntryKind::Step => {
                     // The states inside the step that were used: where the solve went on, and saved ones.
-                    self.spread(&mut b, note, t);
+                    self.spread(&mut b, note, note.end);
                     while saved > 0 && self.place[saved - 1] == i {
                         saved -= 1;
                         copy(&mut b.state, &weights[saved * n..(saved + 1) * n]);
@@ -567,7 +577,8 @@ impl Tape {
                         if bound != NOTHING && !(self.fetch(&mut q, p, bound) && self.back_settle(&mut b, l, &q, bound, gradient)) {
                             return false;
                         }
-                        self.spread(&mut b, note, times[saved]);
+                        let x = if times[saved] == t { note.end } else { point_in_step(times[saved], note.t, note.h) };
+                        self.spread(&mut b, note, x);
                     }
                     // Back through the step, to the note before it.
                     let old = self.entries[i - 1];
@@ -612,13 +623,13 @@ impl Tape {
         }
     }
 
-    /// `state`, at the time `t` in this step, was made from what the step found: gives each part its share. Clears `state`.
-    pub(crate) fn spread(&self, b: &mut AdjointState, s: TapeEntry, t: f64) {
+    /// `state`, at the point `x` of this step, was made from what the step found: gives each part its share. Clears `state`.
+    pub(crate) fn spread(&self, b: &mut AdjointState, s: TapeEntry, x: f64) {
         match self.coefficients.family {
-            MethodFamily::Bdf => b.spread_bdf(s, t, self.n),
-            MethodFamily::Dirk => self.spread_dirk(b, s, t),
-            MethodFamily::Radau => spread_radau(b, s, t),
-            MethodFamily::Rosenbrock => self.spread_rosenbrock(b, s, t),
+            MethodFamily::Bdf => b.spread_bdf(s, x, self.n),
+            MethodFamily::Dirk => self.spread_dirk(b, s, x),
+            MethodFamily::Radau => spread_radau(b, x),
+            MethodFamily::Rosenbrock => self.spread_rosenbrock(b, x),
         }
         b.state.fill(0.0);
     }
@@ -626,9 +637,9 @@ impl Tape {
 
 impl AdjointState {
     /// For BDF a state is a sum of the differences after the step.
-    pub(crate) fn spread_bdf(&mut self, s: TapeEntry, t: f64, n: usize) {
+    pub(crate) fn spread_bdf(&mut self, s: TapeEntry, x: f64, n: usize) {
         // As in `look_back`.
-        let x = if t == s.t { 0.0 } else { (t - s.t) / s.h };
+        let x = x - 1.0;
         let mut c = 1.0;
         for j in 0..=s.k {
             if j > 0 {

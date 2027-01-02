@@ -55,7 +55,9 @@ At 1e-9, foodweb counts three methods and nerve two: the others took too long. E
 
 ## When a step is too short
 
-The shortest step depends only on the time: `4 eps |t|`, about what still moves `t` in rounding (`least_step` in `crates/bde/src/stepping/size.rs`). At `t = 0` it is 1e-40, which only ends a solve that fails with every step. The length of the solve has no part in it: Robertson's problem to 1e11 needs steps of 1e-6 at its start.
+Steps are counted from where the solve last started, as at a dose or another event (`StepClock` in `crates/bde/src/stepping/size.rs`). So a solve takes the same steps wherever it starts: near `t = 14,400` two numbers are 2e-12 apart, and a fast model can begin with steps of 1e-15 there. The time of such a step is rounded, but its length and its state are not.
+
+The shortest step is `4 eps` times the time since that start, and 1e-40 at the start itself, which only ends a solve that fails with every step. The length of the solve has no part in it: Robertson's problem to 1e11 needs steps of 1e-6 at its start.
 
 If a solve ends there, the status says why the last attempt failed:
 
@@ -63,7 +65,7 @@ If a solve ends there, the status says why the last attempt failed:
 |---|---|
 | `NonFinite` | a number was NaN or infinite |
 | `Singular` | the matrix had no factors |
-| `StepTooSmall` | all was finite, but the error stayed too large: the solution goes to infinity or jumps, or the tolerance is too tight. Far from `t = 0`, a fast start can also need steps that the time cannot show; then count the time from the start |
+| `StepTooSmall` | all was finite, but the error stayed too large: the solution goes to infinity or jumps, or the tolerance is too tight |
 
 At the start of a DAE, `settle` first tries a step of `1e-9` of the way to the end, and shorter ones if that fails. A constraint that depends on the time is looked at over a time in which the states change by at most a thousandth.
 

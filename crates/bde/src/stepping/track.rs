@@ -60,10 +60,11 @@ pub(crate) const SWITCHES: usize = 8;
 pub(crate) trait Inside: Fn(f64, &mut [f64]) {}
 impl<F: Fn(f64, &mut [f64])> Inside for F {}
 
-/// A step from `t0` to `t1`, where the state is `y_new`.
+/// A step from `t0` to `t1`, where the state is `y_new`. Its length `h`, with a sign, can be shorter than the rounding of both times; see `StepClock`.
 pub(crate) struct Step<'a, F> {
     pub(crate) t0: f64,
     pub(crate) t1: f64,
+    pub(crate) h: f64,
     pub(crate) y_new: &'a [f64],
     pub(crate) inside: F,
 }
@@ -71,12 +72,22 @@ pub(crate) struct Step<'a, F> {
 impl<F> Step<'_, F> {
     /// The time at the point `x`, which goes from 0 to 1.
     pub(crate) fn time(&self, x: f64) -> f64 {
-        self.t0 + x * (self.t1 - self.t0)
+        self.t0 + x * self.h
+    }
+
+    /// The point at the time `t`; the same as in `Tape::back`.
+    fn point(&self, t: f64) -> f64 {
+        point_in_step(t, self.t1, self.h)
     }
 
     pub(crate) fn length(&self) -> f64 {
-        (self.t1 - self.t0).abs()
+        self.h.abs()
     }
+}
+
+/// Where the time `t` is in a step of `h` that ends at `t1`: 0 is its start, and 1 its end.
+pub(crate) fn point_in_step(t: f64, t1: f64, h: f64) -> f64 {
+    (1.0 + (t - t1) / h).clamp(0.0, 1.0)
 }
 
 #[derive(Clone)]
@@ -315,7 +326,7 @@ impl EventTracker {
         if self.next == 0 {
             s.states = Vec::with_capacity(s.times.len() * y.len());
         }
-        self.save(p, s, &Step { t0: t, t1: t, y_new: y, inside: |_: f64, out: &mut [f64]| out.copy_from_slice(y) });
+        self.save(p, s, &Step { t0: t, t1: t, h: 0.0, y_new: y, inside: |_: f64, out: &mut [f64]| out.copy_from_slice(y) });
         self.save_after(s, t, y, o);
         self.doubt_more(p, t, y);
         self.y.copy_from_slice(y);
@@ -399,7 +410,7 @@ impl EventTracker {
     /// Saves the states up to `t1`, the end of a step from `t0` where the state is `y_new`.
     pub(crate) fn save<P: OdeProblem>(&mut self, p: &mut P, s: &mut SavedStates, step: &Step<'_, impl Inside>) {
         // Each saved time up to `t1`: the end state, or a state from inside the step.
-        let Step { t0, t1, y_new: y1, .. } = *step;
+        let Step { t1, y_new: y1, .. } = *step;
         let width = if s.tape.on { self.n } else { y1.len() };
         while self.next < s.times.len() && self.dir * (s.times[self.next] - t1) <= 0.0 {
             let t = s.times[self.next];
@@ -407,7 +418,7 @@ impl EventTracker {
                 s.states.extend_from_slice(&y1[..width]);
                 s.tape.saved();
             } else {
-                (step.inside)((t - t0) / (t1 - t0), &mut self.z);
+                (step.inside)(step.point(t), &mut self.z);
                 s.tape.saved_inside();
                 if self.settles
                     && !(self.state_derivative.settle_inside(p, t, self.n, &mut self.z)
@@ -583,6 +594,7 @@ impl EventTracker {
         if end == 1.0 {
             self.y.copy_from_slice(step.y_new);
         } else {
+            s.tape.cut_step(end);
             (step.inside)(end, &mut self.y);
             if self.settles
                 && !(self.state_derivative.settle_inside(p, te, n, &mut self.y)
@@ -592,7 +604,7 @@ impl EventTracker {
             }
         }
         let y = take(&mut self.y);
-        self.save(p, s, &Step { t0: step.t0, t1: te, y_new: &y, inside: |x: f64, out: &mut [f64]| (step.inside)(x * end, out) });
+        self.save(p, s, &Step { t0: step.t0, t1: te, h: end * step.h, y_new: &y, inside: |x: f64, out: &mut [f64]| (step.inside)(x * end, out) });
         self.y = y;
         // The event functions there.
         p.event_values(te, &self.y[..n], &mut self.gm);
