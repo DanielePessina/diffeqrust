@@ -63,10 +63,10 @@ FUNCTIONS = f'<listOfFunctionDefinitions><functionDefinition id="double">{MATH}<
 
 
 def network(rate=f"<piecewise><piece><ci>k</ci><apply><leq/>{TIME}<ci>stop</ci></apply></piece><otherwise><cn>0</cn></otherwise></piecewise>",
-            volume=2, species="", functions="", rules="", after=""):
+            volume=2, species='initialConcentration="1"', functions="", rules="", after=""):
     """x is made at the given rate, from nothing."""
     text = f'''{HEAD}{functions}<listOfCompartments><compartment id="v" size="{volume}"/></listOfCompartments>
-        <listOfSpecies><species id="x" compartment="v" initialConcentration="1" {species}/></listOfSpecies>
+        <listOfSpecies><species id="x" compartment="v" {species}/></listOfSpecies>
         <listOfParameters><parameter id="k" value="3"/><parameter id="stop" value="2.3"/><parameter id="r" value="0" constant="false"/></listOfParameters>
         {rules}<listOfReactions><reaction id="make" reversible="false"><listOfProducts><speciesReference species="x"/></listOfProducts>
         <kineticLaw>{MATH}{rate}</math></kineticLaw></reaction></listOfReactions>{after}</model></sbml>'''
@@ -90,6 +90,23 @@ def test_pieces_that_leave_nothing_out_need_no_otherwise():
     np.testing.assert_allclose(r.y["x"][-1], 1 + 3 * 2 / 2, rtol=1e-13)
 
 
+@pytest.mark.parametrize("first, start", [('initialConcentration="1"', 1.0), ('initialAmount="2"', 1.0)])
+def test_a_species_as_an_amount(first, start):
+    # It goes away at a rate that reads it. As an amount it is twice the concentration, as the volume is 2, and so is what the rate reads.
+    rate = "<apply><times/><cn>-0.5</cn><ci>x</ci></apply>"
+    options = dict(solver=BDF(rtol=1e-10, atol=1e-12))
+    amount = network(rate=rate, species=f'{first} hasOnlySubstanceUnits="true"').model().solve([0, 2], **options)
+    np.testing.assert_allclose(amount.y["x"], 2 * start * np.exp([0, -0.5 * 2]), rtol=1e-8)
+    concentration = network(rate=rate, species=first).model().solve([0, 2], **options)
+    np.testing.assert_allclose(concentration.y["x"], start * np.exp([0, -0.5 * 2 / 2]), rtol=1e-8)
+
+
+@pytest.mark.parametrize("name, value", [("sin", np.sin(3)), ("cos", np.cos(3)), ("tan", np.tan(3)), ("ln", np.log(3)), ("exp", np.exp(3))])
+def test_functions_and_pi(name, value):
+    rate = f"<apply><times/><pi/><apply><{name}/><ci>k</ci></apply></apply>"
+    np.testing.assert_allclose(network(rate=rate).model().f(0.0, [1.0], {"k": 3.0, "stop": 0.0}), [np.pi * value / 2], rtol=1e-14)
+
+
 def test_what_is_not_supported_is_named():
     rule = lambda kind, attribute="": f"<listOfRules><{kind} {attribute}>{MATH}<cn>1</cn></math></{kind}></listOfRules>"
     event = f"<listOfEvents><event><trigger>{MATH}<apply><gt/>{TIME}<cn>1</cn></apply></math></trigger><listOfEventAssignments><eventAssignment variable=\"r\">{MATH}<cn>1</cn></math></eventAssignment></listOfEventAssignments></event></listOfEvents>"
@@ -97,9 +114,8 @@ def test_what_is_not_supported_is_named():
         (dict(after=event), "event"),
         (dict(rules=rule("rateRule", 'variable="r"')), "rateRule"),
         (dict(functions=FUNCTIONS), "functionDefinition"),
-        (dict(species='boundaryCondition="true"'), "reactions do not change.*'x'"),
-        (dict(species='hasOnlySubstanceUnits="true"'), "amount instead of a concentration.*'x'"),
-        (dict(rate="<apply><sin/><ci>k</ci></apply>"), "sin"),
+        (dict(species='initialConcentration="1" boundaryCondition="true"'), "reactions do not change.*'x'"),
+        (dict(rate="<apply><arcsinh/><ci>k</ci></apply>"), "asinh"),
         (dict(rate=f"<piecewise><piece><ci>k</ci><apply><leq/>{TIME}<ci>stop</ci></apply></piece></piecewise>"), "without `otherwise`"),
     ]:
         with pytest.raises(NotImplementedError, match=message):
@@ -135,6 +151,17 @@ def test_cells_at_rest_before_each_experiment():
     p = read(FILES / "brannmark" / "problem.yaml")
     assert all(e.start.parameters["insulin_dose_1"] == 0 and e.name.endswith(" after Dose_0") for e in p.experiments)
     assert "insulin_dose_1" in p.experiments[0].parameters and len({e.parameters["insulin_dose_1"] for e in p.experiments}) > 1
+
+
+def test_species_that_a_condition_sets(changed):
+    p = read(FILES / "armistead" / "problem.yaml")
+    assert [e.parameters["initial_Cer"] for e in p.experiments] == [0.988, 0.822] and "Cer" not in p.model.parameters
+    r = p.model.solve([0.0, 1.0], p.experiments[1].parameters)
+    assert r.y["Cer"][0] == 0.822 and r.y["S1P"][0] == 2.07
+    # Cells at rest before would keep what the run to rest gave, or begin again: the reader does not know that yet.
+    path = changed("brannmark", "conditions.tsv", "insulin_time_2", "IR")
+    with pytest.raises(NotImplementedError, match="the species 'IR'.*begins at rest"):
+        read(path)
 
 
 def test_noise_of_logarithms():
