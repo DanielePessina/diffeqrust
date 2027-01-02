@@ -2,6 +2,19 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: more of PEtab
+
+Logarithms of measurements, priors and steady starts, which 11 of the 35 problems of the benchmark collection need.
+
+| Decision | Why |
+|---|---|
+| `petab.read` only hands over `transformation` and `priors`. `workflows/fit_petab.py` computes with them | the package has no misfit of its own, and a user may want another one |
+| A `Prior` keeps the name of the distribution in PEtab | `logNormal` is a density of the number and `parameterScaleNormal` one of its logarithm. They have other best fits, so one name for both would be wrong |
+| An unknown on the scale `log` is in `log10` too, and its prior is converted | the base changes the unit of the search and nothing else |
+| A pair of a condition to rest in and one to measure in is an `Experiment`, with `start=steady(...)` | that is what PEtab means by it, and runs to rest that are alike are shared |
+| A column that PEtab does not define gives a warning. It was an error | the format allows more columns, and five problems have some. A misspelt name still shows |
+| Another `initializationPrior` than the bounds is an error | `Problem` has no place for it, and no problem of the collection has one |
+
 ## 2 January 2027: the timings page has 29 models
 
 | Decision | Why |

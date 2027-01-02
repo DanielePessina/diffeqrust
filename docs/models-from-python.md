@@ -148,7 +148,6 @@ Outputs are worked out after the solve, at the times asked for. So they do not c
 - `sim.index` has three arrays, `experiment`, `time` and `name`, each as long as the values. As a data frame: `pandas.DataFrame(sim.index._asdict())`.
 - A solve that fails gives NaN, so that the optimiser turns back. pyPESTO does the same with its own simulator.
 - With `start=steady(...)`, the parameters for the run to rest stand behind those of the solve in each row, so an unknown can be in both. Experiments with the same run share it.
-- Not covered: reading a start in the steady state from a PEtab file.
 
 `python/examples/boehm2014_fit.py` fits Boehm's six rates to its 48 measurements with SciPy's `least_squares`, from random starts on several threads. The best of 40 fits is the best one known, with a minus log-likelihood of 138.222. Two found it; 20 ended in another valley at 147.5, so one start is not enough.
 
@@ -171,7 +170,13 @@ If two measurements in one experiment have different scales, that experiment is 
 
 [PEtab](https://petab.readthedocs.io) describes a fit in files: a model in SBML, and tables. The extra `[petab]` brings the packages that read them, see [Install](getting-started.md#install).
 
-`petab.read("fujita/problem.yaml")` returns the `model`, an `Experiment` for each condition, the unknown numbers with their bounds and published values, and the measurements as plain dictionaries. A condition can name an unknown of its own. `workflows/fit_petab.py` makes a misfit of these and fits it. Boehm and Fujita work, and agree with the published likelihoods to 2e-5. What is not supported raises an error that names it.
+`petab.read("fujita/problem.yaml")` returns the `model`, an `Experiment` for each condition, the unknown numbers with their bounds and published values, and the measurements as plain dictionaries. A condition can name an unknown of its own. `workflows/fit_petab.py` makes a misfit of these and of the priors, and fits it. What is not supported raises an error that names it.
+
+- **Steady starts.** Each pair of a `preequilibrationConditionId` and a `simulationConditionId` is an experiment with `start=steady(...)`.
+- **Logarithms.** A measurement says in `transformation` whether its noise is that of a logarithm. Unknowns with the scale `log` are in `log10` too, as the base only changes the unit of the search. Priors on that scale are converted.
+- **Other columns.** A column that PEtab does not define gives a warning and is ignored.
+
+Of the 35 problems in the [benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab), 18 can be read and solved. Where the likelihood at the published parameters is known from AMICI's tests, ours agrees to 0.002 or better, and the others agree with the simulations in the collection, except Perelson, whose file belongs to other parameters (2 January 2027).
 
 ### Inside JAX
 

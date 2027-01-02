@@ -11,7 +11,7 @@ pytest.importorskip("petab")
 sys.path.insert(0, str(Path(__file__).parents[1] / "examples"))
 import boehm2014
 from diffeqrust import BDF
-from diffeqrust.petab import read
+from diffeqrust.petab import Prior, read
 from diffeqrust.sbml import Network
 from tables import end, table
 
@@ -84,6 +84,12 @@ def test_a_step_in_time_is_met_exactly(stop):
     np.testing.assert_allclose(r.y["x"][-1], 1 + 3 * stop / 2, rtol=1e-13)
 
 
+def test_pieces_that_leave_nothing_out_need_no_otherwise():
+    piece = lambda value, comparison: f"<piece><cn>{value}</cn><apply><{comparison}/>{TIME}<ci>stop</ci></apply></piece>"
+    r = network(rate=f"<piecewise>{piece(3, 'leq')}{piece(0, 'gt')}</piecewise>").model().solve([0, 5], {"stop": 2.0}, solver=BDF(rtol=1e-6, atol=1e-6))
+    np.testing.assert_allclose(r.y["x"][-1], 1 + 3 * 2 / 2, rtol=1e-13)
+
+
 def test_what_is_not_supported_is_named():
     rule = lambda kind, attribute="": f"<listOfRules><{kind} {attribute}>{MATH}<cn>1</cn></math></{kind}></listOfRules>"
     event = f"<listOfEvents><event><trigger>{MATH}<apply><gt/>{TIME}<cn>1</cn></apply></math></trigger><listOfEventAssignments><eventAssignment variable=\"r\">{MATH}<cn>1</cn></math></eventAssignment></listOfEventAssignments></event></listOfEvents>"
@@ -111,8 +117,10 @@ def test_an_unknown_of_one_condition(tmp_path):
     assert "dose" in p.unknown and [e.parameters["EGF_0"] for e in p.experiments] == ["dose", 0.3, 1.0, 3.0, 10.0, 30.0]
 
 
-def test_what_the_tables_have_too_much_is_named(tmp_path):
-    def changed(name, file, old, new):
+@pytest.fixture
+def changed(tmp_path):
+    """A copy of a problem with something else in one of its files."""
+    def change(name, file, old, new):
         folder = tmp_path / str(len(list(tmp_path.iterdir())))
         shutil.copytree(FILES / name, folder)
         text = (folder / file).read_text()
@@ -120,10 +128,52 @@ def test_what_the_tables_have_too_much_is_named(tmp_path):
         (folder / file).write_text(text.replace(old, new, 1))
         return folder / "problem.yaml"
 
+    return change
+
+
+def test_cells_at_rest_before_each_experiment():
+    p = read(FILES / "brannmark" / "problem.yaml")
+    assert all(e.start.parameters["insulin_dose_1"] == 0 and e.name.endswith(" after Dose_0") for e in p.experiments)
+    assert "insulin_dose_1" in p.experiments[0].parameters and len({e.parameters["insulin_dose_1"] for e in p.experiments}) > 1
+
+
+def test_noise_of_logarithms():
+    p = read(FILES / "borghans" / "problem.yaml")
+    assert {m["transformation"] for m in p.measurements} == {"log10"}
+    assert {m["transformation"] for m in read(FILES / "boehm" / "problem.yaml").measurements} == {"lin"}
+
+
+def test_priors(changed):
+    head, rate = "nominalValue\testimate", "0.026982514033029\t1"
+    path = changed("boehm", "parameters.tsv", head, head + "\tobjectivePriorType\tobjectivePriorParameters")
+    table = path.with_name("parameters.tsv")
+    plain = table.read_text()
+    assert read(path).priors == [None] * 9
+    for kind, scale, prior in [("parameterScaleNormal", "log10", (-1.5, 0.2)), ("laplace", "log10", (-1.5, 0.2)),
+                               ("parameterScaleNormal", "log", (-1.5 / np.log(10), 0.2 / np.log(10))), ("normal", "log", (-1.5, 0.2))]:
+        # A logarithm to base e becomes one to base 10.
+        table.write_text(plain.replace(rate, f"{rate}\t{kind}\t-1.5; 0.2").replace("\tlog10\t", f"\t{scale}\t", 1))
+        p = read(path)
+        assert p.priors == [Prior(kind, prior)] + [None] * 8 and p.log10[0] == p.unknown[0]
+
+
+def test_a_first_guess_that_is_not_from_the_bounds_is_named(changed):
+    head, rate = "nominalValue\testimate", "0.026982514033029\t1"
+    path = changed("boehm", "parameters.tsv", head, head + "\tinitializationPriorType\tinitializationPriorParameters")
+    table = path.with_name("parameters.tsv")
+    table.write_text(table.read_text().replace(rate, rate + "\tnormal\t0;1"))
+    with pytest.raises(NotImplementedError, match="initializationPriorType 'normal'"):
+        read(path)
+
+
+def test_a_column_that_petab_does_not_have(changed):
+    with pytest.warns(UserWarning, match="ignored: 'weather' in the table of parameters"):
+        read(changed("boehm", "parameters.tsv", "parameterName", "weather"))
+
+
+def test_what_the_tables_have_too_much_is_named(changed):
     for change, message in [
-        (("boehm", "observables.tsv", "lin\tnormal", "log10\tnormal"), "observableTransformation 'log10'"),
         (("boehm", "observables.tsv", "lin\tnormal", "lin\tlaplace"), "noiseDistribution 'laplace'"),
-        (("boehm", "measurements.tsv", "pSTAT5A_rel\t\tmodel1_data1", "pSTAT5A_rel\tmodel1_data1\tmodel1_data1"), "'preequilibrationConditionId'"),
         (("boehm", "measurements.tsv", "\t240.0\t", "\tinf\t"), "infinite time"),
     ]:
         with pytest.raises(NotImplementedError, match=message):

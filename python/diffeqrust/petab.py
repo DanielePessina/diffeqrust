@@ -3,7 +3,9 @@
 The `petab` package reads and checks the files. It comes with `pip install diffeqrust[petab]`. What is not supported here
 raises an error that names it. The files for figures are not read.
 """
+import warnings
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 try:
@@ -15,13 +17,22 @@ except ImportError as e:
 from .model import Model
 from .sbml import Network, translate
 from .simulator import Experiment
+from .steady import steady
 
-# The columns that are used here, or only describe something.
-_COLUMNS = {
-    "parameter": {"parameterName", "parameterScale", "lowerBound", "upperBound", "nominalValue", "estimate"},
-    "observable": {"observableName", "observableFormula", "noiseFormula", "observableTransformation", "noiseDistribution"},
-    "measurement": {"observableId", "simulationConditionId", "measurement", "time", "observableParameters", "noiseParameters", "datasetId", "replicateId"},
-}
+# The columns of the format. The tables may have others, which mean nothing to it.
+_COLUMNS = {"parameter": petab.C.PARAMETER_DF_COLS, "observable": petab.C.OBSERVABLE_DF_COLS, "measurement": petab.C.MEASUREMENT_DF_COLS}
+
+
+class Prior(NamedTuple):
+    """What is known about an unknown number before the measurements: a `distribution` with the name that it has in PEtab, and its two parameters.
+
+    In "parameterScaleNormal", "parameterScaleLaplace" and "parameterScaleUniform" it is that of the number as the fit has it: of its logarithm to
+    base 10, if the name is in `Problem.log10`. In "normal", "laplace" and "uniform" it is that of the number itself. "logNormal" and "logLaplace" mean
+    that its natural logarithm has the normal or the Laplace distribution.
+    The parameters are the mean and the standard deviation, the location and the scale, or the lower and the upper end.
+    """
+    distribution: str
+    parameters: tuple
 
 
 @dataclass
@@ -32,11 +43,13 @@ class Problem:
                   `noise`. Scales, offsets and the like are parameters that only `outputs` uses.
     unknown       The names of the unknown numbers. `log10` are those that the problem has on a logarithmic scale.
     nominal, lower, upper  The published values of the unknown numbers and their bounds, not as logarithms.
+    priors        For each unknown number a `Prior`, or None.
     experiments   An `Experiment` for each condition: the times of its measurements, and the parameters that the tables give. Its `name` is that of
-                  the condition.
-    measurements  A dictionary for each: the name of its `observable`, `time`, `value`, the position of its `experiment`, and
+                  the condition. If the model first comes to rest in another condition, its `start` says so, and its name is "this after other".
+    measurements  A dictionary for each: the name of its `observable`, `time`, `value`, the position of its `experiment`, its `transformation`, and
                   `parameters`, which only hold for this measurement: numbers, or the names of unknown ones. If the table
                   gives the standard deviation itself, that is its `noise`, and otherwise None: then the model has it.
+                  If the `transformation` is "log" or "log10" and not "lin", the noise is that of the logarithm of the value.
     """
     model: Model
     unknown: list
@@ -44,6 +57,7 @@ class Problem:
     nominal: np.ndarray
     lower: np.ndarray
     upper: np.ndarray
+    priors: list
     experiments: list
     measurements: list
 
@@ -60,19 +74,38 @@ def read(path):
     estimated = table["estimate"].astype(int) == 1
     unknown = table[estimated]
     fixed = {name: float(v) for name, v in table.loc[~estimated, "nominalValue"].items()}
-    conditions = list(dict.fromkeys(files.measurement_df["simulationConditionId"]))
+    conditions = list(dict.fromkeys(_conditions(files)))
     measurements = _measurements(files, own, conditions, fixed, set(unknown.index))
     column = lambda name: unknown[name].to_numpy(dtype=np.float64)
-    return Problem(model, list(unknown.index), list(unknown.index[unknown["parameterScale"] == "log10"]), column("nominalValue"), column("lowerBound"), column("upperBound"),
-                   _experiments(files, network, conditions, fixed, set(unknown.index), measurements), measurements)
+    return Problem(model, list(unknown.index), list(unknown.index[unknown["parameterScale"] != "lin"]), column("nominalValue"), column("lowerBound"), column("upperBound"),
+                   [_prior(row) for _, row in unknown.iterrows()], _experiments(files, network, conditions, fixed, set(unknown.index), measurements), measurements)
+
+
+def _prior(row):
+    """A natural logarithm is log(10) times that to base 10, and so are its mean and its standard deviation."""
+    if _empty(row.get("objectivePriorParameters")):
+        return None
+    kind = _or(row.get("objectivePriorType"), "parameterScaleUniform")
+    unit = np.log(10) if row["parameterScale"] == "log" and kind.startswith("parameterScale") else 1.0
+    return Prior(kind, tuple(float(v) / unit for v in row["objectivePriorParameters"].split(";")))
+
+
+def _conditions(files):
+    """For each measurement, the condition in which the model comes to rest before, or None, and that of the measurement."""
+    table = files.measurement_df
+    before = table.get("preequilibrationConditionId", [None] * len(table))
+    return [(_or(b, None), c) for b, c in zip(before, table["simulationConditionId"])]
 
 
 def _experiments(files, network, conditions, fixed, unknown, measurements):
     """One for each condition. The table of conditions comes before that of the parameters, and can name an unknown."""
-    found, table = [], files.condition_df
-    for k, name in enumerate(conditions):
-        given = {**{n: v for n, v in fixed.items() if n in network.parameters}, **{n: _number(table.loc[name, n], fixed, unknown) for n in table if n in network.parameters}}
-        found.append(Experiment(sorted({m["time"] for m in measurements if m["experiment"] == k}), parameters=given, t0=0.0, name=name))
+    table, everywhere = files.condition_df, {n: v for n, v in fixed.items() if n in network.parameters}
+    given = lambda condition: {n: _number(table.loc[condition, n], fixed, unknown) for n in table if n in network.parameters}
+    found = []
+    for k, (before, name) in enumerate(conditions):
+        start = None if before is None else steady(given(before))
+        found.append(Experiment(sorted({m["time"] for m in measurements if m["experiment"] == k}), parameters={**everywhere, **given(name)}, start=start, t0=0.0,
+                                name=name if before is None else f"{name} after {before}"))
     return found
 
 
@@ -91,7 +124,7 @@ def _with_observables(files, network):
 
 def _measurements(files, own, conditions, fixed, unknown):
     measurements = []
-    for _, row in files.measurement_df.iterrows():
+    for condition, (_, row) in zip(_conditions(files), files.measurement_df.iterrows()):
         name = row["observableId"]
         # `observableParameter1_pAkt` in a formula stands for the first entry in the row.
         given = {f"{what}Parameter{i}_{name}": v for what in ("observable", "noise")
@@ -101,9 +134,17 @@ def _measurements(files, own, conditions, fixed, unknown):
         parameters = {n: _number(given.get(n, n), fixed, unknown) for n in own[name]}
         plain = str(files.observable_df.loc[name, "noiseFormula"])  # Often nothing but the entry in the row.
         noise = parameters.pop(plain) if isinstance(parameters.get(plain), float) and plain == f"noiseParameter1_{name}" else None
-        measurements.append(dict(observable=name, time=float(row["time"]), value=float(row["measurement"]), experiment=conditions.index(row["simulationConditionId"]),
-                                 parameters=parameters, noise=noise))
+        measurements.append(dict(observable=name, time=float(row["time"]), value=float(row["measurement"]), experiment=conditions.index(condition),
+                                 transformation=_or(files.observable_df.loc[name].get("observableTransformation"), "lin"), parameters=parameters, noise=noise))
     return measurements
+
+
+def _empty(v):
+    return v is None or v == "" or v != v
+
+
+def _or(v, usual):
+    return usual if _empty(v) else v
 
 
 def _number(v, fixed, unknown):
@@ -121,19 +162,17 @@ def _number(v, fixed, unknown):
 
 
 def _check(files, network):
-    """Raises an error for everything in the tables that the code above would ignore."""
+    """Raises an error for everything in the tables that has a meaning and that the code above would ignore."""
     def refuse(what):
         raise NotImplementedError(f"PEtab: {what} is not supported yet")
 
-    empty = lambda v: v is None or v == "" or v != v
     tables = {"parameter": files.parameter_df, "observable": files.observable_df, "measurement": files.measurement_df}
     for what, table in tables.items():
-        for column in table:
-            if column not in _COLUMNS[what] and not all(map(empty, table[column])):
-                refuse(f"the column {column!r} in the table of {what}s")
-    for what, column, known in [("parameter", "parameterScale", {"lin", "log10"}), ("observable", "observableTransformation", {"lin"}), ("observable", "noiseDistribution", {"normal"})]:
+        if more := [column for column in table if column not in _COLUMNS[what] and not all(map(_empty, table[column]))]:
+            warnings.warn(f"PEtab: not a part of the format, and ignored: {', '.join(map(repr, more))} in the table of {what}s", stacklevel=3)
+    for what, column, known in [("observable", "noiseDistribution", {"normal"}), ("parameter", "initializationPriorType", {"parameterScaleUniform"}), ("parameter", "initializationPriorParameters", ())]:
         for v in tables[what].get(column, ()):
-            if not empty(v) and v not in known:
+            if not _empty(v) and v not in known:
                 refuse(f"{column} {v!r}")
     if not np.all(np.isfinite(files.measurement_df["time"].astype(float))):
         refuse("a measurement at infinite time, in the steady state,")
@@ -146,5 +185,5 @@ def _check(files, network):
         if name in estimated:
             refuse(f"{name!r}, which is unknown and also in the table of conditions,")
         for v in files.condition_df[name]:
-            if empty(v):
+            if _empty(v):
                 refuse(f"an empty entry for {name!r} in the table of conditions")

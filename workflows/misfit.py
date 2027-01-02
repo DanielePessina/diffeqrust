@@ -16,6 +16,7 @@ class Measurement:
                 `{"scale": "scale_A", "offset": 0.1}`. Other measurements in the experiment may be solved together with this one, so
                 give them the same parameters if their observable uses them too.
     noise       Its standard deviation, if that is known. Otherwise the model gives it.
+    transformation  "log" or "log10" if it is the logarithm of the value that is normally distributed. The noise is then that of the logarithm.
     """
     observable: str
     time: float
@@ -23,6 +24,7 @@ class Measurement:
     parameters: dict = field(default_factory=dict)
     experiment: int = 0
     noise: float | None = None
+    transformation: str = "lin"
 
 
 class Misfit:
@@ -47,6 +49,8 @@ class Misfit:
         self._measured = np.array([m.value for m in self.measurements], float)
         self._noise = np.array([np.nan if m.noise is None else m.noise for m in self.measurements], float)
         self._own = np.isfinite(self._noise)  # Which ones have a noise of their own.
+        # What a natural logarithm is multiplied with, and NaN without one.
+        self._log = np.array([{"lin": np.nan, "log": 1.0, "log10": 1 / np.log(10)}[m.transformation] for m in self.measurements])
         rows, row = _rows(self.measurements)
         solves, times_of = [], [set() for _ in rows]
         for m, r in zip(self.measurements, row):
@@ -77,11 +81,16 @@ class Misfit:
         """The misfit, and its derivative by each simulated value."""
         noise = self._noise.copy()
         noise[~self._own] = values[self._noise_at]
-        off = (values[self._value_at] - self._measured) / noise
+        simulated, logs = values[self._value_at], np.isfinite(self._log)
+        off, slope, density = (simulated - self._measured) / noise, 1 / noise, np.zeros(len(noise))
+        with np.errstate(divide="ignore", invalid="ignore"):  # A logarithm of nothing: NaN, or an infinite misfit.
+            off[logs] = (self._log * np.log(simulated / self._measured) / noise)[logs]
+            slope[logs] = (self._log / simulated / noise)[logs]
+        density[logs] = np.log(self._measured / self._log)[logs]  # How much denser the values are than their logarithms.
         slopes = np.zeros(len(values))
-        np.add.at(slopes, self._value_at, off / noise)
+        np.add.at(slopes, self._value_at, off * slope)
         np.add.at(slopes, self._noise_at, ((1 - off**2) / noise)[~self._own])
-        return np.sum(0.5 * np.log(2 * np.pi * noise**2) + 0.5 * off**2), slopes
+        return np.sum(0.5 * np.log(2 * np.pi * noise**2) + 0.5 * off**2 + density), slopes
 
 
 def _rows(measurements):
