@@ -84,7 +84,6 @@ def test_threads_compile_nothing_twice(make, monkeypatch):
     for kind in (formulas.Code, functions.Machine):
         compiled = kind.__init__
         monkeypatch.setattr(kind, "__init__", lambda self, *given, compiled=compiled, **more: made.append(1) or compiled(self, *given, **more))
-    monkeypatch.setenv("DIFFEQRUST_CACHE", "off")
 
     def work(m, barrier):
         barrier.wait()

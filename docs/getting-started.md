@@ -72,7 +72,7 @@ lower: [ 0.         33.46534082 10.07977253 19.7686396   5.95430171]
 - `start` and `parameters` give the names and the usual values.
 - The event adds to `upper`. The `schedule` says when and how much, and each solve can have its own.
 
-The first solve of a new model takes longer, because the equations are compiled. The compiled model is kept on disk.
+The first solve of a new model takes longer, because the equations are compiled. To keep the compiled model for the next session, name a folder: [Compile once](large-models.md#compile-once).
 
 ## Read the result
 

@@ -112,12 +112,6 @@ def test_threads_that_make_the_same_model(make, made):
     assert len(made) == count
 
 
-def test_clear_empties_it(made):
-    m = small()
-    cache.clear()
-    assert not cache.recent and np.isfinite(everything(m)).all()
-
-
 FORK = """
 import os, signal, threading
 import test_memory as t

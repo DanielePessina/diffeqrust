@@ -187,6 +187,8 @@ sim = problem.model.simulator(
 )
 ```
 
+Large models take a while to compile. `petab.read("problem.yaml", compilation_cache="compiled")` keeps the code in that folder: [Compile once](large-models.md#compile-once).
+
 The misfit is yours to write, and the problem has what it needs:
 
 - `problem.measurements` has a dictionary for each measurement. If its `transformation` is `"log"` or `"log10"`, then the noise is that of the logarithm.
