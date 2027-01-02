@@ -27,6 +27,9 @@ pub(crate) const MOST: usize = 6;
 /// How many differences a state of the highest order needs, itself included.
 pub(crate) const ROW: usize = MOST + 1;
 
+/// So many states at once go through the differences of a large model.
+const WIDE: usize = 8;
+
 pub(crate) const KAPPA: [f64; ROW] = [0.0, -0.1850, -0.1111111111111111, -0.0823, -0.0415, 0.0, 0.0];
 
 /// `1 + 1/2 + .. + 1/k`.
@@ -712,7 +715,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         j_age += 1;
         equal += 1;
         ceiling.wait = ceiling.wait.saturating_sub(1);
-        for_size!(all, advance::<>(&mut cache.k, &corr, k));
+        for_size!(all, advance::<>(&mut cache.k, &corr, k, equal > k && k < ceiling.now()));
         // Save states, and find the first event in the step, if there is one.
         let now = Step {
             t0: t,
@@ -780,27 +783,42 @@ pub(crate) fn allow_state<const N: usize>(y: &[f64], o: SolverOptions<'_>, per: 
     }
 }
 
-/// So many numbers of all differences fit into the first cache.
-const NEAR: usize = 256;
-
-/// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`.
-fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
+/// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`. With `higher`, also the one that tells the
+/// error of the next higher order: the change of the correction since the last step.
+fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize, higher: bool) {
     let n = if N > 0 { N } else { corr.len() };
     let corr = &corr[..n];
-    // Add the correction to the history, then update the lower differences.
-    for i in 0..n {
-        let v = corr[i];
-        d[(k + 2) * n + i] = v - d[(k + 1) * n + i];
-        d[(k + 1) * n + i] = v;
-    }
-    // Some numbers through all differences, then the next: all columns at once would not stay in the cache.
-    let mut from = 0;
-    while from < n {
-        let some = if N > 0 { N } else { NEAR.min(n - from) };
-        for j in (0..=k).rev() {
-            add(d, j * n + from, (j + 1) * n + from, some);
+    if higher {
+        let (last, change) = d[(k + 1) * n..(k + 3) * n].split_at_mut(n);
+        for i in 0..n {
+            change[i] = corr[i] - last[i];
         }
-        from += some;
+    }
+    // Some states through all differences, then the next.
+    if N > 0 {
+        return advance_some::<N>(d, corr, n, k, 0);
+    }
+    let whole = n - n % WIDE;
+    for x in (0..whole).step_by(WIDE) {
+        advance_some::<WIDE>(d, corr, n, k, x);
+    }
+    for x in whole..n {
+        advance_some::<1>(d, corr, n, k, x);
+    }
+}
+
+/// The `W` states from `x` on: each difference grows by the one above it, which did so before.
+#[inline(always)]
+fn advance_some<const W: usize>(d: &mut [f64], corr: &[f64], n: usize, k: usize, x: usize) {
+    let mut sum = [0.0; W];
+    sum.copy_from_slice(&corr[x..][..W]);
+    d[(k + 1) * n + x..][..W].copy_from_slice(&sum);
+    for j in (0..=k).rev() {
+        let d = &mut d[j * n + x..][..W];
+        for l in 0..W {
+            sum[l] += d[l];
+        }
+        d.copy_from_slice(&sum);
     }
 }
 
@@ -834,15 +852,6 @@ fn next_order(d: &[f64], error_weights: &[f64], n: usize, k: usize, most: usize,
         best = best.min(0.95 * between.powf(-1.0 / (order.min(k) + 1) as f64));
     }
     (order, best)
-}
-
-/// `v[to..] += v[from..]` for `n` numbers, where `to` comes before `from`.
-#[inline]
-pub(crate) fn add(v: &mut [f64], to: usize, from: usize, n: usize) {
-    let (low, high) = v.split_at_mut(from);
-    for (a, b) in low[to..to + n].iter_mut().zip(&high[..n]) {
-        *a += b;
-    }
 }
 
 #[cfg(test)]
