@@ -10,7 +10,7 @@ from . import _core, failures, schedules, steady
 from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
 from .events import Event
-from .compile.functions import places_of
+from .compile.functions import changes, places_of
 from .handle import Handle
 from .compile.reading import positions
 from .shape import Parts, Shape, inside
@@ -103,7 +103,7 @@ class Model:
         moving = [i for i in range(len(self._y)) if i not in constrained]
         self.f = way.function(self, read.equations, diagonal=moving if self.constrained else (), often=True)
         self.start = way.function(self, read.start)
-        self.changes = {name: way.function(self, rows) for name, rows in read.changes.items()}
+        self.changes = changes(self, way, read.changes)
         self.delays = {name: way.function(self, rows) for name, rows in read.delays.items()}
         self.outputs = None if read.outputs is None else way.function(self, read.outputs)
         if self.constrained:
