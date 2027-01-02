@@ -7,7 +7,7 @@ use crate::methods::rosenbrock::SolverCache;
 use crate::options::{SolveReport, SolverOptions, Status};
 use crate::problem::{Crossing, OdeProblem, SparsityPattern};
 use crate::stepping::adaptive_atol::AdaptiveAtol;
-use crate::stepping::events::{EventBracket, NONE, PARTS, counts, groups};
+use crate::stepping::events::{EventBracket, NONE, PARTS, counts, fits, groups, watched};
 use crate::vector::{all_finite, scaled_norm};
 use std::mem::take;
 
@@ -106,7 +106,11 @@ pub(crate) struct EventTracker {
     /// The event functions at the points of the step, one point after another.
     pub(crate) seen: Vec<f64>,
     pub(crate) gm: Vec<f64>,
+    /// Which event functions need no search in this step.
+    pub(crate) plain: Vec<bool>,
     pub(crate) found: Vec<EventBracket>,
+    /// The point of the step where its first events are, or infinity.
+    pub(crate) first: f64,
     /// How many events happened at the end of the last step.
     pub(crate) count: usize,
     pub(crate) z: Vec<f64>,
@@ -126,8 +130,9 @@ pub(crate) struct EventTracker {
     /// And whether that failed.
     pub(crate) answered: f64,
     pub(crate) broken: bool,
-    /// What each event function reads, see `OdeProblem::event_reads`, and the functions in the order of their groups, see `groups`.
+    /// What each event function reads, see `OdeProblem::event_reads`, without columns if the model does not say; and the functions in the order of their groups, see `groups`.
     pub(crate) reads: SparsityPattern,
+    pub(crate) watched: Option<Vec<usize>>,
     pub(crate) group: Vec<usize>,
     pub(crate) order: Vec<usize>,
 }
@@ -141,7 +146,7 @@ impl EventTracker {
         if m > 0 {
             p.event_values(t0, &y[..n], &mut g0);
         }
-        let reads = p.event_reads();
+        let reads = Some(p.event_reads()).filter(|reads| fits(reads, n, m)).unwrap_or_default();
         let group = groups(&reads, n, m);
         let mut order: Vec<usize> = (0..m).collect();
         order.sort_by_key(|&i| group[i]);
@@ -154,7 +159,9 @@ impl EventTracker {
             switched: vec![false; m],
             seen: vec![0.0; (PARTS + 1) * m],
             gm: vec![0.0; m],
+            plain: vec![false; m],
             found: vec![NONE; m],
+            first: f64::INFINITY,
             count: 0,
             z: vec![0.0; y.len()],
             y: y.to_vec(),
@@ -165,6 +172,7 @@ impl EventTracker {
             lost: false,
             answered: f64::NAN,
             broken: false,
+            watched: watched(&reads, n),
             reads,
             group,
             order,
@@ -463,7 +471,8 @@ impl EventTracker {
         }
         // Is there an event?
         self.look(p, step, some);
-        saves || self.found.iter().any(|f| f.a <= 1.0)
+        self.first = self.first_events(p, step, some);
+        saves || self.first <= 1.0
     }
 
     /// The states inside a step are a polynomial `u`, and nothing in the step control says how good it is. Puts in
@@ -508,7 +517,7 @@ impl EventTracker {
                 return (StepOutcome::Changed, step.t0);
             }
             // Go to the first event, if there is one.
-            let end = self.first_events(p, step).min(turn);
+            let end = self.first.min(turn);
             if end <= 1.0 {
                 return self.answer(p, s, end, step);
             }
@@ -562,23 +571,22 @@ impl EventTracker {
     /// finite slope there, such as `log(x)` at 0, or if they send the function back to the other side: then the solve
     /// goes on from where the side was seen, or it would never get away from `t0`.
     pub(crate) fn sides<P: OdeProblem>(&mut self, p: &mut P, t0: f64) -> f64 {
-        let mut known: Vec<bool> = self.g0.iter().map(|&g| g != 0.0).collect();
+        let mut unknown: Vec<usize> = (0..self.g0.len()).filter(|&i| self.g0[i] == 0.0).collect();
         // Look along the step, point by point.
         for j in 0..=PARTS {
             let mut seen_at = f64::INFINITY;
             let mut again = false;
             // Which functions have now left zero? Tell the model.
-            for i in 0..known.len() {
+            unknown.retain(|&i| {
                 let (x, g) = self.point(i, j);
-                if !known[i] && g.abs() > self.doubt[i] {
-                    known[i] = true;
-                    if p.on_side(i, g > 0.0, t0, &self.y[..self.n]) {
-                        seen_at = x;
-                        again = again || self.switched[i];
-                        self.switched[i] = true;
-                    }
+                let known = g.abs() > self.doubt[i];
+                if known && p.on_side(i, g > 0.0, t0, &self.y[..self.n]) {
+                    seen_at = x;
+                    again = again || self.switched[i];
+                    self.switched[i] = true;
                 }
-            }
+                !known
+            });
             // The model did not switch here: look further.
             if seen_at > 1.0 {
                 continue;

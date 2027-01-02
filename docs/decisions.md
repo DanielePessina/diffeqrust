@@ -23,6 +23,15 @@ With `y' = -y^2` and `u' = K (y^2 - u (1 + y))`, `Rodas5P` at 1e-12 needed 887 s
 | If the residual of a stage looks too large, the stage is corrected, and the size of the correction decides | | the residual was turned into an error of the state with the step size alone. Rounding in a fast rate then looked like a large error, although the state was right to the last digit, and only a much shorter step passed |
 | The cheap test with the residual stays first | | it costs no solve, and what passes there is good |
 | The same for four solves at once, and for derivatives | | they had the same rule |
+## 2 January 2027: what it costs to watch for events
+
+| Decision | | Why |
+|---|---|---|
+| Regula falsi halves the value at one end of a bracket only if the other end moved twice in a row, as M. Dowell and P. Jarratt describe it for the method of Illinois | | it was halved after every look, which spoils a straight line that is already good. An event took about 40 looks at the event functions, and now takes 6 to 9 for smooth ones |
+| Not the factor of N. Anderson and A. Bjorck, BIT 13 (1973), 253 | | 1 to 3 looks fewer, which is hardly seen in a solve |
+| Only the states that event functions read are worked out inside a step, if they are at most about a tenth of all | | nobody reads the others. One state alone takes as long as about ten of a whole state |
+| An event is located right after the search, before the error between the steps is known | | there a state can be worked out alone, in all loops. If the step is then thrown away, that was in vain |
+| The points where the solver looks stay the same | | no event that was found may be missed |
 
 ## 2 January 2027: states inside a step of a DAE, with ESDIRK methods
 

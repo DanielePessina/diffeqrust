@@ -35,7 +35,7 @@ Some models use other equations on each side of zero, such as an infusion that r
 
 In each step the event functions are looked at in 5 points at equal distances. Between points on the same side, parabolas are followed to where the function comes closest to zero, so two crossings close together are normally found, such as 0.002 apart in a step of length 1.
 
-Each such look needs a state between the steps and a call of all event functions. If a model tells which states each of them reads, functions that read different states are looked at in one call, each at its own point of the step. Models from Python tell this by themselves. In Rust it is `OdeProblem::event_reads`, which nobody has to give. The events found are the same to the last bit.
+Each such look needs a state between the steps and a call of all event functions. If a model tells which states each of them reads, functions that read different states are looked at in one call, each at its own point of the step. And if they read few of the states, only those are worked out. Models from Python tell this by themselves. In Rust it is `OdeProblem::event_reads`, which nobody has to give. The events found are the same to the last bit.
 
 What can be missed: functions that go back and forth within a quarter of a step, and dips right after an event, in the first hundredth of a step. A largest step (`h_max`, in Python `max_step`) sets a limit to that. With `sin(40 pi t)` on a model that needs few steps, some methods found 12 of 40 crossings, and all of them with steps of at most 0.02.
 
