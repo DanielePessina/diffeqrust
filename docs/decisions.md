@@ -988,3 +988,12 @@ Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without 
 | Code is written out if most passes look up more places than they have operations: `irregular` in `written.py`. Before, it was enough that they needed a table | | writing out only saves the looking up. The arithmetic is the same, and is there once more for each pass. A Jacobian with limiters in two directions, 1,152 states, was 224 MB of text for LLVM: 14.2 s until ready. With loops it takes 1.2 s, and one `J` 0.36 instead of 4.8 ms |
 | No limit on the length of a formula | | it would hide the reason, and be one more number to choose. Random networks with rates of 2 to 67 operations cross where the rule says: numbers in [loops.md](loops.md#networks) |
 | Of 18 models, two functions changed: the Jacobian above, and `df/dp` of a power grid, 3.9 instead of 4.9 us | | egfr and bcr do 0.1 to 0.4 operations for each place, and keep what they had |
+
+## 2 January 2027: a skill for coding agents
+
+| Decision | | Why |
+|---|---|---|
+| `skills/diffeqrust/` tells an agent how to use the package, not how to work on it | | `AGENTS.md` does the second. Without it, agents guess from SciPy and Diffrax |
+| It is in this repository, and tests run its programs | | it changes with the code. A test also asks that it names every method, option and public name |
+| A short page with the choices and rules, and four pages that are read when needed | | the first page is read for every task. Reasons are in the guides, and it links to them |
+| No times in it | | they get old, and [timings.md](timings.md) has them |
