@@ -4,6 +4,7 @@ Only a part of SBML is known here. Everything else raises an error that names it
 its formulas into those of SymPy. Both, and SymPy, come with `pip install diffeqrust[petab]`.
 """
 from functools import reduce
+from typing import Any
 
 import numpy as np
 try:
@@ -74,7 +75,7 @@ class Network:
     def _rhs(self, t, y, p):
         """Reactions change amounts. A concentration changes by that divided by the volume."""
         values = self.values(t, y, p)
-        amounts = dict.fromkeys(self._units, 0)
+        amounts: dict[str, Any] = dict.fromkeys(self._units, 0)
         for rate, changes in self._reactions:
             speed = translate(rate, values)
             for species, count in changes:

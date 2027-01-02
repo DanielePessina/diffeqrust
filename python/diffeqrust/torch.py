@@ -4,6 +4,8 @@ PyTorch wants of an operation its result, and the way back from the derivatives 
 (https://docs.pytorch.org/docs/stable/notes/extending.html). That is `solve(..., record=True)` and `backward` of a `Solution`, so this
 only passes arrays on. Another framework can be connected in the same way.
 """
+# pyright: reportIncompatibleMethodOverride=false
+# PyTorch wants other arguments of each operation.
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -13,16 +15,16 @@ try:
 except ImportError as e:
     raise ImportError('this needs more packages: pip install "diffeqrust[torch]"') from e
 
-from .shape import flat
+from .shape import Arranged, flat
 from .steady import Steady
 
 
 class Solution(NamedTuple):
     """`y` and `outputs` are arranged as in `Model.solve`, with tensors of 64-bit numbers on the CPU. `ok` and `error` as there."""
-    y: object
-    outputs: object
-    ok: object
-    error: object
+    y: Arranged
+    outputs: Arranged
+    ok: bool | np.ndarray
+    error: str | None | list[str | None]
 
 
 class TorchModel:

@@ -4,7 +4,7 @@ from typing import ClassVar
 
 import numpy as np
 
-from .shape import flat
+from .shape import Arranged, flat
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -22,7 +22,7 @@ class Solver:
                     is then far off without any sign of it. Other solves do not change.
     """
     rtol: float = 1e-6
-    atol: object = 1e-9
+    atol: Arranged = 1e-9
     max_step: float = np.inf
     max_steps: int = 100_000
     first_step: float | None = None
@@ -272,8 +272,8 @@ class Auto(Solver):
     Both are classes, or objects if they need options of their own, such as `BDF(max_order=6)`. What all methods take, such as the tolerances,
     belongs to `Auto`, and `first_step` is for the method that begins. `stats["stiff_from"]` is the time of the change, or None.
     """
-    nonstiff: type | Solver = Tsit5
-    stiff: type | Solver = BDF
+    nonstiff: type[Solver] | Solver = Tsit5
+    stiff: type[Solver] | Solver = BDF
 
     def __post_init__(self):
         super().__post_init__()
@@ -287,15 +287,16 @@ class Auto(Solver):
         if not isinstance(method, allowed):
             raise ValueError(f"Auto: {role} is {words}, not {given!r}")
         for field in fields(Solver):
-            if not np.array_equal(getattr(method, field.name), field.default):
+            if not np.array_equal(getattr(method, field.name), getattr(Solver, field.name)):
                 raise ValueError(f"Auto: {field.name} belongs to Auto itself, as in Auto({field.name}=...), not to its method {type(method).__name__}")
         object.__setattr__(self, role, method)
 
     @property
-    def code(self):
+    def code(self):  # pyright: ignore[reportIncompatibleVariableOverride]  The others have a constant.
         return f"{self.nonstiff.code}+{self.stiff.code}"
 
     def for_all(self):
+        assert isinstance(self.stiff, Solver)  # `_make` has put an object there.
         return replace(self.stiff, **{field.name: getattr(self, field.name) for field in fields(Solver)})
 
 
