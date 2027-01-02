@@ -245,7 +245,7 @@ gradient nearly zero: True
 
 ## JAX
 
-Needs JAX: `uv add "diffeqrust[jax] @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"`.
+Needs JAX: `uv add "diffeqrust[jax]"`.
 
 The solve is one step in a JAX program, with exact derivatives. `vmap` makes many solves of one, on all cores.
 
@@ -289,7 +289,7 @@ print(jax.vmap(at_end, in_axes=(0, None))(jnp.array([0.05, 0.1, 0.2]), 100.0))
 
 ## PyTorch
 
-Needs PyTorch: `uv add "diffeqrust[torch] @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"`.
+Needs PyTorch: `uv add "diffeqrust[torch]"`.
 
 Tensors go in and come out, and `backward` goes through the solve. Here PyTorch's optimiser finds the rate from three measurements.
 

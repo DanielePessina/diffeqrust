@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "bde"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "lu",
 ]
 
 [[package]]
 name = "bde_capi"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bde",
  "lu",
@@ -19,11 +19,11 @@ dependencies = [
 
 [[package]]
 name = "lu"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "models"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bde",
 ]

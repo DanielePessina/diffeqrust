@@ -7,10 +7,10 @@ A solver for ordinary differential equations (ODEs), and for ODEs with constrain
 Install the Python package:
 
 ```sh
-uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
+uv add diffeqrust     # or: pip install diffeqrust
 ```
 
-This compiles the solver, so it needs [Rust](https://rustup.rs) 1.101 and a C compiler. [More about installing](docs/getting-started.md#install).
+It runs on macOS 15 or later with Apple silicon, and on Linux. [More about installing](docs/getting-started.md#install).
 
 ```python
 import numpy as np

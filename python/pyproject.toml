@@ -1,6 +1,6 @@
 [project]
 name = "diffeqrust"
-version = "0.0.1"
+version = "0.1.0"
 description = "Fast solver for stiff ODEs and DAEs, written in Rust with Python bindings: events, batches and exact sensitivities"
 readme = "README.md"
 license = "AGPL-3.0-only"

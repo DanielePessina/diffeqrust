@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "bde"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "lu",
 ]
@@ -18,4 +18,4 @@ dependencies = [
 
 [[package]]
 name = "lu"
-version = "0.0.1"
+version = "0.1.0"

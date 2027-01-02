@@ -4,6 +4,10 @@ Python bindings for a solver of ordinary differential equations (ODEs) and equat
 
 [Documentation](https://danielepessina.github.io/diffeqrust/) · [Source](https://github.com/DanielePessina/diffeqrust)
 
+```sh
+pip install diffeqrust
+```
+
 ```python
 import numpy as np
 from diffeqrust import Event, Model, add
@@ -22,13 +26,9 @@ r.y.lower
 
 macOS 15 or later with Apple silicon, and Linux. Windows and Macs with Intel processors are not supported.
 
-Python 3.11 or later. Installing compiles the solver, so it also needs Rust 1.101 and a C compiler:
+Python 3.11 or later. On Linux with an x86-64 processor, it needs one with AVX2, which most have since about 2013.
 
-```sh
-uv add "diffeqrust @ git+https://github.com/DanielePessina/diffeqrust#subdirectory=python"
-```
-
-More in [the guide](https://github.com/DanielePessina/diffeqrust/blob/main/docs/getting-started.md).
+More in [the guide](https://github.com/DanielePessina/diffeqrust/blob/main/docs/getting-started.md#install), also for older processors.
 
 | Extra | For |
 |---|---|
