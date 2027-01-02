@@ -12,6 +12,8 @@ Saved times and events need states inside a step. Those come from a polynomial, 
 
 When a step has a saved time or an event inside, we put the polynomial into the equation at one point, and solve with the matrix of the method to turn what is missing into an error of the state (`EventTracker.defect`). If that is over the tolerance, the step is repeated with a shorter one. This costs one evaluation and one solve, and only in those steps.
 
+In a DAE, the polynomial of the ESDIRK methods also needs to know how fast the constraints change at the end of the step. That is a difference over a thousandth of the step to both sides (`bind_slope` in `crates/bde/src/methods/dirk.rs`): over much less, rounding would be larger than a tight tolerance, for short steps too.
+
 Largest error at 40 saved times, as a multiple of the tolerance `rtol = 1e-9`, before and after. The ESDIRK methods had their old rule for the step size then:
 
 | | Robertson | van der Pol | Oregonator | HIRES |
