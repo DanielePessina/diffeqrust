@@ -23,7 +23,7 @@ COMPILE = ("auto", "quick", "optimized")
 SMALL = 2000     # Up to here a formula for each value is ready in about 0.3 s, and as fast as loops or faster. Measured with models of 3 to 1,000 states.
 ALIKE = 8        # A loop has to have as many passes on average, or there is little that is equal.
 FEW = 50         # If a condition reads more states than this, the solver is not told what they read: there is little to gain.
-# The levels of `Code`, for `f` and for all other functions. `f` is called most, and careful code makes it up to a third faster. The Jacobian takes most
+# The levels of `code`, for `f` and for all other functions. `f` is called most, and careful code makes it up to a third faster. The Jacobian takes most
 # of the time to compile, and a solve is hardly faster if that is done with care. The others are small and rarely called.
 QUICK, SOON, OPTIMIZED = (0, 0), (1, 0), (2, 2)
 MANY_STATES = 200  # From here on, the user is told if there are no loops.

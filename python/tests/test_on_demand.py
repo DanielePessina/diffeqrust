@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, SolveError, Tsit5, add, cache
-from diffeqrust.compile import formulas, functions
+from diffeqrust.compile import functions, machine
 from test_written import network
 
 TIMES = np.linspace(0, 1, 5)
@@ -81,10 +81,8 @@ def test_two_threads_with_one_model(make):
 def test_threads_compile_nothing_twice(make, monkeypatch):
     """Not even what Python asks for itself: outputs, the start and their derivatives, and df/dy after a solve that failed."""
     made = []
-    for kind in (formulas.Code, functions.Machine):
-        compiled = kind.__init__
-        monkeypatch.setattr(kind, "__init__", lambda self, *given, compiled=compiled, **more: made.append(1) or compiled(self, *given, **more))
-    monkeypatch.setenv("DIFFEQRUST_CACHE", "off")
+    compiled = machine._compiled
+    monkeypatch.setattr(machine, "_compiled", lambda *given, **more: made.append(1) or compiled(*given, **more))
 
     def work(m, barrier):
         barrier.wait()
@@ -110,8 +108,8 @@ def test_a_failed_explicit_solve_names_derivatives_too():
 
 def test_numbers_get_no_machine_code(monkeypatch):
     made = []
-    compiled = formulas.Code.__init__
-    monkeypatch.setattr(formulas.Code, "__init__", lambda self, inputs, rows, *more: made.append(len(rows)) or compiled(self, inputs, rows, *more))
+    compiled = machine.Machine.of_formulas
+    monkeypatch.setattr(machine.Machine, "of_formulas", lambda inputs, rows, level: made.append(len(rows)) or compiled(inputs, rows, level))
     m = Model(lambda t, y, p: [-y[0], y[0] - y[1], y[1]], [1.0, 2, 3.5])
     assert isinstance(m.start.code, functions.Numbers) and isinstance(m.conditions.code, functions.Numbers) and made == []
     np.testing.assert_array_equal(m.start.code(np.zeros((2, 5))), [[1, 2, 3.5]] * 2)
