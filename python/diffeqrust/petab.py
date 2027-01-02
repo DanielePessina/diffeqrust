@@ -177,8 +177,9 @@ def _check(files, network):
         for v in tables[what].get(column, ()):
             if not _empty(v) and v not in known:
                 refuse(f"{column} {v!r}")
-    if not np.all(np.isfinite(files.measurement_df["time"].astype(float))):
-        refuse("a measurement at infinite time, in the steady state,")
+    for name in files.parameter_df.index:
+        if name in network.names and name not in network.parameters:
+            refuse(f"{name!r}, which the model works out and the table of parameters also gives,")
     estimated = files.parameter_df.index[files.parameter_df["estimate"].astype(int) == 1]
     for name in files.condition_df:
         if name == "conditionName":

@@ -1,4 +1,5 @@
-"""`steady(...)`: a start at rest. The model first runs until nothing changes any more, and the solve goes on from there.
+"""`steady(...)`: a start at rest. The model first runs until nothing changes any more, and the solve goes on from there. And the other end: the time
+infinity, at which the model is at rest again.
 
 That first run is a solve like any other, of the length `t_max`, so derivatives go through it in both directions. They could also come from the
 equation `rhs = 0` at rest. But if a total stays the same for ever, as in most networks, that equation has many solutions, and only the run
@@ -19,6 +20,8 @@ from .task import Directions, Task
 # The state is at rest if it is the same at these parts of the run, but for its tolerance. They have no common measure, so that an oscillation is not
 # met at the same place each time.
 _LOOKS = np.array([0.5, np.sqrt(0.5), 1.0])
+# For how long a model runs to come to rest, in its own unit of time.
+LONG = 1e6
 
 
 @dataclass(frozen=True)
@@ -28,7 +31,7 @@ class Steady:
     t_max: float
 
 
-def steady(parameters=None, *, t_max=1e6):
+def steady(parameters=None, *, t_max=LONG):
     """For `start`: the state at rest. The model runs from its own start until nothing changes any more.
 
     parameters  Values that differ from those of the solve while it comes to rest, by name, such as `{"dose": 0.0}`.
@@ -106,6 +109,7 @@ def _to_rest(model, task, wanted, record):
     raw = model._run_once(runs, asked, record)
     states = raw.saved[:, -1, :n].copy()
     errors = [_not_at_rest(model, runs, raw, k) for k in range(count)]
+    errors = [error and f"the steady start{error}" for error in errors]
     wrong = np.array([error is not None for error in errors], bool)
     states[wrong] = np.nan
     codes = np.where(_core.failed(raw.codes), raw.codes, _core.NOT_AT_REST)
@@ -122,12 +126,12 @@ def _for_rest(solver):
 
 
 def _not_at_rest(model, runs, raw, k):
-    """Why run `k` gives no start, or None if it does."""
+    """Why run `k` does not end at rest, or None if it does. The message begins after the name of the run."""
     code, n = raw.codes[k], runs.y0.shape[1]
     if code == _core.STOPPED:
-        return f"the steady start: an event ended the run (at t = {raw.ends[k]:g})"
+        return f": an event ended the run (at t = {raw.ends[k]:g})"
     if code != 0 and code != _core.TOO_MANY_STEPS:
-        return f"the steady start: {raw.errors[k]}"
+        return f": {raw.errors[k]}"
     y = raw.y_end[k, :n]
     atol, each = model._tolerances(runs.solver.atol)
     allowed = (each[:n] if len(each) else max(atol, 0.0)) + runs.solver.rtol * np.abs(y)
@@ -136,12 +140,14 @@ def _not_at_rest(model, runs, raw, k):
         allowed += 1e-3 * runs.solver.rtol * np.maximum(_largest(model, runs, k), 1e-9)
     if still():
         return None
-    ran = f"by t_max = {runs.t1[k] - runs.t0[k]:g}" if code == 0 else f"in {runs.solver.max_steps} steps, which took it to t = {raw.ends[k] - runs.t0[k]:g}"
+    endless = runs.at_rest is not None
+    by, zero = ("t", 0.0) if endless else ("t_max", runs.t0[k])
+    ran = f"by {by} = {runs.t1[k] - zero:g}" if code == 0 else f"in {runs.solver.max_steps} steps, which took it to t = {raw.ends[k] - zero:g}"
     rates = model.plain(raw.ends[k], raw.y_end[k], runs.p[k])[:n]
     rates[list(model.constrained.values())] = 0.0  # These have none.
     most = int(np.argmax(np.abs(rates) / np.maximum(allowed, np.finfo(float).tiny)))
-    return (f"the steady start did not come to rest {ran}: {list(model._states)[most]!r} still changes the most, at a rate of {rates[most]:.2g}. "
-            "A model that oscillates or keeps growing has no state of rest. If it is only slow, give a larger t_max")
+    return (f" did not come to rest {ran}: {list(model._states)[most]!r} still changes the most, at a rate of {rates[most]:.2g}. "
+            "A model that oscillates or keeps growing has no state of rest. If it is only slow, give " + ("a late time in place of infinity" if endless else "a larger t_max"))
 
 
 def _largest(model, runs, k):
@@ -150,6 +156,45 @@ def _largest(model, runs, k):
     at = one.t0 + (one.t1 - one.t0) * np.append(0.0, np.geomspace(1e-12, 1, 500))
     raw = model._run_once(Task.of(at[None], one.t0, one.p, one.y0, one.named, {}, one.solver), model._columns(None, 1))
     return np.fmax.reduce(np.abs(raw.saved[0, :, :one.y0.shape[1]]))
+
+
+def until_rest(model, task):
+    """`task` with a late time in place of infinity: `LONG` after the last other time and the last event in the schedule."""
+    if not np.isinf(task.at).any():
+        return task
+    endless = np.isinf(task.t1)
+    others = np.where(np.isfinite(task.at), task.at, task.t0[:, None])
+    if (np.isinf(task.at) & (task.at != np.inf)).any() or (others < task.t0[:, None]).any():
+        raise ValueError("a solve to infinity goes forwards in time")
+    if len(model._y) > model.shape.size:
+        raise ValueError("a model with an `integral` in its outputs has no state at rest: give a last time")
+    if isinstance(task.solver.for_all(), EXPLICIT):
+        raise ValueError(f"{type(task.solver).__name__} would need too many steps to infinity: take an implicit method, such as BDF")
+    last = others.max(axis=1)
+    for name, plans in task.schedules.items():
+        ends = [np.append(plan[:, 0] + wait, -np.inf) for plan, wait in zip(plans, model._delay(name, task.p))]
+        last = np.maximum(last, [end[np.isfinite(end)].max(initial=-np.inf) for end in ends])  # JAX gives times that are infinite to those not used.
+    at = np.where(np.isinf(task.at), last[:, None] + LONG, task.at)
+    return task._replace(at=at, t1=np.where(endless, last + LONG, task.t1), at_rest=endless)
+
+
+def check_rest(model, task, raw):
+    """Makes those solves fail that should have come to rest and did not. Each one goes on for as long again from its end: if it was at rest, that
+    takes few steps and changes nothing."""
+    n = task.y0.shape[1]
+    wrong = {k: _not_at_rest(model, task, raw, k) for k in np.flatnonzero(task.at_rest & (raw.codes == _core.TOO_MANY_STEPS))}
+    rows = np.flatnonzero(task.at_rest & (raw.codes == 0))
+    if rows.size:
+        begin, end = task.t1[rows], np.ascontiguousarray(raw.y_end[rows, :n])
+        more = task._replace(rest=None, schedules={}, solver=_for_rest(task.solver)).of_rows(rows)
+        at = begin[:, None] + LONG * np.append(0.0, _LOOKS)
+        more = more._replace(at=at, t0=begin, t1=at[:, -1].copy(), counts=np.full(len(rows), at.shape[1]), y0=end, named=np.ones(end.shape, bool))
+        found = model._run_once(more, model._columns(None, len(rows)))
+        wrong |= {k: _not_at_rest(model, more, found, i) for i, k in enumerate(rows)}
+    for k, error in wrong.items():
+        if error is not None:
+            raw.errors[k], raw.codes[k] = f"the solve to infinity{error}", _core.NOT_AT_REST
+            raw.saved[k, task.counts[k] - 1] = np.nan
 
 
 class Through:
