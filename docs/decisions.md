@@ -2,6 +2,18 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: the state at rest as the last time
+
+It is for PEtab, where three more problems of the benchmark collection can be read, which makes 31 of 35.
+
+| Decision | Why |
+|---|---|
+| Infinity as the last time means the state at rest, in `solve`, `solve_many` and `Experiment` | PEtab writes it like that, and it needs no new name |
+| The solve runs 1,000,000 past its last other time and its last event. A second run from there shows whether anything still changes | it is the length and the check of `steady`. The second run begins at rest, so it takes few steps, and the solve keeps its own times and its way back |
+| An explicit method is an error, and `steady` leaves its run to `Kvaerno5` | there it is a run of its own. Here it would be another method in the middle of a solve |
+| An `integral` is an error | it grows for ever, or nobody knows when it stops |
+| An SBML parameter with an `initialAssignment` is worked out in the equations and is not in `model.parameters` | it follows from others, so a value given for it would be a second truth |
+
 ## 2 January 2027: limits for long functions, and one loop for all methods
 
 | Decision | | Why |

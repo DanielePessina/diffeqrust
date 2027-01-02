@@ -66,8 +66,8 @@ class PlainModel(Model):
             raise ValueError("a model from a function has no derivatives: write it as Model(rhs, start, parameters)")
         first = np.where(task.named, task.y0, self._start.ravel())
         begin, stops, which, amounts, *_ = in_order(self.events, self._delay, task, wanted)
-        at, t0, solver = task.at[0], task.t0[0], self._checked(task.solver)
-        one = lambda i: self._one_solve(at, t0, first[i], [v[int(begin[i]):int(begin[i + 1])] for v in (stops, which, amounts)], solver, task.before)
+        solver = self._checked(task.solver)
+        one = lambda i: self._one_solve(task.at[i], task.t0[i], first[i], [v[int(begin[i]):int(begin[i + 1])] for v in (stops, which, amounts)], solver, task.before)
         solves = [one(i) for i in range(len(first))]
         codes, ends, y, saved, counters, happened = zip(*solves)
         codes = np.array(codes, np.int32)
