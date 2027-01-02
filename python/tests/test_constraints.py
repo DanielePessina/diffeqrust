@@ -22,7 +22,7 @@ def binding(t, y, p):
 GIVEN = {"ke": 0.4, "target": 5.0, "kd": 0.1, "rate": 2.0, "stop": 3.0}
 P = np.array(list(GIVEN.values()))
 DOSE = Event(add("total"))
-LOW = Event(add("total", 4.0), when=lambda t, y, p: y.free - 1, way="down")
+LOW = Event(add("total", 4.0), when=lambda t, y, p: y.free - 1, direction="down")
 DRUG = Model(binding, {"total": 8.0, "free": 1.0, "gone": 0.0}, GIVEN, events={"dose": DOSE})
 
 
@@ -139,7 +139,7 @@ def known(y, p):
 
 
 def events(state):
-    return {"dose": Event(add("total"), delay=lambda p: p.lag), "low": Event(lambda t, y, p: lifted(t, state(y, p), p), when=lambda t, y, p: state(y, p).free - p.low, way="down"),
+    return {"dose": Event(add("total"), delay=lambda p: p.lag), "low": Event(lambda t, y, p: lifted(t, state(y, p), p), when=lambda t, y, p: state(y, p).free - p.low, direction="down"),
             "mix": Event(lambda t, y, p: mixed(t, state(y, p), p))}
 
 

@@ -35,6 +35,21 @@ The lower tank begins with 20, which is what it holds at rest with `k2=0.1`, and
 - The model comes to rest from its own `start`. This matters if a total never changes, such as the amount of a substance that only changes its form.
 - The `schedule` belongs to the solve, and nothing in it happens before. Events with a `when` can happen before too.
 
+## Measure at rest
+
+The other end can be at rest too. For what a model settles to, give infinity as the last time:
+
+```python
+r = model.solve([0, 2, np.inf], {"k2": 0.4})
+print(r.y.lower)
+```
+
+```text
+[0.         1.70671053 5.        ]
+```
+
+This works in `solve_many`, in an `Experiment` for measurements that were made at rest, and with derivatives. All events in the `schedule` happen first. If the model does not come to rest, the solve fails as below. It needs an implicit method, such as the default one, and an output with an `integral` has no value there.
+
 ## How long it may take
 
 The model runs for `t_max`, which is 1,000,000 in the unit of time of your model. The steps soon become long, so that costs little. If something still changes over the last half of that time, by more than the tolerance, the solve fails and says what:

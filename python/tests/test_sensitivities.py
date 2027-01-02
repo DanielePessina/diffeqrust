@@ -74,7 +74,7 @@ def test_a_dose_at_the_start_whose_delay_is_zero():
 
 # `x` falls, and each time it meets a line that rises, it is lifted, by an amount that depends on everything.
 LIFT = Model(lambda t, y, p: {"x": -p.k * y.x}, {"x": 2.0}, {"k": 1.0, "low": 1.0, "rise": 1.0, "b": 1.0, "d": 1.0, "e": 1.0}, events={
-    "lift": Event(lambda t, y, p: {"x": p.b * y.x + p.d + p.e * t}, when=lambda t, y, p: y.x - p.low - p.rise * t, way="down")})
+    "lift": Event(lambda t, y, p: {"x": p.b * y.x + p.d + p.e * t}, when=lambda t, y, p: y.x - p.low - p.rise * t, direction="down")})
 LIFTED = np.array([0.9, 0.5, 0.05, 1.5, 0.8, 0.1])
 
 

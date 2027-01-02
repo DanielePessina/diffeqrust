@@ -13,6 +13,7 @@ class Task(NamedTuple):
     schedules  For each event in them, its schedule in each solve.
     before     Whether a state saved at an event is the one before it.
     rest       The runs to rest before the solves: see `steady.Rest`. None: there are none.
+    at_rest    Which solves were asked for the time infinity: their last time is a late one instead, and there the state has to be at rest. None: no solve.
     counts     How many times there are to save in each solve, and the last of them is at `t1`. From `Task.of`.
     """
     at: np.ndarray
@@ -26,6 +27,7 @@ class Task(NamedTuple):
     counts: np.ndarray
     t1: np.ndarray
     rest: object = None
+    at_rest: np.ndarray | None = None
 
     @staticmethod
     def of(at, t0, p, y0, named, schedules, solver, before=False, rest=None):

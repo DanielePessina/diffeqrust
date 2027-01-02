@@ -113,6 +113,15 @@ def test_functions_of_the_file():
     np.testing.assert_allclose(network(rate=rate, functions=FUNCTIONS).model().f(0.0, [1.0], {"k": 3.0, "stop": 0.0}), [4 * 3 / 2], rtol=1e-14)
 
 
+def test_a_parameter_worked_out_at_the_start():
+    # r = 2 k + x + t at the start, and it stays that when x and t go on.
+    start = f"<apply><plus/><apply><times/><cn>2</cn><ci>k</ci></apply><ci>x</ci>{TIME}</apply>"
+    model = network(rate="<ci>r</ci>", rules=f'<listOfInitialAssignments><initialAssignment symbol="r">{MATH}{start}</math></initialAssignment></listOfInitialAssignments>').model()
+    assert "r" not in model.parameters
+    r = model.solve([0, 5], {"k": 4.0}, sensitivities=["k"])
+    np.testing.assert_allclose([r.y["x"][-1], r.sensitivities.y["x"]["k"][-1]], [1 + 5 * 9 / 2, 5 * 2 / 2], rtol=1e-10)
+
+
 def test_a_species_that_reactions_do_not_change():
     r = network(species='initialConcentration="1" boundaryCondition="true"').model().solve([0, 5])
     assert r.y["x"].tolist() == [1.0, 1.0]
@@ -230,7 +239,7 @@ def test_a_column_that_petab_does_not_have(changed):
 def test_what_the_tables_have_too_much_is_named(changed):
     for change, message in [
         (("boehm", "observables.tsv", "lin\tnormal", "lin\tlaplace"), "noiseDistribution 'laplace'"),
-        (("boehm", "measurements.tsv", "\t240.0\t", "\tinf\t"), "infinite time"),
+        (("bertozzi", "parameters.tsv", "\n", "\nbeta_N\tlin\t0\t1\t1\t0\n"), "'beta_N', which the model works out"),
     ]:
         with pytest.raises(NotImplementedError, match=message):
             read(changed(*change))
