@@ -113,7 +113,7 @@ def test_numbers_get_no_machine_code(monkeypatch):
     compiled = formulas.Code.__init__
     monkeypatch.setattr(formulas.Code, "__init__", lambda self, inputs, rows, *more: made.append(len(rows)) or compiled(self, inputs, rows, *more))
     m = Model(lambda t, y, p: [-y[0], y[0] - y[1], y[1]], [1.0, 2, 3.5])
-    assert isinstance(m.start.code, functions.Numbers) and isinstance(m.conditions.code, functions.Numbers) and made == [3]
+    assert isinstance(m.start.code, functions.Numbers) and isinstance(m.conditions.code, functions.Numbers) and made == []
     np.testing.assert_array_equal(m.start.code(np.zeros((2, 5))), [[1, 2, 3.5]] * 2)
     np.testing.assert_allclose(m.solve([0, 1]).y[-1][0], np.exp(-1), rtol=1e-5)
     assert made == [3, 4]  # The equations and their Jacobian.

@@ -239,6 +239,8 @@ torch.sum((r.y.blood - data) ** 2).backward()
 
 Every function has the same form, `void f(double *out, const double *x, void *code)`. It keeps no memory, so threads can share it. `x` holds `t`, the states, the parameters, the flags and, for an event, its amount.
 
+What the events do to the state is one function for all of them: `Changes` in `compile/functions.py`. It copies the state and then runs the lines of one event, whose number is in its data. So each event has the same address and data of its own, and only the states that it changes have code. The derivatives of all events are a second such function, which copies zeros and ones. An event that changes much of a large state, with more than 2,000 steps, has functions of its own, with loops.
+
 In Python, `model.f`, `model.conditions`, `model.start`, `model.changes[name]` and `model.delays[name]` are these functions. Each has its derivatives as `by_t`, `by_y` and `by_p`.
 
 | Function | Values | Needed by |

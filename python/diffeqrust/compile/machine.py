@@ -4,6 +4,7 @@ The compiled function is `void f(double *out, const double *x, void *data)`. `da
 write, and the constants. It asks for memory when it is called and gives it back, so many threads can run it at once.
 """
 import ctypes
+from copy import copy
 from functools import partial
 
 import llvmlite.binding as llvm
@@ -54,9 +55,19 @@ class Machine:
     @classmethod
     def of_formulas(cls, inputs, formulas, level):
         """Code without loops or tables: a formula for each value. See `Code` in formulas.py."""
+        writer = _Writer(len(formulas), 0)
+        return cls._of_text(writer.written([writer.values(inputs, enumerate(formulas), level)]), len(formulas), level)
+
+    @classmethod
+    def one_of(cls, inputs, several, level):
+        """Code for several functions with few formulas. Each is given as these, by place, and the rest is a copy. `Loaded.part` is one of the functions."""
+        writer = _Writer(None, 0)
+        return cls._of_text(writer.one_of([writer.values(inputs, new.items(), level) for new in several]), None, level)
+
+    @classmethod
+    def _of_text(cls, text, size, level):
         self = cls.__new__(cls)
-        self.size, self.doubles, self.ints = len(formulas), np.zeros(0), np.zeros(1, np.int32)
-        self.code = _compiled(_Writer(self.size, 0).values(inputs, formulas, level), level)
+        self.size, self.doubles, self.ints, self.code = size, np.zeros(0), np.zeros(1, np.int32), _compiled(text, level)
         return self
 
 
@@ -147,15 +158,16 @@ class _Writer:
         self.b.call(memset, [self.b.gep(self.arrays[base], [I64(first)]), I32(0), I64(8 * count)])
 
     def values(self, inputs, formulas, level):
-        """The text of the module for one formula after another, without a loop."""
+        """The text for one formula after another, without a loop. `formulas`: pairs of a place and the formula for it."""
+        places, formulas = zip(*formulas) if (formulas := list(formulas)) else ((), ())
         lines, known = _Lines(self.module, inputs), {}
         if level == 0:
             values = ((i, _write(lines, f, known)) for i, f in enumerate(formulas))
         else:  # At level 2, LLVM does equal steps together, which it finds if all shared parts come first.
             values = _when_needed(lines, formulas, known) if level == 1 else enumerate(_written_once(lines, formulas, known))
         for i, value in values:
-            lines.store(value, "out", i)
-        return self.written(["".join(lines.text)])
+            lines.store(value, "out", places[i])
+        return "".join(lines.text)
 
     def loop(self, loop, targets, columns):
         """One loop, in the form that suits its columns."""
@@ -311,9 +323,32 @@ class _Writer:
 
     def written(self, pieces, functions=()):
         """The text of the module with these pieces of text, called one after another. `functions`: lines that declare what they call."""
-        kinds = [a.type for a in self.function.args]
         for k in range(len(pieces)):
-            self.b.call(ir.Function(self.module, ir.FunctionType(ir.VoidType(), kinds), f"piece{k}"), self.function.args)
+            self._call_piece(k)
+        return self._with(pieces, functions)
+
+    def one_of(self, pieces):
+        """The same, but a call copies numbers and then runs only one piece. The table says which one, how many numbers, and where they are in the inputs, or
+        -1 if they are the constants."""
+        b, numbers = self.b, F64.as_pointer()
+        which, count, first = (b.load(b.gep(self.arrays["ints"], [I64(i)])) for i in range(3))
+        copied = b.select(b.icmp_signed("<", first, I32(0)), self.arrays["const"], b.gep(self.arrays["x"], [b.sext(first, I64)]))
+        memcpy = ir.Function(self.module, ir.FunctionType(numbers, [numbers, numbers, I64]), "memcpy")
+        b.call(memcpy, [self.arrays["out"], copied, b.mul(b.sext(count, I64), I64(8))])
+        end = b.append_basic_block()
+        switch = b.switch(which, end)
+        for k in range(len(pieces)):
+            b.position_at_end(b.append_basic_block())
+            switch.add_case(I32(k), b.block)
+            self._call_piece(k)
+            b.branch(end)
+        b.position_at_end(end)
+        return self._with(pieces)
+
+    def _call_piece(self, k):
+        self.b.call(ir.Function(self.module, ir.FunctionType(ir.VoidType(), [a.type for a in self.function.args]), f"piece{k}"), self.function.args)
+
+    def _with(self, pieces, functions=()):
         text = "\n".join(line for line in str(self.finish()).splitlines() if not line.startswith('declare void @"piece'))
         arguments = "double* %out, double* %x, i32* %ints, double* %const, double* %stored"
         return "\n".join([text, *sorted(functions), *(f"define internal void @piece{k}({arguments}) {{\n{piece}ret void\n}}" for k, piece in enumerate(pieces))])
@@ -343,8 +378,13 @@ class _Writer:
         many = ir.Function(self.module, ir.FunctionType(nothing, [numbers, numbers, pointer, I64, I64]), "many")
         b = ir.IRBuilder(many.append_basic_block())
         out, x, data, rows, width = many.args
+        if self.size is None:  # It is in the table, see `one_of`.
+            ints = b.load(b.bitcast(data, I32.as_pointer().as_pointer()))
+            size = b.sext(b.load(b.gep(ints, [I64(1)])), I64)
+        else:
+            size = I64(self.size)
         with _For(b, rows) as i:
-            b.call(f, [b.gep(out, [b.mul(i, I64(self.size))]), b.gep(x, [b.mul(i, width)]), data])
+            b.call(f, [b.gep(out, [b.mul(i, size)]), b.gep(x, [b.mul(i, width)]), data])
         b.ret_void()
         return self.module
 
@@ -538,9 +578,20 @@ class Loaded:
         engine = self._kept[1]
         engine.add_object_file(llvm.ObjectFileRef.from_data(machine.code))
         engine.finalize_object()
-        self._tables = (ctypes.c_void_p * 2)(machine.ints.ctypes.data, machine.doubles.ctypes.data)
-        self.data, self.address = ctypes.addressof(self._tables), engine.get_function_address("f")
+        self.address = engine.get_function_address("f")
+        self._with_tables(machine.ints, machine.doubles)
         self._many = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int64)(engine.get_function_address("many"))
+
+    def _with_tables(self, ints, doubles):
+        self._tables = (ctypes.c_void_p * 2)(ints.ctypes.data, doubles.ctypes.data), ints, doubles  # These have to live as long as their addresses.
+        self.data = ctypes.addressof(self._tables[0])
+
+    def part(self, k, size, first=-1, numbers=()):
+        """One function of `Machine.one_of`: the same code with another table. It copies `size` inputs from `first` on, or these `numbers`."""
+        one = copy(self)
+        one.size = size
+        one._with_tables(np.array([k, size, first], np.int32), np.array(numbers, float))
+        return one
 
     def __call__(self, x):
         """`x` is one input, or a matrix with one in each row."""

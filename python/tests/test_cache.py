@@ -75,12 +75,12 @@ def test_off_and_a_folder_that_cannot_be_written(disk, monkeypatch, tmp_path):
 
 
 def test_the_oldest_go_first_and_clear_removes_all(disk, monkeypatch):
-    decay()
+    decay().f.code
     old = list(disk.glob("*.code"))
     for file in old:
         os.utime(file, (1, 1))
     monkeypatch.setattr(cache, "LIMIT", sum(f.stat().st_size for f in old) + 100)  # The time and the code in a file can be a few bytes longer.
-    decay(rate=0.5)
+    decay(rate=0.5).f.code
     left = set(disk.glob("*.code"))
     assert left and sum(f.stat().st_size for f in left) <= cache.LIMIT and not set(old) <= left
     diffeqrust.cache.clear()

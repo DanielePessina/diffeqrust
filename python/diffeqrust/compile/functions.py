@@ -41,8 +41,6 @@ class Function:
     def __init__(self, model, formulas, pattern=None, diagonal=(), more=(), often=False):
         self.formulas, self.pattern, self._model, self._more, self._level = formulas, pattern, model, more, model._levels[not often]
         self._diagonal = diagonal  # The rows whose diagonal entry `by_y` always has.
-        if pattern is None:
-            self.code
 
     @once
     def code(self):
@@ -103,6 +101,97 @@ class Function:
         return Function(self._model, [se.Add(*some) for some in terms], more=[*k, *v], often=True)
 
 
+class Together:
+    """The code of several functions that are mostly copies, made when the first one is needed: LLVM takes milliseconds for each function that it gets alone.
+    `several()` gives them, as functions with `new`, their formulas by place."""
+
+    def __init__(self, model, several):
+        self._model, self._several = model, several
+
+    @once
+    def _place(self):
+        return {id(f): k for k, f in enumerate(self._several())}
+
+    @once
+    def _code(self):
+        inputs, level, several = self._model._inputs, self._model._levels[1], [f.new for f in self._several()]
+        places, formulas = [list(new) for new in several], [f for new in several for f in new.values()]
+        key = "together", level, tuple(map(str, inputs)), str(places), tuple(map(str, formulas)), tuple(formulas)
+        return cache.remembered(key, lambda: Loaded(cache.compiled(inputs, formulas, [level, places], lambda: Machine.one_of(inputs, several, level))))
+
+    def part(self, function, **copied):
+        """The code of one of them."""
+        return self._code.part(self._place[id(function)], len(function.formulas), **copied)
+
+
+class Changes:
+    """What the events do to the states. An event changes few of them, and the others are copied. Of its derivatives, most are 0 or 1."""
+
+    def __init__(self, model, new):
+        """`new`: for each event, the formulas of the states that it changes, by place."""
+        self._model, self.derivatives = model, {}  # Those by the states and so on, for all events.
+        self.values = Together(model, lambda: self.each)
+        self.slopes = Together(model, lambda: self._slopes)
+        self.each = [Change(self, own) for own in new]
+
+    @once
+    def _slopes(self):
+        return [f for change in self.each for f in (change.by_t, change.by_y, change.by_p, change.by_amount)]
+
+
+class Change(Function):
+    """What one event does to the states."""
+
+    def __init__(self, all, new):
+        y = all._model._y
+        super().__init__(all._model, [new.get(i, old) for i, old in enumerate(y)])
+        self.new, self._all = new, all
+
+    @once
+    def code(self):
+        return self._all.values.part(self, first=self._model._inputs.index(self._model._y[0]))
+
+    def _each_by(self, symbol):
+        _, rows, found = self._sparse(symbol)
+        return Slope(self._all, [0] * len(self.formulas), dict(zip(rows.tolist(), found)))
+
+    def _matrix(self, by, always=()):
+        columns, rows, found = self._sparse(by)
+        copied = np.setdiff1d(np.arange(len(self.formulas)), list(self.new)) if by is self._model._y else np.empty(0, np.int64)
+        order = np.lexsort((np.append(rows, copied), np.append(columns, copied)))
+        columns, rows = np.append(columns, copied)[order], np.append(rows, copied)[order]
+        pattern = np.searchsorted(columns, np.arange(len(by) + 1)).astype(np.uint64), rows.astype(np.uint64)
+        place = np.argsort(order)
+        return Slope(self._all, (order >= len(found)).astype(int).tolist(), dict(zip(place.tolist(), found)), pattern)
+
+    def _sparse(self, by):
+        """The derivatives of the new states by these symbols: columns, rows and formulas."""
+        known = self._all.derivatives.setdefault(tuple(by), Derivatives(by))
+        starts, rows, found = known.sparse(self.new.values())
+        places = np.array(list(self.new), np.int64)
+        return np.repeat(np.arange(len(by)), np.diff(starts.astype(np.int64))), places[rows.astype(np.int64)], found
+
+
+class Slope(Function):
+    """A derivative of a `Change`: these `numbers`, and `new` formulas in some places."""
+
+    def __init__(self, all, numbers, new, pattern=None):
+        super().__init__(all._model, [new.get(i, number) for i, number in enumerate(numbers)], pattern)
+        self.new, self._all, self._numbers = new, all, numbers
+
+    @once
+    def code(self):
+        return self._all.slopes.part(self, numbers=self._numbers)
+
+
+def changes(model, way, rows):
+    """A `Function` for what each event does, by its name. `rows`: as the way has formulas, for the whole state after each event."""
+    new = dict(zip(rows, way.changed(model, list(rows.values()))))
+    small = [name for name, own in new.items() if own is not None]
+    found = dict(zip(small, Changes(model, [new[name] for name in small]).each))
+    return {name: found[name] if name in found else way.function(model, rows[name]) for name in rows}
+
+
 def places_of(pattern):
     """The row and the column of each entry."""
     starts, rows = (a.astype(np.int64) for a in pattern)
@@ -137,7 +226,10 @@ class TracedFunction(Function):
 
     def __init__(self, model, way, out, diagonal=(), more=()):
         self.pattern, self._model, self._way, self._out, self._diagonal, self._more = None, model, way, out, diagonal, more
-        self._trace = way.trace(out)
+
+    @once
+    def _trace(self):
+        return self._way.trace(self._out)
 
     @property
     def work(self):

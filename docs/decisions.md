@@ -913,6 +913,19 @@ Trials on an M1 Pro, one thread.
 | `evals` of an ESDIRK method no longer counts one evaluation for each Jacobian that the model gives | | only differences need `f` at the start of them, so it is no longer evaluated. The results are the same bit for bit |
 | A sum over the history of BDF is written once for all orders, with the number of differences as a constant | | the history is read and written once per step instead of once per difference. Products with that constant are what LLVM makes vectors of |
 
+## 2 January 2027: one function for all events
+
+Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without the import. Steps, events and results are the same to the last bit, and later solves take as long as before.
+
+| Decision | | Why |
+|---|---|---|
+| The changes of all events are compiled together: `Changes` in `compile/functions.py` | | LLVM took 1 to 7 ms for each event alone. 200 neurons are ready and solved in 377 instead of 2,561 ms, 100 thermostats in 163 instead of 519. |
+| Their derivatives are compiled together too, when sensitivities first need them, and zeros and ones are copied | | each event has four. The neurons with two parameters call LLVM 10 instead of 1,008 times. Import and two solves take 23.0 instead of 83.4 billion instructions, and without sensitivities 7.4 instead of 26.0 |
+| Only states that an event changes have code, and the others are copied | | a neuron that fires changes 22 of 400 states. The copies were most of the code |
+| One function with the number of the event in its data, and not one function for each | | the solver in Rust stays as it is, and a call of any function of a model still has the same form |
+| An event with more than 2,000 steps keeps a function of its own | | loops suit it better. It is the limit that was there for small models, `SMALL` |
+| The code of a function is made when it is first asked for, also in small models | | large models did so already, and a model that is only read needs none |
+
 ## 2 January 2027: which form long formulas get
 
 | Decision | | Why |
