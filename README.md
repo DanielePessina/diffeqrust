@@ -47,6 +47,8 @@ The guides are also web pages, at [danielepessina.github.io/diffeqrust](https://
 
 Everything else: [docs/README.md](docs/README.md).
 
+For coding agents such as Claude Code, [skills/diffeqrust](skills/diffeqrust/SKILL.md) is a skill that explains how to use the package. Copy the folder to `~/.claude/skills/`.
+
 ## Working on it
 
 Needs Rust 1.101 and Clang. The tests in Python also need [uv](https://docs.astral.sh/uv/).

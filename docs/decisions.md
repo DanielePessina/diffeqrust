@@ -877,3 +877,12 @@ Trials on an M1 Pro, one thread.
 |---|---|---|
 | `evals` of an ESDIRK method no longer counts one evaluation for each Jacobian that the model gives | | only differences need `f` at the start of them, so it is no longer evaluated. The results are the same bit for bit |
 | A sum over the history of BDF is written once for all orders, with the number of differences as a constant | | the history is read and written once per step instead of once per difference. Products with that constant are what LLVM makes vectors of |
+
+## 2 January 2027: a skill for coding agents
+
+| Decision | | Why |
+|---|---|---|
+| `skills/diffeqrust/` tells an agent how to use the package, not how to work on it | | `AGENTS.md` does the second. Without it, agents guess from SciPy and Diffrax |
+| It is in this repository, and tests run its programs | | it changes with the code. A test also asks that it names every method, option and public name |
+| A short page with the choices and rules, and four pages that are read when needed | | the first page is read for every task. Reasons are in the guides, and it links to them |
+| No times in it | | they get old, and [timings.md](timings.md) has them |

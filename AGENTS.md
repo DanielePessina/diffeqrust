@@ -23,6 +23,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 | `crates/models/` | Test problems |
 | `crates/capi/`, `python/` | C interface and Python package. `python/diffeqrust/compile/` makes machine code of a model; the files around it are what users call |
 | `workflows/` | Fits that use the package, as scripts. Only public names |
+| `skills/diffeqrust/` | What a coding agent reads to use the package. A change of a public name or option changes it too; `python/tests/test_skill.py` runs its programs |
 | `docs/` | Guides and details by subject. The index is [docs/README.md](docs/README.md). |
 | `site/` | Makes web pages of `docs/`: `site/build.sh`, then `python3 -m http.server -d build/site`. In Blood, which only this folder needs. `site/live` is the solver in the browser, for the plots |
 
