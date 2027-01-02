@@ -238,7 +238,9 @@ class ByNotes:
     def look_for_loops(self, equations):
         """Finds out whether loops are any use for these equations."""
         try:
-            passes = [len(loop) for loop in values(self.trace(equations))]
+            trace = self.trace(equations)
+            trace.loops = values(trace)
+            passes = [len(loop) for loop in trace.loops]
             if sum(passes) >= ALIKE * len(passes):
                 return
             why = N.NoLoops("few of its formulas are equal")
@@ -286,9 +288,9 @@ class ByNotes:
         return Trace(self.notes, [entries[k] for k in places.tolist()], self.where), pattern
 
     def reads(self, rows, letter):
-        trace, found = self.trace(rows), np.zeros(self._count[letter], bool)
-        kind = self.KINDS[letter]
-        found[trace.a[(trace.op == N.INPUT) & (trace.value == kind)] - self.where[kind]] = True
+        op, number, _, _, kind = self.notes.table()
+        found = np.zeros(self._count[letter], bool)
+        found[number[_needed(self.notes, np.array(rows, np.int64)) & (op == N.INPUT) & (kind == self.KINDS[letter])]] = True
         return found
 
     def reads_of_each(self, rows, moving):

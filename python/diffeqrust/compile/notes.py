@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .ordering import order_of, starts_of
+
 # The steps. An INPUT is the time, a state, a parameter and so on. A SUM has its terms in a list of its own.
 (CONST, INPUT, FLAG, SAME, CONSTRAINT, SUM, LESS, LESS_EQUAL, AND, OR, NOT, WHERE, NEG, ADD, SUB, MUL, DIV, POW,
  EXP, LOG, SIN, COS, TAN, ASIN, ACOS, ATAN, SINH, COSH, TANH) = range(29)
@@ -205,9 +207,9 @@ class Notes:
         if self._whole is None or len(self._whole[0]) != self.count:
             self._whole = tuple(np.concatenate([p[i] for p in self.pieces]) for i in range(1, 6))
             owner, term = (np.concatenate([np.empty(0, np.int64), *some]) for some in (self.owners, self.terms))
-            order = np.argsort(owner, kind="stable")
+            order = order_of(owner)
             self.owner, self.term = owner[order], term[order]
-            self.first = np.searchsorted(self.owner, np.arange(self.count + 1))
+            self.first = starts_of(self.owner, self.count)
         return self._whole
 
     def line_of(self, rows):

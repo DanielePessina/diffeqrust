@@ -8,6 +8,7 @@ import symengine as se
 from . import notes as N
 from .formulas import gradient
 from .notes import NoLoops, TooMuch
+from .ordering import Known, distinct, groups_of, kinds_of, order_of, starts_of
 
 FORMULAS = {
     N.SAME: lambda a: a, N.NEG: lambda a: -a, N.ADD: lambda a, b: a + b, N.SUB: lambda a, b: a - b, N.MUL: lambda a, b: a * b, N.DIV: lambda a, b: a / b, N.POW: lambda a, b: a ** b,
@@ -22,7 +23,9 @@ LONG = 100       # A formula with more steps than this is not written into other
 
 class Trace:
     """The steps that some results need, and nothing else, in the order of the notes: `op`, `a`, `b`, `c`, `value` and `out`, the rows of the results.
-    `first` and `term` have the terms of the sums. `where` says for each kind of input at which place of the array `x` it begins."""
+    `first` and `term` have the terms of the sums. `where` says for each kind of input at which place of the array `x` it begins. `loops`: those for the
+    results, if they were found already and nobody took them yet."""
+    loops = None
 
     def __init__(self, notes, out, where):
         table = notes.table()
@@ -44,7 +47,7 @@ class Trace:
         self.single = np.array([p[0] for p in notes.pieces], bool)[piece]
         self.piece = np.where(self.single, -1, piece)
         self._chains()
-        self.first = np.searchsorted(self.owner, np.arange(len(self.op) + 1))
+        self.first = starts_of(self.owner, len(self.op))
         self.levels = self._levels()
 
     def _chains(self):
@@ -76,7 +79,7 @@ class Trace:
         self.op, self.a, self.b, self.c, self.value = more(op, N.NEG), more(a, turned), more(b, -1), more(self.c, -1), more(self.value, 0.0)
         self.origin, self.single, self.piece = more(self.origin, self.origin[turned]), more(self.single, True), more(self.piece, -1)
         owner, term = np.append(self.owner, owner), np.append(self.term, term)
-        order = np.lexsort((term, owner)) if len(chain) else np.argsort(owner, kind="stable")
+        order = np.lexsort((term, owner)) if len(chain) else order_of(owner)
         self.owner, self.term = owner[order], term[order]
 
     def _levels(self):
@@ -88,16 +91,18 @@ class Trace:
         there = (read >= 0) & ~self.inner[user]
         read, user = read[there], user[there]
         waits = np.bincount(user, minlength=len(known))  # For how many reads each row still waits.
-        order = np.argsort(read, kind="stable")
-        user, first = user[order], np.append(0, np.cumsum(np.bincount(read, minlength=len(known))))
+        user, first = user[order_of(read)], starts_of(read, len(known))
+        place = np.empty(len(known), np.int64)
         levels, now = [np.flatnonzero(known)], np.flatnonzero(known)
         nothing = np.flatnonzero(~known & ~self.inner & (waits == 0))  # Sums without terms.
         while True:
             counts = first[now + 1] - first[now]
             found = user[np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts) + np.repeat(first[now], counts)]
-            found, times = np.unique(found, return_counts=True)
-            waits[found] -= times
-            now = np.append(nothing, found[waits[found] == 0])
+            np.subtract.at(waits, found, 1)
+            found = found[waits[found] == 0]
+            place[found] = np.arange(len(found))
+            found = found[place[found] == np.arange(len(found))]  # Each once, although it may read several of `now`.
+            now = np.append(nothing, found[order_of(found)])
             nothing = nothing[:0]
             if not len(now):
                 return levels
@@ -112,11 +117,11 @@ class Trace:
         self.origin, self.piece, self.single = add(self.origin, none), add(self.piece, none), add(self.single, none == -1)
         order = np.lexsort((term, owner))
         self.owner, self.term = owner[order], term[order]
-        self.first = np.searchsorted(self.owner, np.arange(len(self.op) + 1))
+        self.first = starts_of(self.owner, len(self.op))
         self.inner = ~self._reached()
         kept = ~self.inner[self.owner]
         self.owner, self.term = self.owner[kept], self.term[kept]
-        self.first = np.searchsorted(self.owner, np.arange(len(self.op) + 1))
+        self.first = starts_of(self.owner, len(self.op))
         self.levels = self._levels()
 
     def _reached(self):
@@ -200,14 +205,14 @@ class Slots:
     Two that always read the same number are one symbol, so SymEngine can simplify."""
 
     def __init__(self):
-        self.columns, self._known = {}, {}
+        self.columns, self._known, self._count = {}, Known(), 0
 
     def symbol(self, array, column):
-        key = array, column.tobytes()
-        if key not in self._known:
-            s = self._known[key] = se.Symbol(f"u{len(self._known)}")
+        s = self._known.find(array, column)
+        if s is None:
+            s, self._count = self._known.add(array, column, se.Symbol(f"u{self._count}")), self._count + 1
             self.columns[s] = array, column
-        return self._known[key]
+        return s
 
     def take(self, other, f, pick=slice(None)):
         """The formula `f` of other slots, in these. `pick`: which passes of the other loop these are."""
@@ -239,7 +244,7 @@ class View:
             a, b, c = (side[rest] for side in (trace.a, trace.b, trace.c))
             # The smaller and the larger of two numbers are two formulas: one gives what its condition has on the left, the other what it has on the right.
             left = (op[rest] == N.WHERE) & (trace.a[a] == b)
-            keys, inverse = np.unique((left.astype(np.int64) << 60) + (op[rest] << 54) + (self.kind(a) << 36) + (np.where(exponent[b], exponent[b], self.kind(b)) << 18) + self.kind(c), return_inverse=True)
+            keys, inverse = kinds_of((left.astype(np.int64) << 60) + (op[rest] << 54) + (self.kind(a) << 36) + (np.where(exponent[b], exponent[b], self.kind(b)) << 18) + self.kind(c))
             if len(known) + len(keys) > MOST_FORMS:
                 raise NoLoops("hardly any formula occurs twice", trace.origin[rest])
             self.form[rest] = np.array([known.setdefault(k, len(known) + self.FIRST_FORMULA) for k in keys.tolist()], np.int64)[inverse]
@@ -264,7 +269,7 @@ class View:
         kinds = self.kind(rows)
         # Stored sums and other stored values are apart, as derivatives treat them differently.
         kinds = np.where((kinds == self.STORED) & (self.t.op[rows] == N.SUM), -1, kinds)
-        return [np.flatnonzero(kinds == k) for k in np.unique(kinds)]
+        return groups_of(kinds)
 
     def first_read(self, rows):
         """What the formula of these values reads first, if that is not the same for all of them."""
@@ -274,8 +279,9 @@ class View:
             rows = b if b[0] >= 0 and (a == a[0]).all() else a
         return rows
 
-    def formula(self, rows, slots, inside=False):
-        """The formula of values that all have the same one. `inside`: how they are worked out, although they are stored."""
+    def formula(self, rows, slots, inside=False, known=None):
+        """The formula of values that all have the same one. `inside`: how they are worked out, although they are stored. `known`: the formulas of what was
+        read already, as a formula can read the same values in many places."""
         t, one = self.t, rows[0]
         op = t.op[one]
         if self.stored[one] and not inside:
@@ -288,7 +294,9 @@ class View:
         if op == N.INPUT:
             s = slots.symbol("x", t.a[rows])
             return se.Rational(1, 2) < s if t.value[one] == N.SWITCH else s
-        return FORMULAS[op](*(self.formula(side[rows], slots) for side in (t.a, t.b, t.c) if side[one] >= 0))
+        known = known or Known()
+        f = known.find(None, rows)
+        return known.add(None, rows, FORMULAS[op](*(self.formula(side[rows], slots, known=known) for side in (t.a, t.b, t.c) if side[one] >= 0))) if f is None else f
 
 
 def _storing(view, needed, most=MOST_LOOPS):
@@ -328,13 +336,14 @@ def values(t, written=False):
     """The loops for the results themselves. What is read more than once is stored. For code that is written out, `-x` is not, but then `x` is:
     a sum can subtract it. Such code may have any number of loops."""
     numbers, uses = (t.op > N.SUM) & ~np.isin(t.op, N.CONDITIONS), _uses(t)
+    often = uses > 1
     if written:
         minus = t.op == N.NEG
         uses[t.a[minus & (uses > 1)]] += 1
         stored = (t.op == N.SUM) | numbers & ~minus & (uses > 1)
     else:
         stored = (t.op == N.SUM) | numbers & _whole_steps(t, numbers & (uses > 1))
-    stored |= _long(t, always=written)
+    stored |= _long(t, often, always=written)
     view = View(t, stored)
     needed = np.concatenate([np.empty(0, np.int64), *(rows[stored[rows]] for rows in t.levels[1:])])
     loops = _storing(view, np.sort(needed), np.inf if written else MOST_LOOPS)
@@ -355,11 +364,11 @@ def written_sizes(t):
     return size[t.out]
 
 
-def _long(t, always=False):
-    """What is stored for derivatives besides sums: values with a long formula that several others read. `always`: all with a long formula."""
+def _long(t, often, always=False):
+    """What is stored for derivatives besides sums: values with a long formula that several others read, as `often` says. `always`: all with a long formula."""
     size = np.ones(len(t.op) + 1)
     size[-1] = 0
-    barrier, often = np.zeros(len(t.op), bool), _uses(t) > 1
+    barrier = np.zeros(len(t.op), bool)
     for rows in t.levels[1:]:
         rows = rows[t.op[rows] != N.SUM]
         size[rows] = 1 + size[t.a[rows]] + size[t.b[rows]] + size[t.c[rows]]
@@ -379,7 +388,7 @@ class Slopes:
 
     def __init__(self, t, first, n, always=(), dense=False):
         self.t, self.first, self.n, self.height = t, first, n, len(t.out)
-        self.view = View(t, (t.op == N.SUM) | _long(t))
+        self.view = View(t, (t.op == N.SUM) | _long(t, _uses(t) > 1))
         self._direct, self._terms, self._passes, self._count = [], [], 0, 0
         for at in self.view.groups(t.out):
             self._follow(t.out[at], at, Slots(), se.Integer(1), direct=True)
@@ -416,7 +425,7 @@ class Slopes:
                 place = np.flatnonzero(sums == is_sum)
                 parts, which = self.t.parts_of(own)
                 which = place[which]
-                for at in self.view.groups(parts) if is_sum else [np.flatnonzero(self.view.form[parts] == k) for k in np.unique(self.view.form[parts])]:
+                for at in self.view.groups(parts) if is_sum else groups_of(self.view.form[parts]):
                     next = Slots()
                     self._follow(parts[at], results[which[at]], next, next.take(slots, factor * slope, which[at]), False, inside=not is_sum)
         self._count += len(found)
@@ -428,7 +437,7 @@ class Slopes:
         joined = {}
         for slots, found in self._terms:
             for target, f in found:
-                order = np.argsort(target, kind="stable")
+                order = order_of(target)
                 target = target[order]
                 _, own, formulas = joined.setdefault(target.tobytes(), (target, Slots(), []))
                 formulas.append(own.take(slots, f, order))
@@ -440,7 +449,7 @@ class Slopes:
         while True:
             before = _storing(self.view, needed)
             read = [loop.slots.columns[s][1] for loop in before + loops for s in set().union(*(f.free_symbols for _, f in loop.statements)) if loop.slots.columns[s][0] == "stored"]
-            more = np.unique(np.concatenate([needed, *read]))
+            more = distinct(np.concatenate([needed, *read]))
             if len(more) == len(needed):
                 return before
             needed = more
@@ -448,27 +457,36 @@ class Slopes:
 
 def _side_by_side(loops):
     """Loops of derivatives with the same passes as one, whatever the order of the passes. All derivatives of a flux need the same limiters: one pass works
-    them out once for all its entries. A pass is known by a number that no other pass reads. The order is that of the first loop."""
-    joined, lengths = [], [len(loop) for loop in loops]
+    them out once for all its entries. The order is that of the first loop."""
+    joined = []
     for loop in loops:
-        passes = {}
-        if lengths.count(len(loop)) > 1 and all(_all_differ(target) for target, _ in loop.statements):  # Then it does not matter which pass comes first.
-            passes = {(array, np.sort(column).tobytes()): np.argsort(column) for array, column in loop.slots.columns.values() if _all_differ(column)}
-        into, known, key = next(((into, known, key) for into, known in joined for key in passes if key in known), (None, None, None))
-        if into is None:
-            joined.append((loop, passes))
-            continue
-        pick = np.empty(len(loop), np.int64)
-        pick[known[key]] = passes[key]  # Which pass of this loop belongs to each of the other.
-        into.statements += [(target[pick], into.slots.take(loop.slots, f, pick)) for target, f in loop.statements]
-        place = np.argsort(pick)
-        for other, order in passes.items():
-            known.setdefault(other, place[order])
+        columns = {(array, *_mark(column)): column for array, column in loop.slots.columns.values()}
+        for into, known in joined:
+            pick = next((pick for mark in columns if mark in known and (pick := _same_passes(known[mark], columns[mark])) is not None), None)
+            if pick is not None:
+                into.statements += [(target[pick], into.slots.take(loop.slots, f, pick)) for target, f in loop.statements]
+                for mark, column in columns.items():
+                    known.setdefault(mark, column[pick])
+                break
+        else:
+            joined.append((loop, columns))
     return [loop for loop, _ in joined]
 
 
-def _all_differ(column):
-    return len(np.unique(column)) == len(column)
+def _mark(column):
+    """A few numbers that are the same for the same rows in another order. Most columns differ in them, and need not be sorted."""
+    return len(column), int(column.min()), int(column.max()), int(column.sum()), int(column @ column)
+
+
+def _same_passes(one, other):
+    """For each pass of the column `one`, which pass of `other` reads the same number. None if that is not one pass for each."""
+    ours, theirs = order_of(one), order_of(other)
+    numbers = one[ours]
+    if (numbers[1:] == numbers[:-1]).any() or (numbers != other[theirs]).any():
+        return None
+    pick = np.empty(len(one), np.int64)
+    pick[ours] = theirs
+    return pick
 
 
 def _pattern(targets, height, n):
@@ -480,7 +498,7 @@ def _pattern(targets, height, n):
         all, place = np.flatnonzero(there), np.cumsum(there) - 1
         find = lambda some: place[some]
     else:
-        all = np.unique(np.concatenate(targets))
+        all = distinct(np.concatenate(targets))
         find = lambda some: np.searchsorted(all, some)
     return find, (np.searchsorted(all, np.arange(n + 1) * height).astype(np.uint64), (all % max(height, 1)).astype(np.uint64))
 

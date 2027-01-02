@@ -40,8 +40,10 @@ class Machine:
         # What is only added to begins at zero. So does what no loop writes, such as an entry that is always zero.
         if any(loop.add and loop.base == "out" for loop in loops) or all(loop.base == "stored" for loop in loops):
             writer.clear("out", 0, size)
-        written_whole = [stored[target] for loop in loops if loop.base == "stored" and not loop.add for target, _ in loop.statements]
-        if len(rest := np.setdiff1d(stored[stored >= 0], np.concatenate([[], *written_whole]))):
+        added = np.ones(int(stored.max(initial=-1)) + 1, bool)
+        for target in (target for loop in loops if loop.base == "stored" and not loop.add for target, _ in loop.statements):
+            added[stored[target]] = False
+        if len(rest := np.flatnonzero(added)):
             writer.clear("stored", int(rest[0]), int(rest[-1] - rest[0]) + 1)
         writer.numbers = [self.doubles]
         for loop in loops:

@@ -953,3 +953,12 @@ Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without 
 | Loops of derivatives that read the same numbers become one, also if their passes come in another order: `_side_by_side` in `loops.py` | | each derivative of a flux worked out the limiters again. Shallow water with 1,152 states: 3.1 to 0.72 million operations, a fifth of the time in LLVM, a quarter of the time for one Jacobian. No model that we measured got slower |
 | Not each step once for all derivatives, as `along.py` does it for second derivatives | | it comes as near for the limiters, but a Jacobian of coagulation took 2.7 times as long, and one of Cahn and Hilliard's equation 1.7 times: values that are stored and loaded cost more than the few operations that they save |
 | A flux is still worked out by both of its cells | *open* | 0.41 million operations would be enough. It needs stored values that only the Jacobian reads |
+
+## 2 January 2027: less of our own work before the first answer
+
+| Decision | | Why |
+|---|---|---|
+| Rows are ordered by their bits, and not by comparing them: `ordering.py` | | rows are whole numbers, and up to a million of them have to be put in groups. NumPy compares numbers of 64 bits, and orders those of 16 bits without. 250,000 rows in random order: 25 -> 3.6 ms |
+| What a function reads is looked up in the notes, without a second `Trace` | | for a model where all states act on all, that was a sixth of the time until ready |
+| The loops that show whether loops are any use are kept for the code. A formula that reads a value in many places is worked out once | | both were done again and again |
+| No other form for the table, and no code in Rust for it | | what is left is spread over some fifty lines, none with more than a tenth of the time |
