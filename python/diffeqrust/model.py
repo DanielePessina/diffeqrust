@@ -1,22 +1,25 @@
 """`Model`: a Python function, prepared once and solved many times."""
 import threading
 from functools import cached_property
-from typing import NamedTuple
+from os import PathLike
+from typing import Any, Callable, Literal, NamedTuple, Sequence
 
 import numpy as np
+from numpy.typing import ArrayLike
 
-from . import _core, failures, schedules, steady
+from . import _core, failures, schedules
 from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
 from .events import Event
 from .compile.functions import places_of
 from .handle import Handle
 from .compile.reading import positions
-from .shape import Parts, Shape, inside
-from .simulator import Simulator
+from .shape import Arranged, Parts, Shape, inside
+from .simulator import Experiment, Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
-from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, Auto, checked
+from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, Auto, Solver, checked
+from .steady import Steady, Through, run_from_rest, with_runs_to_rest
 from .compile.symbols import Constraint, symbols
 from .task import Directions, Task
 
@@ -37,8 +40,8 @@ class _Raw(NamedTuple):
     counters: np.ndarray
     which: np.ndarray
     when: np.ndarray
-    kept: object = slice(None)
-    recorded: object = None
+    kept: slice | list[int] = slice(None)
+    recorded: Recorded | Through | None = None
 
     def columns(self, n, count):
         """All `count` columns, solves x times x states x columns. Those that the solver did not have to find are zero."""
@@ -77,7 +80,8 @@ class Model:
     `model.parameters` has the usual values.
     """
 
-    def __init__(self, rhs, start, parameters=None, *, events=None, outputs=None, compile="auto"):
+    def __init__(self, rhs: Callable, start: Arranged, parameters: Arranged = None, *, events: dict[str, Event] | None = None, outputs: Callable | None = None,
+                 compile: Literal["auto", "quick", "optimized"] = "auto"):
         if compile not in ways.COMPILE:
             raise ValueError(f"compile is 'auto', 'quick' or 'optimized', not {compile!r}")
         parameters = {} if parameters is None else parameters
@@ -89,7 +93,7 @@ class Model:
         self._rhs = rhs
         read = ways.read(compile, rhs, start, self._p_shape, self.events, outputs)
         way, self._levels = read.way, read.way.levels
-        self.shape, self._states, self.constrained, self._o_shape = read.shape, read.states, read.constrained, read.o_shape
+        self.shape, self._states, self.constrained, self._o_shape = read.shape, read.states, read.constrained, read.o_shape or Shape({}, "output")
         # All functions read one array: these symbols, in this order. What `outputs` integrates are more states, behind those that the user sees.
         (self._t, self._y, self._p, flags, self._amount) = (symbols(count, letter)[0] for count, letter in (
             (1, "t"), (len(read.equations), "y"), (len(self._parameters), "p"), (len(read.switches), "s"), (1, "amount")))
@@ -119,7 +123,7 @@ class Model:
         self._ready = threading.local()
 
     @staticmethod
-    def from_function(f, start, *, events=None, jacobian=None, pattern=None, mass=None):
+    def from_function(f: Callable | int, start: ArrayLike, *, events: dict[str, Event] | None = None, jacobian: Callable | int | None = None, pattern: Any = None, mass: Any = None) -> "Model":
         """A model from a function that cannot be traced, such as a table or compiled code. Each call of it is a call of
         Python, and there are no sensitivities.
 
@@ -140,7 +144,8 @@ class Model:
         return PlainModel(f, start, events, jacobian, pattern, mass)
 
     @staticmethod
-    def from_c(file, start, parameters=None, *, events=None, outputs=None, pattern=None, parameter_pattern=None, constraints=()):
+    def from_c(file: str | PathLike, start: Arranged, parameters: Arranged = None, *, events: dict[str, Event] | None = None, outputs: Callable | None = None,
+               pattern: Any = None, parameter_pattern: Any = None, constraints: str | Sequence[str] = ()) -> "Model":
         """A model whose equations are in a C file. It is compiled here, and saved, so that this happens once.
 
             void rhs(double t, const double *y, const double *p, double *dy)
@@ -163,11 +168,12 @@ class Model:
         return CModel(file, start, parameters, events, outputs, pattern, parameter_pattern, constraints)
 
     @property
-    def parameters(self):
+    def parameters(self) -> Arranged:
         """The usual values, arranged as they were given."""
         return self._p_shape.arrange(self._usual[0])
 
-    def solve(self, t, parameters=None, *, start=None, t0=None, schedule=None, solver=None, sensitivities=False, record=False, at_events="after"):
+    def solve(self, t: ArrayLike, parameters: Arranged = None, *, start: Arranged = None, t0: float | None = None, schedule: dict | None = None, solver: Solver | None = None,
+              sensitivities: bool | str | Sequence[str] = False, record: bool = False, at_events: Literal["after", "before"] = "after") -> Solution:
         """Solves once, and returns a `Solution` with the state at each time in `t`. Raises `SolveError` if that fails.
 
         parameters     Values that differ from the usual ones, by name. Or all of them in one row.
@@ -185,7 +191,8 @@ class Model:
         """
         return self._solve(False, t, parameters, start, t0, schedule, solver, sensitivities, record, at_events)
 
-    def solve_many(self, t, parameters=None, *, start=None, t0=None, schedule=None, solver=None, sensitivities=False, record=False, at_events="after"):
+    def solve_many(self, t: ArrayLike, parameters: Arranged = None, *, start: Arranged = None, t0: float | None = None, schedule: dict | Sequence[dict] | None = None, solver: Solver | None = None,
+              sensitivities: bool | str | Sequence[str] = False, record: bool = False, at_events: Literal["after", "before"] = "after") -> Solution:
         """Many solves at once, on all cores. As `solve`, but where that takes a number, this also takes an array with one for
         each solve, and where that takes an array, one more axis in front. `schedule` may be a list with one dictionary for
         each solve. What is given once serves all.
@@ -194,7 +201,8 @@ class Model:
         """
         return self._solve(True, t, parameters, start, t0, schedule, solver, sensitivities, record, at_events)
 
-    def simulator(self, experiments, unknown, observe=None, log10=(), *, solver=None, gradient="auto"):
+    def simulator(self, experiments: Experiment | Sequence[Experiment], unknown: str | Sequence[str], observe: str | Sequence[str] | None = None,
+                  log10: bool | str | Sequence[str] = (), *, solver: Solver | None = None, gradient: Literal["auto", "forward", "backward"] = "auto") -> Simulator:
         """The solves of a fit, as plain arrays: numbers in, values and derivatives out. See `Simulator`."""
         return Simulator(self, experiments, unknown, observe, log10, solver, gradient)
 
@@ -208,7 +216,7 @@ class Model:
         from .torch import TorchModel
         return TorchModel(self)
 
-    def plain(self, t, y, p=None):
+    def plain(self, t: float, y: Arranged, p: Arranged = None) -> np.ndarray:
         """`rhs` itself with numbers instead of symbols, for a check with another solver. Returns one row of numbers."""
         out = self._rhs(t, self.shape.split(self._state(y)), self._p_shape.split(self._values(p)))
         return np.array([v.off if isinstance(v, Constraint) else v for v in self.shape.join(out, "rhs")], dtype=np.float64)
@@ -216,13 +224,13 @@ class Model:
     def _solve(self, many, t, parameters, start, t0, schedule, solver, sensitivities, record, at_events):
         if at_events not in ("after", "before"):
             raise ValueError(f"at_events is 'after' or 'before', not {at_events!r}")
-        resting = isinstance(start, steady.Steady)
+        resting = isinstance(start, Steady)
         p, y0, named, planned = self._inputs_of_all(many, parameters, *((self._p_shape, start.parameters) if resting else (self.shape, start)), schedule)
         at, t0 = _times(t, t0)
         rows = lambda row: row[None].repeat(len(p), axis=0)
         task = Task(rows(at), np.full(len(p), t0), p, y0, rows(named), planned, checked(solver), at_events == "before", np.full(len(p), at.size), at[-1:].repeat(len(p)))
         if resting:
-            task = steady.before(task, start.t_max, self.shape.size)
+            task = with_runs_to_rest(task, start.t_max, self.shape.size)
         wanted = self._columns(sensitivities, len(p))
         if record and wanted.count:
             raise ValueError("ask for `sensitivities` or for `record`, not both: `backward` and `forward` of the result give derivatives too")
@@ -252,7 +260,7 @@ class Model:
 
     def _run(self, task, wanted, record=False):
         """The solves, and before them the runs to rest, if there are any. See `_run_once`."""
-        return self._run_once(task, wanted, record) if task.rest is None else steady.run(self, task, wanted, record)
+        return self._run_once(task, wanted, record) if task.rest is None else run_from_rest(self, task, wanted, record)
 
     def _run_once(self, task, wanted, record=False):
         """The solves themselves. Returns a `_Raw`. With `record`, `wanted` is what the way back is for."""
@@ -282,7 +290,8 @@ class Model:
         n_y = len(self._y)
         errors = failures.reasons(self, codes, ends, y, task.p, columns, not record, curved)
         recorded = Recorded(self, task, wanted, columns, kept, numbers, saved) if record else None
-        return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), *handle.events(int(counters[:, 7].sum()) if self.events else 0), kept, recorded)
+        which, when = handle.events(int(counters[:, 7].sum()) if self.events else 0)
+        return _Raw(codes, errors, ends, saved, y[:, :n_y], counters.astype(np.int64), which, when, kept, recorded)
 
     def _everything(self, task, moving=None, first=True):
         """What the way back is for: all parameters, and every time and amount in the schedules, or only those `moving`: `("dose", "time")`."""
@@ -408,6 +417,7 @@ class Model:
         the states, and those by the parameters."""
         values, n = np.empty((len(y), self._o_shape.size)), y.shape[1]
         changes = np.zeros((*values.shape, wanted.count))
+        assert self.outputs is not None
         rows = max(_PIECE // len(self._inputs), 1)
         for begin in range(0, len(y), rows):
             some = slice(begin, begin + rows)
@@ -552,10 +562,10 @@ class Model:
 
     def _state(self, y):
         """One state as a row, with the integrals behind it. If `y` does not have them, they are 0. Other solvers only know rows, also of a matrix."""
-        n = self.shape.size
+        n, array = self.shape.size, self.shape.shape  # None for a dictionary.
         if not isinstance(y, dict) and np.size(y) == len(self._y) > n:
             return np.ravel(y)
-        return np.append(self.shape.rows(np.reshape(y, self.shape.shape) if self.shape.parts is None else y)[0], np.zeros(len(self._y) - n))
+        return np.append(self.shape.rows(y if array is None or isinstance(y, dict) else np.reshape(y, array))[0], np.zeros(len(self._y) - n))
 
     def _values(self, p):
         return self._p_shape.over(p, self._usual)[0]

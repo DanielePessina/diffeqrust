@@ -13,6 +13,7 @@ import numpy as np
 try:
     import jax
     import jax.numpy as jnp
+    from jax.core import ShapedArray, Tracer
     from jax.extend.core import Primitive
     from jax.interpreters import ad, batching, mlir
 except ImportError as e:
@@ -23,9 +24,9 @@ from .columns import Columns
 from .model import _times
 from .plain import PlainModel
 from .schedules import takes_amount
-from .shape import full, known_to_jax
+from .shape import Arranged, full, known_to_jax
 from .solvers import checked
-from .steady import Steady, before
+from .steady import Steady, with_runs_to_rest
 from .task import Directions, Task
 
 # With more moving numbers than this, `jvp` solves for one direction, and `grad` goes back through the steps. JAX has to solve once more for
@@ -38,8 +39,8 @@ known_to_jax()
 class Solution(NamedTuple):
     """`y` and `outputs` are arranged as in `Model.solve`, the first axis of every array is the time. If the solve failed, `ok`
     is False, and there is NaN from where it ended. The derivatives are then NaN too."""
-    y: object
-    outputs: object
+    y: Arranged
+    outputs: Arranged
     ok: jax.Array
 
 
@@ -69,7 +70,7 @@ class JaxModel:
             raise TypeError("`sensitivities` and `record` are not for JAX: use jax.jacfwd or jax.grad on a function that solves")
         if jnp.result_type(float) != np.float64:
             raise ValueError('the solver needs 64-bit numbers: call jax.config.update("jax_enable_x64", True) at the start of the program')
-        if isinstance(t, jax.core.Tracer):
+        if isinstance(t, Tracer):
             raise TypeError("t has to be known when JAX compiles: it cannot be an argument of the function given to jit or vmap")
         # Mistakes are found now. Inside the callback, JAX would hide the message.
         if at_events not in ("after", "before"):
@@ -201,7 +202,7 @@ def _change_back(weights, *args, host, moving, tree, axes):
 
 
 _CHANGE.def_impl(_change)
-_CHANGE.def_abstract_eval(lambda *args, **more: [jax.core.ShapedArray(a.shape, a.dtype) for a in jax.eval_shape(lambda *args: _change(*args, **more), *args)])
+_CHANGE.def_abstract_eval(lambda *args, **more: [ShapedArray(a.shape, a.dtype) for a in jax.eval_shape(lambda *args: _change(*args, **more), *args)])
 ad.primitive_transposes[_CHANGE] = _change_back
 batching.primitive_batchers[_CHANGE] = lambda args, dims, axes, **more: (_CHANGE.bind(*args, axes=(*axes, tuple(dims)), **more), (0, 0))
 mlir.register_lowering(_CHANGE, mlir.lower_fun(_change, multiple_results=True))
@@ -217,7 +218,7 @@ class _Host:
     def call(self, moving, p, y0, plans):
         """`solve` as an operation of JAX. `moving` says to which arrays in `p`, `y0` and `plans` it adds the sensitivities."""
         model = self.model
-        sizes = model.shape.size, 0 if model.outputs is None else model._o_shape.size
+        sizes = model.shape.size, model._o_shape.size
         like = lambda *shape: jax.ShapeDtypeStruct(shape, np.float64)
         values = like(len(self.t), sizes[0]), like(len(self.t), sizes[1]), jax.ShapeDtypeStruct((), bool)
         columns = sum(group[key].size for group, keys in zip((p, y0, plans), moving) for key in keys)
@@ -233,7 +234,7 @@ class _Host:
     def along(self, moving, p, y0, plans, speeds):
         """How the states and outputs change if all arrays that move do so at the `speeds`, which are in one row, as an operation of JAX."""
         shapes, like = _shapes(p, y0, plans), lambda size: jax.ShapeDtypeStruct((len(self.t), size), np.float64)
-        found = [like(self.model.shape.size), like(0 if self.model.outputs is None else self.model._o_shape.size)]
+        found = [like(self.model.shape.size), like(self.model._o_shape.size)]
         return jax.pure_callback(lambda *given: self.run_along(shapes, moving, *given), found, p, y0, plans, speeds, vmap_method="expand_dims")
 
     def back(self, moving, p, y0, plans, by_y, by_outputs):
@@ -256,17 +257,17 @@ class _Host:
         """Solves for all rows, with one sensitivity along each direction. A `vmap` of only the speeds, as in `jacfwd`, is one solve with several
         directions. The times and amounts of events have no directions: then, or if there are as many as numbers that move, each number
         gets its own sensitivity."""
-        lead, *tables = self._tables(shapes, p, y0, plans)
+        lead, p, y0, plans = self._tables(shapes, p, y0, plans)
         (each,), put_back = _apart(lead, [speeds], 1)
         if moving[2] or len(each) >= each.shape[2]:
-            _, changes = self._solved(*tables, lambda some: self._wanted(shapes, moving, len(tables[0][some])))
+            _, changes = self._solved(p, y0, plans, lambda some: self._wanted(shapes, moving, len(p[some])))
             return [put_back(np.moveaxis(by @ np.moveaxis(each, 0, 2)[:, None], -1, 0)) for by in changes]
         which, states, _ = self._numbers(shapes, moving)
-        by_p, by_start = (np.zeros((*each.shape[:2], table.shape[1])) for table in tables[:2])
+        by_p, by_start = (np.zeros((*each.shape[:2], table.shape[1])) for table in (p, y0))
         by_p[..., which], by_start[..., states] = np.split(each, [len(which)], axis=2)
         starts = np.swapaxes(by_start, 0, 1) if states else None
         directions = lambda some: Directions(list(by_p[:, some]), None if starts is None else starts[some])
-        _, changes = self._solved(*tables, lambda some: self.model._columns(directions(some), by_p[:, some].shape[1]))
+        _, changes = self._solved(p, y0, plans, lambda some: self.model._columns(directions(some), by_p[:, some].shape[1]))
         return [put_back(np.moveaxis(by, -1, 0)) for by in changes]
 
     def run_back(self, shapes, moving, p, y0, plans, *weights):
@@ -295,7 +296,7 @@ class _Host:
     def _task(self, p, y0, schedules):
         count = len(p)
         task = Task.of(np.tile(self.t, (count, 1)), np.full(count, self.t0), p, y0, np.tile(self.named, (count, 1)), schedules, self.solver, self.before)
-        return task if self.t_max is None else before(task, self.t_max, self.model.shape.size)
+        return task if self.t_max is None else with_runs_to_rest(task, self.t_max, self.model.shape.size)
 
     def _solved(self, p, y0, plans, wanted):
         """The states, the outputs, and whether each solve worked. And the sensitivities of the first two. NaN for the solves that cannot be tried.

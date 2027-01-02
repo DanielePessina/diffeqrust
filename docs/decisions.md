@@ -2,6 +2,15 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: types in the Python package
+
+| Decision | | Why |
+|---|---|---|
+| The public functions and results have types, and the package says so with `py.typed` | | `Solution.y` was an `object`, so an editor marked `r.y.blood` as a mistake |
+| `Arranged` is the type of a state, parameters and outputs, and it allows everything | | only the model knows how they are arranged |
+| Pyright checks the package at its level "basic", on GitHub, but not yet `compile/` | | it found a check for models from C that nothing called any more, and so an error that named derivatives these models do not have. Its level "strict" wants about 2,000 more types, most of them on functions of our own |
+| The outputs of a model always have a `Shape`, which is empty without any | | callers asked each time whether there was one |
+
 ## 2 January 2027: limits for long functions, and one loop for all methods
 
 | Decision | | Why |

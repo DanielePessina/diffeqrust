@@ -3,6 +3,16 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .solvers import Solver
+
+
+class Rest(NamedTuple):
+    """The runs to rest in a `Task`, with a row for each solve: the parameters that are given for it, which ones these are, and how long it takes. NaN: this solve
+    has no such run. In a task with these, `Columns.states` and `Directions.starts` mean the given parameters, in place of a given start."""
+    values: np.ndarray
+    named: np.ndarray
+    t_max: np.ndarray
+
 
 class Task(NamedTuple):
     """What to solve. Every table and row has one entry for each solve.
@@ -12,7 +22,7 @@ class Task(NamedTuple):
     named      Which numbers of the state `y0` gives. The others come from the model.
     schedules  For each event in them, its schedule in each solve.
     before     Whether a state saved at an event is the one before it.
-    rest       The runs to rest before the solves: see `steady.Rest`. None: there are none.
+    rest       The runs to rest before the solves: see `Rest`. None: there are none.
     counts     How many times there are to save in each solve, and the last of them is at `t1`. From `Task.of`.
     """
     at: np.ndarray
@@ -20,12 +30,12 @@ class Task(NamedTuple):
     p: np.ndarray
     y0: np.ndarray
     named: np.ndarray
-    schedules: dict
-    solver: object
+    schedules: dict[str, list[np.ndarray]]
+    solver: Solver
     before: bool
     counts: np.ndarray
     t1: np.ndarray
-    rest: object = None
+    rest: Rest | None = None
 
     @staticmethod
     def of(at, t0, p, y0, named, schedules, solver, before=False, rest=None):
@@ -35,7 +45,7 @@ class Task(NamedTuple):
     def of_rows(self, rows):
         """Only these solves, or some of them several times."""
         each = {name: value[rows] for name, value in self._asdict().items() if isinstance(value, np.ndarray)}
-        rest = self.rest and self.rest._make(value[rows] for value in self.rest)
+        rest = None if self.rest is None else Rest._make(value[rows] for value in self.rest)
         return self._replace(rest=rest, schedules={name: [plans[k] for k in rows] for name, plans in self.schedules.items()}, **each)
 
 

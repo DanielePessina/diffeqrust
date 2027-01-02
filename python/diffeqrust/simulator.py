@@ -1,15 +1,16 @@
 """What an optimiser needs of a `Model`: numbers in a row go in, and plain arrays come out."""
 import threading
 from dataclasses import KW_ONLY, dataclass, replace
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from . import schedules
-from .shape import full, inside
+from .shape import Arranged, full, inside
 from .solvers import BDF, EXPLICIT, Radau5, checked
-from .steady import Rest, Steady
-from .task import Directions, Task
+from .steady import Steady
+from .task import Directions, Rest, Task
 
 # For a Jacobian with few solves, each is made several times, with a part of the columns, so that more cores have work. There are at most `JOBS` solves
 # in all. The solver takes columns in blocks of `SIDES`, and each part has at least `BLOCKS` of them, as it solves the state once more.
@@ -37,13 +38,13 @@ class Experiment:
     t0          When it starts, if that is not `t[0]`.
     name        For `Simulator.index`. Without one, it is the position in the list.
     """
-    t: object
+    t: ArrayLike
     _: KW_ONLY
     schedule: dict | None = None
-    parameters: object = None
-    start: object = None
+    parameters: Arranged = None
+    start: Arranged = None
     t0: float | None = None
-    name: object = None
+    name: str | int | None = None
 
 
 class Index(NamedTuple):
@@ -103,19 +104,19 @@ class Simulator:
         self.index = Index(np.repeat(names[self._solve_of], width), np.repeat(at[self._filled], width), np.tile(np.array(self._observed), len(self._solve_of)))
 
     @property
-    def errors(self):
+    def errors(self) -> list[str | None]:
         return self._last.errors
 
-    def values(self, x):
+    def values(self, x: ArrayLike) -> np.ndarray:
         """All simulated values in one row, one experiment after another, and in each one time after another. See `index`."""
         raw, task = self._solved(x)
         return self._observed_rows(raw, task)[0].ravel()
 
-    def jacobian(self, x):
+    def jacobian(self, x: ArrayLike) -> np.ndarray:
         """How the values change with each number in `x`: values x unknowns."""
         return self._values_and_jacobian(x)[1]
 
-    def forward(self, x, v):
+    def forward(self, x: ArrayLike, v: ArrayLike) -> np.ndarray:
         """How the values change if `x` moves along `v`: the Jacobian times `v`, for the price of one sensitivity."""
         speeds = np.zeros_like(self._fixed)
         solve, place, number = self._entries
@@ -123,12 +124,12 @@ class Simulator:
         raw, task = self._solved(x, wanted := self._directions(speeds[None]))
         return self._observed_rows(raw, task, wanted)[1].ravel()
 
-    def backward(self, x, w):
+    def backward(self, x: ArrayLike, w: ArrayLike) -> np.ndarray:
         """The gradient of `w · values`: the Jacobian from the left, without the Jacobian. Goes back through the steps."""
         raw, _ = self._solved(x, record=True)
         return self._back(raw, x, w)
 
-    def value_and_gradient(self, x, loss):
+    def value_and_gradient(self, x: ArrayLike, loss: Callable[[np.ndarray], tuple[float, ArrayLike]]) -> tuple[float, np.ndarray]:
         """The value of a function of the values, such as a misfit, and its gradient by `x`. `loss(values)` returns the value, and its derivative by each
         of them."""
         if self._gradient == "backward":
@@ -156,7 +157,7 @@ class Simulator:
                 raise ValueError(f"experiment {k} has several values for a parameter: make an Experiment for each")
             rows.append(row[0])
             if self._rest:
-                self._read_rest(k, e, named, rows)
+                self._read_rest(self._rest, k, e, named, rows)
             given = model._p_shape.named(e.parameters)
             own.append({place: named.get(place) if given[place] else known[place] for place in range(len(known))} | {place: name for place, name in named.items() if place >= len(known)})
             if extra := [n for n in named.values() if n not in allowed]:
@@ -183,13 +184,13 @@ class Simulator:
         named = np.zeros((len(experiments), m), bool)
         self._rest = Rest(np.zeros(named.shape), named, t_max) if any(which) else None
 
-    def _read_rest(self, k, e, named, rows):
+    def _read_rest(self, rest, k, e, named, rows):
         """Puts the parameters for the run to rest of experiment `k` behind those in `rows`, and the places of unknown ones in `named`."""
         shape, given = self._model._p_shape, e.start.parameters if isinstance(e.start, Steady) else None
         more = shape.rows(_numbers(shape, given, shape.size, "", named))
         if len(more) != 1:
             raise ValueError(f"experiment {k} has several values for a parameter of its steady start: make an Experiment for each")
-        self._rest.named[k] = shape.named(given)
+        rest.named[k] = shape.named(given)
         rows[k] = np.append(rows[k], more[0])
 
     def _directions(self, speeds):
@@ -309,7 +310,7 @@ class Simulator:
 
     def _back(self, raw, x, w):
         w = self._weights(w).reshape(-1, len(self._observed))
-        n, m = self._model.shape.size, 0 if self._model.outputs is None else self._model._o_shape.size
+        n, m = self._model.shape.size, self._model._o_shape.size
         table = np.zeros((*self._filled.shape, n + m))
         for column, place in zip(w.T, self._places):
             table[self._filled, place] += column
@@ -324,7 +325,7 @@ class Simulator:
     def _find_observed(self, observe):
         """Fills `_observed`, the names, and `_places`: where each is in a row of all states and then all outputs."""
         model, states = self._model, list(self._model.shape.names())
-        outputs = [] if model.outputs is None else list(model._o_shape.names())
+        outputs = list(model._o_shape.names())
         asked = [] if observe is None else [observe] if isinstance(observe, str) else list(observe)
         found, among_outputs, among_states = {}, inside(asked, outputs), inside(asked, states)
         for name in asked:

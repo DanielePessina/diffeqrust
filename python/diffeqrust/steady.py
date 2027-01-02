@@ -13,8 +13,10 @@ from typing import NamedTuple
 import numpy as np
 
 from . import _core
+from .past import Recorded
+from .shape import Arranged
 from .solvers import EXPLICIT, Kvaerno5, Solver
-from .task import Directions, Task
+from .task import Directions, Rest, Task
 
 # The state is at rest if it is the same at these parts of the run, but for its tolerance. They have no common measure, so that an oscillation is not
 # met at the same place each time.
@@ -24,11 +26,11 @@ _LOOKS = np.array([0.5, np.sqrt(0.5), 1.0])
 @dataclass(frozen=True)
 class Steady:
     """What `steady` returns."""
-    parameters: object
+    parameters: Arranged
     t_max: float
 
 
-def steady(parameters=None, *, t_max=1e6):
+def steady(parameters: Arranged = None, *, t_max: float = 1e6) -> Steady:
     """For `start`: the state at rest. The model runs from its own start until nothing changes any more.
 
     parameters  Values that differ from those of the solve while it comes to rest, by name, such as `{"dose": 0.0}`.
@@ -42,15 +44,7 @@ def steady(parameters=None, *, t_max=1e6):
     return Steady(parameters, float(t_max))
 
 
-class Rest(NamedTuple):
-    """The runs to rest in a `Task`, with a row for each solve: the parameters that are given for it, which ones these are, and how long it takes. NaN: this solve
-    has no such run. In a task with these, `Columns.states` and `Directions.starts` mean the given parameters, in place of a given start."""
-    values: np.ndarray
-    named: np.ndarray
-    t_max: np.ndarray
-
-
-def before(task, t_max, states):
+def with_runs_to_rest(task, t_max, states):
     """The task whose given start has the parameters of runs to rest, as one with these runs, for a model with so many `states`."""
     count = len(task.p)
     rest = Rest(task.y0, task.named, np.broadcast_to(np.asarray(t_max, dtype=np.float64), count).copy())
@@ -65,16 +59,16 @@ class Rested(NamedTuple):
     codes: np.ndarray
     errors: list
     columns: np.ndarray | None  # How the states change along each column: runs x columns x states.
-    recorded: object
+    recorded: Recorded | None
 
 
-def run(model, task, wanted, record):
+def run_from_rest(model, task, wanted, record):
     """`Model._run` for a task with runs to rest: first these, then the solves."""
     rested = _to_rest(model, task, wanted, record)
     y0, named, rows, which = task.y0.copy(), task.named.copy(), rested.rows, rested.run
     y0[rows], named[rows] = rested.states[which], True  # NaN for one that failed, so that its solves do not begin.
     moves = None
-    if wanted.count and not record:
+    if wanted.count and rested.columns is not None:
         moves = np.zeros((len(y0), wanted.count, y0.shape[1]))
         moves[rows, :rested.columns.shape[1]] = rested.columns[which]
     # A recorded solve has to be exact by its first state too, as the run before it goes on from there.
