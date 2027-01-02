@@ -1,33 +1,33 @@
 //! The simplest solver, `solve`: explicit Runge-Kutta methods with an adaptive step, and nothing else. Its step is also that of `methods::explicit`.
 
 use crate::methods::tableaus::Tableau;
-use crate::options::{Atol, Options, Report, Status, valid, why_failed};
-use crate::problem::Problem;
+use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
+use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{Control, initial_step, least_step};
+use crate::stepping::size::{StepSizeController, initial_step, least_step};
 use crate::vector::{all_finite, for_size};
 use lu::F64x4;
 
 /// Reusable scratch memory. Solving again with the same dimension allocates nothing.
 #[derive(Clone, Default)]
-pub struct Work {
+pub struct ExplicitCache {
     pub(crate) k: Vec<f64>,
-    pub(crate) y1: Vec<f64>,
+    pub(crate) y_new: Vec<f64>,
     pub(crate) error: Vec<f64>,
 }
 
-impl Work {
-    pub fn new() -> Work {
-        Work::default()
+impl ExplicitCache {
+    pub fn new() -> ExplicitCache {
+        ExplicitCache::default()
     }
 
     pub(crate) fn fit(&mut self, stages: usize, n: usize) {
         // Allocate only if the old memory does not fit.
-        if self.y1.len() == n && self.k.len() >= stages * n {
+        if self.y_new.len() == n && self.k.len() >= stages * n {
             return;
         }
         self.k = vec![0.0; stages * n];
-        self.y1 = vec![0.0; n];
+        self.y_new = vec![0.0; n];
         self.error = vec![0.0; n];
     }
 }
@@ -97,14 +97,14 @@ fn combine_some<M: Tableau, const LAST: bool, const FOURS: usize>(
     }
 }
 
-/// Fills stages 1.. of `k` (stage 0 must hold `f(t, y)`) and leaves the new state in `y1`, and in `error` what `error_norm` needs.
+/// Fills stages 1.. of `k` (stage 0 must hold `f(t, y)`) and leaves the new state in `y_new`, and in `error` what `error_norm` needs.
 /// Always inline: small models are faster with it, and the compiler does not do so by itself, as two loops call this.
 #[inline(always)]
-pub(crate) fn attempt<M: Tableau>(p: &mut impl Problem, t: f64, h: f64, y: &[f64], k: &mut [f64], y1: &mut [f64], error: &mut [f64]) {
+pub(crate) fn attempt<M: Tableau>(p: &mut impl OdeProblem, t: f64, h: f64, y: &[f64], k: &mut [f64], y1: &mut [f64], error: &mut [f64]) {
     for_size!(y.len(), attempt_of::<M>(p, t, h, y, k, y1, error))
 }
 
-fn attempt_of<M: Tableau, const N: usize>(p: &mut impl Problem, t: f64, h: f64, y: &[f64], k: &mut [f64], y1: &mut [f64], error: &mut [f64]) {
+fn attempt_of<M: Tableau, const N: usize>(p: &mut impl OdeProblem, t: f64, h: f64, y: &[f64], k: &mut [f64], y1: &mut [f64], error: &mut [f64]) {
     let n = if N > 0 { N } else { y.len() };
     let s = M::stages();
     let (y, y1, error) = (&y[..n], &mut y1[..n], &mut error[..n]);
@@ -123,11 +123,11 @@ fn attempt_of<M: Tableau, const N: usize>(p: &mut impl Problem, t: f64, h: f64, 
 
 /// RMS of the error estimate divided by the per-component tolerance; accept when <= 1. `error` does not have the last stage yet.
 #[inline]
-pub(crate) fn error_norm<M: Tableau>(h: f64, y: &[f64], y1: &[f64], error: &[f64], k: &[f64], o: Options<'_>) -> f64 {
+pub(crate) fn error_norm<M: Tableau>(h: f64, y: &[f64], y1: &[f64], error: &[f64], k: &[f64], o: SolverOptions<'_>) -> f64 {
     for_size!(y.len(), error_norm_of::<M>(h, y, y1, error, k, o))
 }
 
-fn error_norm_of<M: Tableau, const N: usize>(h: f64, y: &[f64], y1: &[f64], error: &[f64], k: &[f64], o: Options<'_>) -> f64 {
+fn error_norm_of<M: Tableau, const N: usize>(h: f64, y: &[f64], y1: &[f64], error: &[f64], k: &[f64], o: SolverOptions<'_>) -> f64 {
     let n = if N > 0 { N } else { y.len() };
     let last = M::stages() - 1;
     let e = M::e(last);
@@ -162,16 +162,16 @@ fn error_norm_of<M: Tableau, const N: usize>(h: f64, y: &[f64], y1: &[f64], erro
 
 /// `h err` of four states, divided by the error allowed there.
 #[inline(always)]
-fn over_allowed(err: F64x4, h: f64, y: &[f64], y1: &[f64], i: usize, o: Options<'_>) -> F64x4 {
+fn over_allowed(err: F64x4, h: f64, y: &[f64], y1: &[f64], i: usize, o: SolverOptions<'_>) -> F64x4 {
     let big = F64x4::max(F64x4::load(y, i).abs(), F64x4::load(y1, i).abs());
     F64x4::splat(h) * err / F64x4::fma(F64x4::splat(o.rtol), big, o.floors(i))
 }
 
 /// A function and its number of states, as a model.
-struct Bare<'a, F>(&'a mut F, usize);
+struct ClosureProblem<'a, F>(&'a mut F, usize);
 
-impl<F: FnMut(f64, &[f64], &mut [f64])> Problem for Bare<'_, F> {
-    fn size(&self) -> usize {
+impl<F: FnMut(f64, &[f64], &mut [f64])> OdeProblem for ClosureProblem<'_, F> {
+    fn n_states(&self) -> usize {
         self.1
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -180,8 +180,15 @@ impl<F: FnMut(f64, &[f64], &mut [f64])> Problem for Bare<'_, F> {
 }
 
 /// Integrates `y` in place from `t0` to `t1` (either direction) with an adaptive step.
-pub fn solve<M: Tableau>(f: &mut impl FnMut(f64, &[f64], &mut [f64]), y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Work) -> Report {
-    if o.atol == Atol::Auto { solve_steps::<M, AdaptiveAtol>(f, y, t0, t1, o, w) } else { solve_steps::<M, FixedAtol>(f, y, t0, t1, o, w) }
+pub fn solve<M: Tableau>(
+    f: &mut impl FnMut(f64, &[f64], &mut [f64]),
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: SolverOptions<'_>,
+    cache: &mut ExplicitCache,
+) -> SolveReport {
+    if o.atol == Atol::Auto { solve_steps::<M, AdaptiveAtol>(f, y, t0, t1, o, cache) } else { solve_steps::<M, FixedAtol>(f, y, t0, t1, o, cache) }
 }
 
 fn solve_steps<M: Tableau, A: StepAtol>(
@@ -189,29 +196,29 @@ fn solve_steps<M: Tableau, A: StepAtol>(
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Work,
-) -> Report {
+    o: SolverOptions<'_>,
+    cache: &mut ExplicitCache,
+) -> SolveReport {
     let n = y.len();
     // Refuse bad input.
     if !valid(o, n, y, t0, t1) {
-        return Report::new(Status::BadInput, t0);
+        return SolveReport::new(Status::BadInput, t0);
     }
-    let mut r = Report::new(Status::Success, t0);
+    let mut r = SolveReport::new(Status::Success, t0);
     if t0 == t1 {
         return r;
     }
     // Memory, direction of time, and largest step.
     let s = M::stages();
-    w.fit(s, n);
+    cache.fit(s, n);
     let span = (t1 - t0).abs();
     let dir = if t1 > t0 { 1.0 } else { -1.0 };
     let h_max = o.longest(span);
 
     // The slope at the start.
-    f(t0, y, &mut w.k[..n]);
+    f(t0, y, &mut cache.k[..n]);
     r.evals = 1;
-    if !all_finite(&w.k[..n]) {
+    if !all_finite(&cache.k[..n]) {
         r.status = Status::NonFinite;
         return r;
     }
@@ -220,12 +227,12 @@ fn solve_steps<M: Tableau, A: StepAtol>(
     // The first step size: as asked, or chosen from the slopes.
     let mut h = o.h0;
     if h == 0.0 {
-        h = initial_step(f, t0, dir, span, M::order(), y, &mut w.k, &mut w.y1, step_atol.options_for_first_size(o));
+        h = initial_step(f, t0, dir, span, M::order(), y, &mut cache.k, &mut cache.y_new, step_atol.options_for_first_size(o));
         r.evals += 1;
     }
     h = h.min(h_max);
 
-    let mut control = Control::new(M::embedded_order());
+    let mut control = StepSizeController::new(M::embedded_order());
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     let mut t = t0;
@@ -245,15 +252,15 @@ fn solve_steps<M: Tableau, A: StepAtol>(
             return r;
         }
         // Try the step, and estimate its error.
-        attempt::<M>(&mut Bare(f, n), t, dir * h, y, &mut w.k, &mut w.y1, &mut w.error);
+        attempt::<M>(&mut ClosureProblem(f, n), t, dir * h, y, &mut cache.k, &mut cache.y_new, &mut cache.error);
         r.evals += s - 1;
-        let err = error_norm::<M>(h, y, &w.y1, &w.error, &w.k, o);
-        let err = if all_finite(&w.y1) { err } else { f64::NAN };
+        let err = error_norm::<M>(h, y, &cache.y_new, &cache.error, &cache.k, o);
+        let err = if all_finite(&cache.y_new) { err } else { f64::NAN };
         // A non-finite stage makes `err` NaN or infinite, which fails this test.
         if err <= 1.0 {
             // The step is good: go on to the new state.
             t = if last { t1 } else { t + dir * h };
-            y.copy_from_slice(&w.y1);
+            y.copy_from_slice(&cache.y_new);
             step_atol.update(y, asked.rtol, &mut []);
             r.accepted += 1;
             r.t = t;
@@ -261,7 +268,7 @@ fn solve_steps<M: Tableau, A: StepAtol>(
                 return r;
             }
             // The slope there, for the next step.
-            w.k.copy_within((s - 1) * n..s * n, 0);
+            cache.k.copy_within((s - 1) * n..s * n, 0);
             // Choose the next step size from this error and the last one.
             h = (h * control.grow(err, 10.0)).min(h_max);
             trouble = Status::StepTooSmall;

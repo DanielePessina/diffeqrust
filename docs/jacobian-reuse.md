@@ -4,7 +4,7 @@ An implicit method solves its equations with factors of `c M - J`. It makes new 
 
 ## The rule
 
-With `Options.keep_jacobian = k`, BDF and the ESDIRK methods keep `J` until one of these happens:
+With `SolverOptions.keep_jacobian = k`, BDF and the ESDIRK methods keep `J` until one of these happens:
 
 - Newton's method fails with it. Then the same step is tried again with a new one.
 - A round of Newton's method leaves more than 0.2 of the error. The next factors get a new `J`.

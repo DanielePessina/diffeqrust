@@ -1,6 +1,6 @@
 //! Models for batches: many systems that differ in their parameters.
 
-use bde::Problem;
+use bde::OdeProblem;
 
 /// Between 1 / 2 and 2, different for each `i` and `j`.
 pub fn vary(i: usize, j: usize) -> f64 {
@@ -23,8 +23,8 @@ pub struct Dosing {
     take_in: f64,
 }
 
-impl Problem for Dosing {
-    fn size(&self) -> usize {
+impl OdeProblem for Dosing {
+    fn n_states(&self) -> usize {
         5
     }
     fn autonomous(&self) -> bool {

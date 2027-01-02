@@ -8,15 +8,15 @@ The state array gets one column for each parameter behind it: first the `n` stat
 
 | Function | What | Needed |
 |---|---|---|
-| `jacobian` | df/dy, exact | always |
-| `parameters`, `parameter_pattern`, `by_parameters` | how many, and df/dp | always |
-| `parameter` | the size of each parameter, for the error test | if it is far from 1 |
-| `event_slope` | dg/dt, dg/dy, dg/dp of an event function | if there are events |
-| `after_event`, `after_stop` | how the columns change when the state jumps | if it does |
-| `stop_slope` | the derivatives of the time of a dose | if that depends on a parameter |
-| `after_stop_along` | the same as `after_stop`, for the one column of a recorded solve | never; it saves time if there are many doses |
-| `curve`, `curve_pattern`, `curve_by_parameters`, `curve_parameter_pattern` | second derivatives | for the Rosenbrock methods |
-| `time_slope` | df/dt, exact | for the Rosenbrock methods, if `f` depends on the time |
+| `jac` | df/dy, exact | always |
+| `n_params`, `param_jac_pattern`, `param_jac` | how many, and df/dp | always |
+| `param_scale` | the size of each parameter, for the error test | if it is far from 1 |
+| `event_gradient` | dg/dt, dg/dy, dg/dp of an event function | if there are events |
+| `event_sensitivities`, `stop_sensitivities` | how the columns change when the state jumps | if it does |
+| `stop_time_gradient` | the derivatives of the time of a dose | if that depends on a parameter |
+| `stop_sensitivity_along` | the same as `stop_sensitivities`, for the one column of a recorded solve | never; it saves time if there are many doses |
+| `hessian_product`, `hessian_product_pattern`, `param_hessian_product`, `param_hessian_product_pattern` | second derivatives | for the Rosenbrock methods |
+| `time_derivative` | df/dt, exact | for the Rosenbrock methods, if `f` depends on the time |
 
 A Jacobian made by differences is refused. With one, the columns of Robertson's problem had an error of 1e-4 at a tolerance of 1e-9; with the exact one it was 5e-9.
 
@@ -50,7 +50,7 @@ Inside a step the state is a polynomial through its start and the three stages. 
 
 The code is in `crates/bde/src/derivatives/rosenbrock_sens.rs`, with the formulas at the top. These methods have `J` in the formula of the step itself. So the derivative of a step has the derivative of `J` in it, a second derivative of the model. Without it the order falls to 1 or 2, so a model that lacks it is refused.
 
-The second derivatives are needed only along known numbers. For `k`, one number for each state, and `tau`, let `D = df/dy k + tau df/dt`. The model gives dD/dy (`curve`) and dD/dp (`curve_by_parameters`). For the reaction A + B -> C with the rate constant `p`, the speed is `v = p A B`, and
+The second derivatives are needed only along known numbers. For `k`, one number for each state, and `tau`, let `D = df/dy k + tau df/dt`. The model gives dD/dy (`hessian_product`) and dD/dp (`param_hessian_product`). For the reaction A + B -> C with the rate constant `p`, the speed is `v = p A B`, and
 
     D      = p (k_A B + A k_B)
     dD/dA  = p k_B      dD/dB = p k_A      dD/dp = k_A B + A k_B
@@ -135,26 +135,26 @@ If you go back several times over one solve, storing can be faster, because the 
 
 Every method does the first wherever it can. Rosenbrock methods also need second derivatives, along the slopes `k` of their stages. So the tape keeps those slopes too, and the second derivatives are computed again as well.
 
-It can do so only if the model can be put back as it was at that time, for an event may have changed its equations since. A model in Rust says so with three functions of `Problem`:
+It can do so only if the model can be put back as it was at that time, for an event may have changed its equations since. A model in Rust says so with three functions of `OdeProblem`:
 
 ```rust
-fn memory_size(&self) -> Option<usize>   // how many numbers tell all that can change: 0 if nothing does, None if the model does not say
-fn memory(&self, out: &mut [f64])        // writes them down
-fn recall(&mut self, from: &[f64])       // puts the equations back
+fn n_switches(&self) -> Option<usize>   // how many numbers tell all that can change: 0 if nothing does, None if the model does not say
+fn save_switches(&self, out: &mut [f64])  // writes them down
+fn restore_switches(&mut self, from: &[f64])  // puts the equations back
 ```
 
 For a pump that an event stops:
 
 ```rust
-fn memory_size(&self) -> Option<usize> { Some(1) }
-fn memory(&self, out: &mut [f64]) { out[0] = if self.runs { 1.0 } else { 0.0 } }
-fn recall(&mut self, from: &[f64]) { self.runs = from[0] > 0.0 }
+fn n_switches(&self) -> Option<usize> { Some(1) }
+fn save_switches(&self, out: &mut [f64]) { out[0] = if self.runs { 1.0 } else { 0.0 } }
+fn restore_switches(&mut self, from: &[f64]) { self.runs = from[0] > 0.0 }
 ```
 
 | Model | Tape |
 |---|---|
 | In Rust, no events and no stops | computed again: it has no occasion to change |
-| In Rust, with events or stops, and says its `memory_size` | computed again |
+| In Rust, with events or stops, and says its `n_switches` | computed again |
 | In Rust, with events or stops, and does not say | stored |
 | From Python, prepared: the flags of its switches are its memory | computed again |
 | Any other that is not in Rust, and does not say | stored |

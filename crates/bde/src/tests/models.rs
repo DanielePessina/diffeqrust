@@ -2,10 +2,10 @@
 //! Each model type costs a compilation of every method that a test solves it with, so a new test should rather use one of these.
 
 use crate::choose::{Method, integrate};
-use crate::methods::rosenbrock::Stiff;
-use crate::options::{Options, Report, Status};
-use crate::problem::{Crossing, Pattern, Problem};
-use crate::stepping::track::Saves;
+use crate::methods::rosenbrock::SolverCache;
+use crate::options::{SolveReport, SolverOptions, Status};
+use crate::problem::{Crossing, OdeProblem, SparsityPattern};
+use crate::stepping::track::SavedStates;
 
 pub(crate) const ALL: [Method; 19] = [
     Method::Rosenbrock23,
@@ -49,8 +49,8 @@ pub(crate) const FOR_DAES: [Method; 15] = [
 /// Those that are explicit: only for problems that are not stiff.
 pub(crate) const EXPLICIT: [Method; 3] = [Method::Bs3, Method::Dopri5, Method::Tsit5];
 
-pub(crate) fn tolerance(tol: f64) -> Options<'static> {
-    Options { rtol: tol, atol: tol.into(), ..Options::default() }
+pub(crate) fn tolerance(tol: f64) -> SolverOptions<'static> {
+    SolverOptions { rtol: tol, atol: tol.into(), ..SolverOptions::default() }
 }
 
 /// The tolerance at which `method` has about the errors that the others have at `tol`. TR-BDF2 is only of order 2.
@@ -84,16 +84,16 @@ pub(crate) fn columns_of(exact: impl Fn(&[f64]) -> f64, p: &[f64]) -> Vec<f64> {
 }
 
 /// Solves from 0 to `t1` for the state and its columns, which start at `y`. Saves them at `times`.
-pub(crate) fn run_with_columns<P: Problem>(method: Method, mut p: P, y: &mut [f64], t1: f64, tol: f64, times: &[f64]) -> (Report, Vec<f64>) {
-    let mut w = Stiff::new(&p);
-    let mut saves = Saves::at(times);
-    let r = integrate(method, &mut p, y, 0.0, t1, tolerance(tol), &mut w, &mut saves);
+pub(crate) fn run_with_columns<P: OdeProblem>(method: Method, mut p: P, y: &mut [f64], t1: f64, tol: f64, times: &[f64]) -> (SolveReport, Vec<f64>) {
+    let mut cache = SolverCache::new(&p);
+    let mut saves = SavedStates::at(times);
+    let r = integrate(method, &mut p, y, 0.0, t1, tolerance(tol), &mut cache, &mut saves);
     (r, saves.states)
 }
 
 /// Solves from `t0` to `t1`, and goes back. Returns the derivatives of the sum of `weights` times the saved states, by
 /// the first state and then by the parameters. A tape that stores the matrices must give the same as one that computes them again.
-pub(crate) fn there_and_back<P: Problem + Clone>(
+pub(crate) fn there_and_back<P: OdeProblem + Clone>(
     method: Method,
     p: P,
     y0: &[f64],
@@ -111,7 +111,7 @@ pub(crate) fn there_and_back<P: Problem + Clone>(
     again
 }
 
-fn one_way_back<P: Problem>(
+fn one_way_back<P: OdeProblem>(
     method: Method,
     mut p: P,
     y0: &[f64],
@@ -123,14 +123,14 @@ fn one_way_back<P: Problem>(
     again: bool,
 ) -> Vec<f64> {
     let mut y = y0.to_vec();
-    let mut w = Stiff::new(&p);
-    let mut saves = Saves::recorded(times);
+    let mut cache = SolverCache::new(&p);
+    let mut saves = SavedStates::recorded(times);
     saves.tape.again = again;
-    let r = integrate(method, &mut p, &mut y, t0, t1, tolerance(tol), &mut w, &mut saves);
+    let r = integrate(method, &mut p, &mut y, t0, t1, tolerance(tol), &mut cache, &mut saves);
     assert!(matches!(r.status, Status::Success | Status::Stopped));
     let mut first = vec![0.0; y.len()];
-    let mut gradient = vec![0.0; p.parameters()];
-    assert!(saves.tape.back(&mut p, &mut w, times, weights, 1e-14, &mut first, &mut gradient));
+    let mut gradient = vec![0.0; p.n_params()];
+    assert!(saves.tape.back(&mut p, &mut cache, times, weights, 1e-14, &mut first, &mut gradient));
     first.extend(gradient);
     first
 }
@@ -148,47 +148,47 @@ impl Infusion {
         Infusion { p, runs: true, given: false }
     }
 }
-impl Problem for Infusion {
-    fn size(&self) -> usize {
+impl OdeProblem for Infusion {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = (if self.runs { self.p[1] } else { 0.0 }) - self.p[0] * y[0];
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = -self.p[0];
         true
     }
     fn autonomous(&self) -> bool {
         true
     }
-    fn curve(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1, 1, 1, 1, 1], rows: vec![0] }
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1, 1, 1, 1, 1], rows: vec![0] }
     }
-    fn curve_by_parameters(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         out[0] = -k[0];
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
         out[0] = t - self.p[2];
     }
     fn on_event(&mut self, _: usize, _: f64, _: &mut [f64]) -> bool {
         self.runs = false;
         true
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(1)
     }
-    fn memory(&self, out: &mut [f64]) {
+    fn save_switches(&self, out: &mut [f64]) {
         out[0] = if self.runs { 1.0 } else { 0.0 };
     }
-    fn recall(&mut self, from: &[f64]) {
+    fn restore_switches(&mut self, from: &[f64]) {
         self.runs = from[0] > 0.0;
     }
     fn next_stop(&self, _: f64) -> f64 {
@@ -199,32 +199,32 @@ impl Problem for Infusion {
         self.given = true;
     }
 
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         6
     }
-    fn parameter(&self, j: usize) -> f64 {
+    fn param_scale(&self, j: usize) -> f64 {
         self.p[j]
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 2, 2, 2, 2, 2], rows: vec![0, 0] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 2, 2, 2, 2, 2], rows: vec![0, 0] }
     }
-    fn by_parameters(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         out[0] = -y[0];
         out[1] = if self.runs { 1.0 } else { 0.0 };
         true
     }
-    fn event_slope(&mut self, _: usize, _: f64, _: &[f64], out: &mut [f64]) {
+    fn event_gradient(&mut self, _: usize, _: f64, _: &[f64], out: &mut [f64]) {
         out.fill(0.0);
         out[0] = 1.0;
         out[2 + 2] = -1.0;
     }
-    fn stop_slope(&mut self, _: f64, out: &mut [f64]) {
+    fn stop_time_gradient(&mut self, _: f64, out: &mut [f64]) {
         out[3] = 1.0;
     }
-    fn after_stop(&mut self, _: f64, _: &[f64], _: &[f64], columns: &mut [f64]) {
+    fn stop_sensitivities(&mut self, _: f64, _: &[f64], _: &[f64], columns: &mut [f64]) {
         columns[4] += 100.0;
     }
-    fn back_stop(&mut self, _: usize, _: f64, _: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+    fn stop_adjoint(&mut self, _: usize, _: f64, _: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
         gradient[4] += 100.0 * by[0];
         0.0
     }
@@ -242,34 +242,34 @@ pub(crate) struct Refill {
     pub(crate) p: [f64; 4],
 }
 
-impl Problem for Refill {
-    fn size(&self) -> usize {
+impl OdeProblem for Refill {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -self.p[0] * y[0];
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = -self.p[0];
         true
     }
     fn autonomous(&self) -> bool {
         true
     }
-    fn curve(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1, 1, 1], rows: vec![0] }
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1, 1, 1], rows: vec![0] }
     }
-    fn curve_by_parameters(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         out[0] = -k[0];
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0] - self.p[1];
     }
     fn crossing(&self, _: usize) -> Crossing {
@@ -279,35 +279,35 @@ impl Problem for Refill {
         y[0] = self.p[2] * y[0] + self.p[3];
         true
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(0)
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         4
     }
-    fn parameter(&self, j: usize) -> f64 {
+    fn param_scale(&self, j: usize) -> f64 {
         self.p[j]
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1, 1, 1], rows: vec![0] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1, 1, 1], rows: vec![0] }
     }
-    fn by_parameters(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         out[0] = -y[0];
         true
     }
-    fn event_slope(&mut self, _: usize, _: f64, _: &[f64], out: &mut [f64]) {
+    fn event_gradient(&mut self, _: usize, _: f64, _: &[f64], out: &mut [f64]) {
         out.fill(0.0);
         out[1] = 1.0;
         out[2 + 1] = -1.0;
     }
-    fn after_event(&mut self, _: usize, _: f64, y: &[f64], _: &[f64], columns: &mut [f64]) {
+    fn event_sensitivities(&mut self, _: usize, _: f64, y: &[f64], _: &[f64], columns: &mut [f64]) {
         for s in &mut columns[..4] {
             *s *= self.p[2];
         }
         columns[2] += y[0];
         columns[3] += 1.0;
     }
-    fn back_event(&mut self, _: usize, _: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+    fn event_adjoint(&mut self, _: usize, _: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
         gradient[2] += by[0] * y[0];
         gradient[3] += by[0];
         by[0] *= self.p[2];
@@ -330,15 +330,15 @@ pub(crate) struct Rates {
     pub(crate) k: [f64; 3],
 }
 
-impl Problem for Rates {
-    fn size(&self) -> usize {
+impl OdeProblem for Rates {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         let (a, b, c) = (self.k[0] * y[0], self.k[1] * y[1] * y[2], self.k[2] * y[1] * y[1]);
         out.copy_from_slice(&[b - a, a - b - c, c]);
     }
-    fn jacobian(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         let (a, b, c) = (self.k[1] * y[2], 2.0 * self.k[2] * y[1], self.k[1] * y[1]);
         out.copy_from_slice(&[-self.k[0], self.k[0], 0.0, a, -a - b, b, c, -c, 0.0]);
         true
@@ -346,37 +346,37 @@ impl Problem for Rates {
     fn autonomous(&self) -> bool {
         true
     }
-    fn curve_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 0, 3, 5], rows: vec![0, 1, 2, 0, 1] }
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 0, 3, 5], rows: vec![0, 1, 2, 0, 1] }
     }
-    fn curve(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         let (a, b, c) = (self.k[1] * k[2], 2.0 * self.k[2] * k[1], self.k[1] * k[1]);
         out.copy_from_slice(&[a, -a - b, b, c, -c]);
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.parameter_pattern()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.param_jac_pattern()
     }
-    fn curve_by_parameters(&mut self, _: f64, y: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _: f64, y: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         let (a, b, c) = (k[0], k[1] * y[2] + y[1] * k[2], 2.0 * y[1] * k[1]);
         out.copy_from_slice(&[-a, a, b, -b, -c, c]);
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         3
     }
-    fn parameter(&self, j: usize) -> f64 {
+    fn param_scale(&self, j: usize) -> f64 {
         self.k[j]
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 2, 4, 6], rows: vec![0, 1, 0, 1, 1, 2] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 2, 4, 6], rows: vec![0, 1, 0, 1, 1, 2] }
     }
-    fn by_parameters(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[-y[0], y[0], y[1] * y[2], -y[1] * y[2], -y[1] * y[1], y[1] * y[1]]);
         true
     }
     /// The other models do not have it, so both ways of a recorded solve are tested.
-    fn moved(&mut self, _: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
+    fn directional_derivative(&mut self, _: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
         let a = self.k[0] * k[0] + by[0] * y[0];
         let b = self.k[1] * (k[1] * y[2] + y[1] * k[2]) + by[1] * y[1] * y[2];
         let c = 2.0 * self.k[2] * y[1] * k[1] + by[2] * y[1] * y[1];
@@ -392,34 +392,34 @@ pub(crate) struct Straight {
     pub(crate) given: bool,
 }
 
-impl Problem for Straight {
-    fn size(&self) -> usize {
+impl OdeProblem for Straight {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -900.0 * (y[0] - y[1] * t.cos());
         out[1] = y[0] - 2.0 * y[1] + self.p[0] * t.sin();
     }
-    fn jacobian(&mut self, t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[-900.0, 1.0, 900.0 * t.cos(), -2.0]);
         true
     }
-    fn time_slope(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn time_derivative(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out[0] = -900.0 * y[1] * t.sin();
         out[1] = self.p[0] * t.cos();
         true
     }
-    fn curve_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 0, 1], rows: vec![0] }
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 0, 1], rows: vec![0] }
     }
-    fn curve(&mut self, t: f64, _y: &[f64], _k: &[f64], tau: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, t: f64, _y: &[f64], _k: &[f64], tau: f64, out: &mut [f64]) -> bool {
         out[0] = -900.0 * tau * t.sin();
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.parameter_pattern()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.param_jac_pattern()
     }
-    fn curve_by_parameters(&mut self, t: f64, _y: &[f64], _k: &[f64], tau: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, t: f64, _y: &[f64], _k: &[f64], tau: f64, out: &mut [f64]) -> bool {
         out[0] = tau * t.cos();
         true
     }
@@ -430,23 +430,23 @@ impl Problem for Straight {
         y[1] += self.p[1];
         self.given = true;
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(0)
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         4
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1, 1, 1], rows: vec![1] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1, 1, 1], rows: vec![1] }
     }
-    fn by_parameters(&mut self, t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out[0] = t.sin();
         true
     }
-    fn after_stop(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
+    fn stop_sensitivities(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
         columns[3] += 1.0;
     }
-    fn back_stop(&mut self, _i: usize, _t: f64, _y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+    fn stop_adjoint(&mut self, _i: usize, _t: f64, _y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
         gradient[1] += by[1];
         0.0
     }
@@ -457,27 +457,27 @@ impl Problem for Straight {
 pub(crate) struct Quiet {
     pub(crate) p: f64,
 }
-impl Problem for Quiet {
-    fn size(&self) -> usize {
+impl OdeProblem for Quiet {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = self.p * (y[0] - 1.0);
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = self.p;
         true
     }
     fn autonomous(&self) -> bool {
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         1
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern::empty(1)
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern::empty(1)
     }
-    fn by_parameters(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
         true
     }
 }
@@ -487,33 +487,33 @@ impl Problem for Quiet {
 pub(crate) struct Flat {
     pub(crate) knows: bool,
 }
-impl Problem for Flat {
-    fn size(&self) -> usize {
+impl OdeProblem for Flat {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, _: &[f64], out: &mut [f64]) {
         out[0] = 1.0;
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = 0.0;
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
         out[0] = (t - 1.0) * (t - 1.0) * (t - 1.0);
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         1
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern::empty(1)
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern::empty(1)
     }
-    fn by_parameters(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
         self.knows
     }
-    fn event_slope(&mut self, _: usize, t: f64, _: &[f64], out: &mut [f64]) {
+    fn event_gradient(&mut self, _: usize, t: f64, _: &[f64], out: &mut [f64]) {
         out[0] = 3.0 * (t - 1.0) * (t - 1.0);
         out[1] = 0.0;
         out[2] = 1.0;
@@ -554,8 +554,8 @@ impl Tank {
     }
 }
 
-impl Problem for Tank {
-    fn size(&self) -> usize {
+impl OdeProblem for Tank {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -563,11 +563,11 @@ impl Problem for Tank {
         out[1] = y[0] - y[1] - self.p[1] * y[1] * y[1] * y[1];
         out[2] = y[1];
     }
-    fn jacobian(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[-self.p[0], 1.0, 0.0, -1.0, -1.0 - 3.0 * self.p[1] * y[1] * y[1], 1.0, 0.0, 0.0, 0.0]);
         true
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.fill(0.0);
         out[0] = 2.0;
         out[8] = 1.0;
@@ -576,25 +576,25 @@ impl Problem for Tank {
     fn autonomous(&self) -> bool {
         true
     }
-    fn curve_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 0, 1, 1], rows: vec![1] }
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 0, 1, 1], rows: vec![1] }
     }
-    fn curve(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
         out[0] = -6.0 * self.p[1] * y[1] * k[1];
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.parameter_pattern()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.param_jac_pattern()
     }
-    fn curve_by_parameters(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
         out[0] = -k[0];
         out[1] = -3.0 * y[1] * y[1] * k[1];
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1] - self.p[2];
     }
     fn crossing(&self, _i: usize) -> Crossing {
@@ -605,7 +605,7 @@ impl Problem for Tank {
         y[1] = 0.0;
         true
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(0)
     }
     fn next_stop(&self, _t: f64) -> f64 {
@@ -618,39 +618,39 @@ impl Problem for Tank {
         self.order.push(i);
     }
 
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         7
     }
-    fn parameter(&self, j: usize) -> f64 {
+    fn param_scale(&self, j: usize) -> f64 {
         self.p[j]
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 2, 2, 2, 2, 2, 2], rows: vec![0, 1] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 2, 2, 2, 2, 2, 2], rows: vec![0, 1] }
     }
-    fn by_parameters(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out[0] = -y[0];
         out[1] = -y[1] * y[1] * y[1];
         true
     }
-    fn event_slope(&mut self, _i: usize, _t: f64, _y: &[f64], out: &mut [f64]) {
+    fn event_gradient(&mut self, _i: usize, _t: f64, _y: &[f64], out: &mut [f64]) {
         out.fill(0.0);
         out[2] = 1.0;
         out[4 + 2] = -1.0;
     }
-    fn stop_slope(&mut self, _t: f64, out: &mut [f64]) {
+    fn stop_time_gradient(&mut self, _t: f64, out: &mut [f64]) {
         out.fill(0.0);
         if self.next() < 2 {
             out[4 + self.next()] = 1.0;
         }
     }
-    fn after_event(&mut self, _i: usize, _t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
+    fn event_sensitivities(&mut self, _i: usize, _t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
         for j in 0..7 {
             columns[3 * j] = self.p[3] * columns[3 * j] + 0.1 * shift[j];
             columns[3 * j + 1] = 0.0;
         }
         columns[3 * 3] += y[0];
     }
-    fn after_stop(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
+    fn stop_sensitivities(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
         if self.next() < 2 {
             columns[3 * 6] += 1.0;
         } else {
@@ -659,14 +659,14 @@ impl Problem for Tank {
             }
         }
     }
-    fn back_event(&mut self, _i: usize, _t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+    fn event_adjoint(&mut self, _i: usize, _t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
         let x = by[0];
         gradient[3] += x * y[0];
         by[0] = self.p[3] * x;
         by[1] = 0.0;
         0.1 * x
     }
-    fn back_stop(&mut self, i: usize, _t: f64, _y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+    fn stop_adjoint(&mut self, i: usize, _t: f64, _y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
         if self.order[i] < 2 {
             gradient[6] += by[0];
         } else {
@@ -683,38 +683,38 @@ pub(crate) struct Level {
     pub(crate) given: bool,
 }
 
-impl Problem for Level {
-    fn size(&self) -> usize {
+impl OdeProblem for Level {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = 3.0 * y[0] - 2.0 * y[1];
         out[1] = y[1] - 2.0 * y[0] - self.q * (1.0 + t);
     }
-    fn jacobian(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[3.0, -2.0, -2.0, 1.0]);
         true
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.fill(0.0);
         out[0] = 1.0;
         true
     }
-    fn time_slope(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn time_derivative(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[0.0, -self.q]);
         true
     }
-    fn curve(&mut self, _t: f64, _y: &[f64], _k: &[f64], _tau: f64, _out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _t: f64, _y: &[f64], _k: &[f64], _tau: f64, _out: &mut [f64]) -> bool {
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.parameter_pattern()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.param_jac_pattern()
     }
-    fn curve_by_parameters(&mut self, _t: f64, _y: &[f64], _k: &[f64], tau: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _t: f64, _y: &[f64], _k: &[f64], tau: f64, out: &mut [f64]) -> bool {
         out[0] = -tau;
         true
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(0)
     }
     fn next_stop(&self, _t: f64) -> f64 {
@@ -724,21 +724,21 @@ impl Problem for Level {
         y[0] += self.q + y[1];
         self.given = true;
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         2
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1], rows: vec![1] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1], rows: vec![1] }
     }
-    fn by_parameters(&mut self, t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out[0] = -1.0 - t;
         true
     }
-    fn after_stop(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
+    fn stop_sensitivities(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
         columns[0] += 1.0 + columns[1];
         columns[2] += columns[3];
     }
-    fn back_stop(&mut self, _i: usize, _t: f64, _y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+    fn stop_adjoint(&mut self, _i: usize, _t: f64, _y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
         gradient[0] += by[0];
         by[1] += by[0];
         0.0
@@ -748,8 +748,8 @@ impl Problem for Level {
 /// The amplifier's coupling in small: `y0' - y1' = -y0`, `y0 + y1 = 2 cos t`. No row of the mass matrix is empty,
 /// so only its numbers tell that it is singular.
 pub(crate) struct Coupled;
-impl Problem for Coupled {
-    fn size(&self) -> usize {
+impl OdeProblem for Coupled {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -757,7 +757,7 @@ impl Problem for Coupled {
         out[0] = -y[0] + tie;
         out[1] = y[0] + tie;
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.copy_from_slice(&[1.0, -1.0, -1.0, 1.0]);
         true
     }

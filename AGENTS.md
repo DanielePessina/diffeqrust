@@ -5,6 +5,8 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 ## Rules
 
 - The code should also teach. Short functions, plain names, brief doc comments, the paper for every method.
+- A type is named by its role, and the name has to be true of everything that uses it: `SolverCache`, `EventTracker`, `LinearSolverSelector`. No metaphors, and no name that another type already has in any crate.
+- The usual words of the field come first, and one thing has one name everywhere: `jac` and `jac_pattern` for df/dy, `param_jac` for df/dp, `mass_matrix`, `time_derivative`, `hessian_product`, `error_weights`, `y_new`, `linear_rhs`, `residual`. Single letters only as in the papers: `t`, `y`, `h`, `k`, `c`.
 - Write every decision about design or public names in `docs/decisions.md`, with the reason. Discuss interfaces first, with short examples.
 - Not a port of another package. Methods come from papers. Our licence is AGPL-3.0, and a separate licence is also offered: code or numbers from elsewhere need a permissive licence, a comment that names the source, and its text in `licenses/`. KLU and UMFPACK (LGPL, GPL): only their papers. An idea that we saw in another package also gets a comment: the package, the function and the paper.
 - What matters most: batches, events, DAEs, threads, error control. Population balances and PDEs come later.
@@ -24,7 +26,7 @@ A fast ODE and DAE solver written in Rust, with a Python package. How the code f
 | `docs/` | Guides and details by subject. The index is [docs/README.md](docs/README.md). |
 | `site/` | Makes web pages of `docs/`: `site/build.sh`, then `python3 -m http.server -d build/site`. In Blood, which only this folder needs. `site/live` is the solver in the browser, for the plots |
 
-`Problem` in `crates/bde/src/problem.rs` is what a solver may ask of a model. For models from Python, `crates/capi/src/model.rs` answers with compiled functions.
+`OdeProblem` in `crates/bde/src/problem.rs` is what a solver may ask of a model. For models from Python, `crates/capi/src/model.rs` answers with compiled functions.
 
 ## Checks before a commit
 

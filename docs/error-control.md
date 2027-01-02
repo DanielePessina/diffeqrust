@@ -10,7 +10,7 @@ With `atol="auto"`, it is `rtol / 1000` times the largest value of each state so
 
 Saved times and events need states inside a step. Those come from a polynomial, and the usual error estimate says nothing about it. Other solvers normally leave this unchecked.
 
-When a step has a saved time or an event inside, we put the polynomial into the equation at one point, and solve with the matrix of the method to turn what is missing into an error of the state (`Track.defect`). If that is over the tolerance, the step is repeated with a shorter one. This costs one evaluation and one solve, and only in those steps.
+When a step has a saved time or an event inside, we put the polynomial into the equation at one point, and solve with the matrix of the method to turn what is missing into an error of the state (`EventTracker.defect`). If that is over the tolerance, the step is repeated with a shorter one. This costs one evaluation and one solve, and only in those steps.
 
 Largest error at 40 saved times, as a multiple of the tolerance `rtol = 1e-9`, before and after. The ESDIRK methods had their old rule for the step size then:
 

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::choose::{Method, integrate};
-use crate::options::{Options, Status};
-use crate::stepping::track::Saves;
+use crate::options::{SolverOptions, Status};
+use crate::stepping::track::SavedStates;
 use crate::test_models::*;
 
 #[test]
@@ -73,8 +73,8 @@ struct Through {
     on: bool,
 }
 
-impl Problem for Through {
-    fn size(&self) -> usize {
+impl OdeProblem for Through {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -82,7 +82,7 @@ impl Problem for Through {
         out[1] = if self.dae { y[1] - y[0] } else { 1.0 };
         out[2] = if self.on { self.r } else { 0.0 };
     }
-    fn jacobian(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out.fill(0.0);
         if self.dae {
             out[1] = -1.0;
@@ -90,30 +90,30 @@ impl Problem for Through {
         }
         true
     }
-    fn time_slope(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn time_derivative(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out.fill(0.0);
         true
     }
-    fn curve(&mut self, _t: f64, _y: &[f64], _k: &[f64], _tau: f64, _out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _t: f64, _y: &[f64], _k: &[f64], _tau: f64, _out: &mut [f64]) -> bool {
         true
     }
-    fn curve_by_parameters(&mut self, _t: f64, _y: &[f64], _k: &[f64], _tau: f64, _out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _t: f64, _y: &[f64], _k: &[f64], _tau: f64, _out: &mut [f64]) -> bool {
         true
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.fill(0.0);
         out[0] = 1.0;
         out[8] = 1.0;
         self.dae
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         2
     }
-    fn event(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1] - (if self.dae { 2.0 } else { 3.0 });
         out[1] = y[2] - 0.5 * self.r;
     }
-    fn event_slope(&mut self, i: usize, _t: f64, _y: &[f64], out: &mut [f64]) {
+    fn event_gradient(&mut self, i: usize, _t: f64, _y: &[f64], out: &mut [f64]) {
         out.fill(0.0);
         out[2 + i] = 1.0;
         if i == 1 {
@@ -128,13 +128,13 @@ impl Problem for Through {
         self.on = above;
         new
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(1)
     }
-    fn memory(&self, out: &mut [f64]) {
+    fn save_switches(&self, out: &mut [f64]) {
         out[0] = if self.on { 1.0 } else { 0.0 };
     }
-    fn recall(&mut self, from: &[f64]) {
+    fn restore_switches(&mut self, from: &[f64]) {
         self.on = from[0] > 0.0;
     }
     fn next_stop(&self, _t: f64) -> f64 {
@@ -147,29 +147,29 @@ impl Problem for Through {
         }
         self.given = true;
     }
-    fn after_stop(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
+    fn stop_sensitivities(&mut self, _t: f64, _y: &[f64], _shift: &[f64], columns: &mut [f64]) {
         for column in columns.as_chunks_mut::<3>().0 {
             column[..2].fill(0.0);
         }
     }
-    fn back_stop(&mut self, _i: usize, _t: f64, _y: &[f64], by: &mut [f64], _gradient: &mut [f64]) -> f64 {
+    fn stop_adjoint(&mut self, _i: usize, _t: f64, _y: &[f64], by: &mut [f64], _gradient: &mut [f64]) -> f64 {
         by[0] = 0.0;
         if !self.dae {
             by[1] = 0.0;
         }
         0.0
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         2
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 0, 1], rows: vec![2] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 0, 1], rows: vec![2] }
     }
-    fn by_parameters(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
         out[0] = if self.on { 1.0 } else { 0.0 };
         true
     }
-    fn stop_slope(&mut self, _t: f64, out: &mut [f64]) {
+    fn stop_time_gradient(&mut self, _t: f64, out: &mut [f64]) {
         out[0] = if self.moves { 1.0 } else { 0.0 };
     }
 }
@@ -183,15 +183,15 @@ fn check_through(method: Method, moves: bool, dae: bool) {
     assert!(moves || (y[8] - 1.5).abs() < 1e-6);
     // A recorded solve goes on, and all other derivatives are right.
     let mut z = [0.0; 3];
-    let mut w = Stiff::new(&model);
-    let mut saves = Saves::recorded(&[0.5, 2.5]);
-    assert_eq!(integrate(method, &mut model, &mut z, 0.0, 2.5, tolerance(1e-8), &mut w, &mut saves).status, Status::Success);
+    let mut cache = SolverCache::new(&model);
+    let mut saves = SavedStates::recorded(&[0.5, 2.5]);
+    assert_eq!(integrate(method, &mut model, &mut z, 0.0, 2.5, tolerance(1e-8), &mut cache, &mut saves).status, Status::Success);
     assert!((z[2] - 1.5 * 1.5).abs() < 1e-6);
     for last in [true, false] {
         // `w` at the end, or before the dose, where its time does not count.
         let weights = unit(6, if last { 5 } else { 2 });
         let (mut first, mut gradient) = ([0.0; 3], [0.0; 2]);
-        assert!(saves.tape.back(&mut model, &mut w, &[0.5, 2.5], &weights, 1e-14, &mut first, &mut gradient));
+        assert!(saves.tape.back(&mut model, &mut cache, &[0.5, 2.5], &weights, 1e-14, &mut first, &mut gradient));
         assert!((first[2] - 1.0).abs() < 1e-9 && first[0] == 0.0);
         assert!((gradient[1] - (if last { 1.5 } else { 0.0 })).abs() < 1e-6);
         assert!(if moves && last { gradient[0].is_nan() } else { gradient[0] == 0.0 });
@@ -212,8 +212,8 @@ fn a_dose_that_turns_a_switch_right_after_it_at_a_time_that_can_move_has_no_deri
 
 #[test]
 fn derivatives_need_a_mass_matrix_that_is_diagonal() {
-    let mut w = Stiff::new(&Coupled);
-    let mut saves = Saves::recorded(&[]);
-    let r = integrate(Method::Bdf, &mut Coupled, &mut [1.0, 1.0], 0.0, 1.0, Options::default(), &mut w, &mut saves);
+    let mut cache = SolverCache::new(&Coupled);
+    let mut saves = SavedStates::recorded(&[]);
+    let r = integrate(Method::Bdf, &mut Coupled, &mut [1.0, 1.0], 0.0, 1.0, SolverOptions::default(), &mut cache, &mut saves);
     assert_eq!(r.status, Status::NoSensitivities);
 }

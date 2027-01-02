@@ -5,34 +5,34 @@
 //! The last stage of these methods is the new state, as for the ESDIRK methods. So both share the polynomial between steps, the tape
 //! and the way back; see `dirk.rs` and `dirk_sens.rs`. `solve` in `solve.rs` is the small loop for a plain solve.
 
-use crate::derivatives::dirk_sens::Columns;
-use crate::derivatives::sens::{Sens, add_jac_times, worst};
-use crate::derivatives::tape::{Kind, Table};
+use crate::derivatives::dirk_sens::StageSensitivities;
+use crate::derivatives::sens::{ForwardSensitivities, add_jac_times, worst};
+use crate::derivatives::tape::{MethodCoefficients, MethodFamily};
 use crate::linear::gmres::length;
-use crate::linear::systems::Linear;
-use crate::methods::auto::Watch;
-use crate::methods::rosenbrock::Stiff;
+use crate::linear::systems::LinearSystem;
+use crate::methods::auto::StiffnessDetector;
+use crate::methods::rosenbrock::SolverCache;
 use crate::methods::tableaus::Tableau;
-use crate::options::{Atol, Options, Report, Status, valid, why_failed};
-use crate::problem::{Pattern, Problem};
+use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
+use crate::problem::{OdeProblem, SparsityPattern};
 use crate::solve::{attempt, error_norm};
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{Control, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::size::{StepSizeController, fit_step, initial_step, least_step, next_goal};
 use crate::stepping::start::ready;
-use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
+use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up};
 use std::mem::take;
 
-pub(crate) fn explicit_table<M: Tableau>() -> Table {
+pub(crate) fn explicit_table<M: Tableau>() -> MethodCoefficients {
     let stages = M::stages();
-    let mut table = Table {
-        kind: Kind::Dirk,
+    let mut table = MethodCoefficients {
+        family: MethodFamily::Dirk,
         stages,
         a: vec![0.0; stages * stages],
         middle: (0..stages).map(M::middle).collect(),
         at: (0..stages).map(M::c).collect(),
         last: stages - 1,
-        ..Table::default()
+        ..MethodCoefficients::default()
     };
     for i in 0..stages {
         for j in 0..i {
@@ -43,39 +43,39 @@ pub(crate) fn explicit_table<M: Tableau>() -> Table {
     table
 }
 
-impl Sens {
+impl ForwardSensitivities {
     /// The columns of a step whose stages are known. With the change `V` of the state of a stage, its slope changes by `K = J V + df/dp`. Puts the columns of
-    /// the new state behind it in `w.y1`, and returns their largest error. None: the model does not give its derivatives.
-    pub(crate) fn explicit_step<M: Tableau, P: Problem>(
+    /// the new state behind it in `cache.y_new`, and returns their largest error. None: the model does not give its derivatives.
+    pub(crate) fn explicit_step<M: Tableau, P: OdeProblem>(
         &mut self,
-        x: &mut Columns,
-        table: &Table,
-        w: &mut Stiff,
+        x: &mut StageSensitivities,
+        table: &MethodCoefficients,
+        cache: &mut SolverCache,
         p: &mut P,
         t: f64,
         h: f64,
         y: &[f64],
-        per: &[f64],
+        error_weights: &[f64],
     ) -> Option<f64> {
         let (n, size) = (self.n, x.zero.len());
         for i in 1..table.stages {
-            w.stage_state(table, i, h, y);
+            cache.stage_state(table, i, h, y);
             sum_up(&mut x.guess, &y[n..], &x.k, &table.before_stage(i, h)[..i]);
             let (at, k) = (t + table.at[i] * h, &mut x.k[i * size..(i + 1) * size]);
             // Every entry of both matrices at each stage took three quarters of the time of a recorded solve of a large model.
-            if self.along.moved(p, at, &w.r, &x.guess, k) {
+            if self.direction.directional_derivative(p, at, &cache.residual, &x.guess, k) {
                 continue;
             }
-            if !self.differentiate(p, &mut w.linear, at, &w.r) {
+            if !self.differentiate(p, &mut cache.linear, at, &cache.residual) {
                 return None;
             }
-            self.slopes(&w.linear, &x.guess, k);
+            self.slopes(&cache.linear, &x.guess, k);
         }
-        copy(&mut w.y1[n..n + size], &x.guess);
+        copy(&mut cache.y_new[n..n + size], &x.guess);
         // The error, estimated as that of the state.
         let e: Vec<f64> = (0..table.stages).map(|j| h * M::e(j)).collect();
         sum_up(&mut x.corr, &x.zero, &x.k, &e);
-        Some(worst(&x.corr, per, n))
+        Some(worst(&x.corr, error_weights, n))
     }
 }
 
@@ -90,15 +90,15 @@ pub(crate) const CALM: f64 = 1.5;
 /// An estimate of the largest eigenvalue of `J` by the power method, continued from step to step: `v` turns into the direction that grows fastest when it is
 /// multiplied by `J` again and again. B. P. Sommeijer, L. F. Shampine and J. G. Verwer, Journal of Computational and Applied Mathematics 88 (1998), 315.
 #[derive(Clone)]
-pub(crate) struct Fastest {
+pub(crate) struct SpectralRadiusEstimator {
     pub(crate) v: Vec<f64>,
     pub(crate) next: Vec<f64>,
     pub(crate) rate: f64,
 }
 
-impl Fastest {
+impl SpectralRadiusEstimator {
     /// Multiplies by `jac` `rounds` times. The rate is the mean growth.
-    pub(crate) fn follow(&mut self, model: &Pattern, jac: &[f64], rounds: usize) {
+    pub(crate) fn follow(&mut self, model: &SparsityPattern, jac: &[f64], rounds: usize) {
         self.rate = 0.0;
         // A little of every direction, as another one may be the fastest now.
         for (i, v) in self.v.iter_mut().enumerate() {
@@ -122,86 +122,94 @@ impl Fastest {
     }
 
     /// Continues with `J` at `(t, y)`. The tape has already asked for it, so the model has one.
-    pub(crate) fn at<P: Problem>(&mut self, p: &mut P, l: &mut Linear, t: f64, y: &[f64], rounds: usize) {
+    pub(crate) fn at<P: OdeProblem>(&mut self, p: &mut P, l: &mut LinearSystem, t: f64, y: &[f64], rounds: usize) {
         l.jacobians += 1;
-        p.jacobian(t, y, &mut l.jac);
-        self.follow(&l.model, &l.jac, rounds);
+        p.jac(t, y, &mut l.jac);
+        self.follow(&l.jac_pattern, &l.jac, rounds);
     }
 }
 
 /// Integrates `y` in place from `t0` to `t1`, in either direction, with a method that estimates its error. If `y` has columns for
 /// sensitivities behind the state, they are solved too.
-pub fn explicit<M: Tableau, P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
-    explicit_with::<M, P>(None, p, y, t0, t1, o, w, save)
+pub fn explicit<M: Tableau, P: OdeProblem>(
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
+    explicit_with::<M, P>(None, p, y, t0, t1, o, cache, save)
 }
 
 /// As `explicit`. With a `watch`, it ends where that finds the model stiff, which `stiff_from` of the report then says.
-pub(crate) fn explicit_with<M: Tableau, P: Problem>(
-    watch: Option<&mut Watch>,
+pub(crate) fn explicit_with<M: Tableau, P: OdeProblem>(
+    watch: Option<&mut StiffnessDetector>,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
     if o.atol == Atol::Auto {
-        explicit_steps::<M, P, AdaptiveAtol>(watch, p, y, t0, t1, o, w, save)
+        explicit_steps::<M, P, AdaptiveAtol>(watch, p, y, t0, t1, o, cache, save)
     } else {
-        explicit_steps::<M, P, FixedAtol>(watch, p, y, t0, t1, o, w, save)
+        explicit_steps::<M, P, FixedAtol>(watch, p, y, t0, t1, o, cache, save)
     }
 }
 
-fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
-    mut watch: Option<&mut Watch>,
+fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
+    mut watch: Option<&mut StiffnessDetector>,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
-    let n = w.linear.n;
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
+    let n = cache.linear.n;
     let all = y.len();
     // Refuse bad input, and what these methods cannot do.
     if !valid(o, n, y, t0, t1) {
-        return Report::new(Status::BadInput, t0);
+        return SolveReport::new(Status::BadInput, t0);
     }
-    if !w.linear.mass.is_empty() {
-        return Report::new(Status::NotForDaes, t0);
+    if !cache.linear.mass_matrix.is_empty() {
+        return SolveReport::new(Status::NotForDaes, t0);
     }
-    let mut r = Report::new(Status::Success, t0);
+    let mut r = SolveReport::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
-    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+    let (mut sens, mut track) = match ready(p, cache, save, y, t0, t1, o, 1.0) {
         Ok(both) => both,
-        Err(status) => return Report::new(status, t0),
+        Err(status) => return SolveReport::new(status, t0),
     };
     // Room for the state and the stages.
     let s = M::stages();
-    w.fit(all, s * n);
-    let mut columns = Columns::new(s, all - n);
+    cache.fit(all, s * n);
+    let mut columns = StageSensitivities::new(s, all - n);
     let table = explicit_table::<M>();
     if tape {
-        save.tape.table = table.clone();
+        save.tape.coefficients = table.clone();
     }
     // Nothing to solve: only save.
     if t0 == t1 {
-        save.tape.start(p, &mut w.linear, t0, y, false);
+        save.tape.start(p, &mut cache.linear, t0, y, false);
         track.restart(p, save, t0, y, o);
         return r;
     }
     // Direction of time, largest step, and the Jacobians before this solve.
     let dir = track.dir;
     let h_max = o.longest(t1 - t0);
-    let before = w.linear.jacobians;
-    let mut fastest = Fastest { v: vec![0.0; n], next: vec![0.0; n], rate: 0.0 };
+    let before = cache.linear.jacobians;
+    let mut fastest = SpectralRadiusEstimator { v: vec![0.0; n], next: vec![0.0; n], rate: 0.0 };
     // One over the error allowed in each number of the columns.
-    let mut per = vec![0.0; all - n];
+    let mut error_weights = vec![0.0; all - n];
 
-    let mut control = Control::new(M::embedded_order());
+    let mut control = StepSizeController::new(M::embedded_order());
     // Where the solve stands: time and step size.
     let mut t = t0;
     let mut h = 0.0f64;
@@ -224,17 +232,17 @@ fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
             restart = false;
             control.forget();
             // The slope here.
-            p.rhs(t, &y[..n], &mut w.k[..n]);
+            p.rhs(t, &y[..n], &mut cache.k[..n]);
             r.evals += 1;
-            if !all_finite(&w.k[..n]) {
+            if !all_finite(&cache.k[..n]) {
                 r.status = Status::NonFinite;
                 break;
             }
-            if (tape || sens.m > 0) && track.spoiled(&mut save.tape, t) {
+            if (tape || sens.n_params > 0) && track.spoiled(&mut save.tape, t) {
                 r.status = Status::NoDerivative;
                 break;
             }
-            if let Some(status) = sens.begin(p, &mut w.linear, &mut save.tape, true, t, y) {
+            if let Some(status) = sens.begin(p, &mut cache.linear, &mut save.tape, true, t, y) {
                 r.status = status;
                 break;
             }
@@ -244,8 +252,8 @@ fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
                 continue;
             }
             // The slopes of the columns, and the first step size.
-            if sens.m > 0 {
-                sens.slopes(&w.linear, &y[n..], &mut columns.k[..all - n]);
+            if sens.n_params > 0 {
+                sens.slopes(&cache.linear, &y[n..], &mut columns.k[..all - n]);
             }
             h = o.h0;
             if h == 0.0 {
@@ -256,8 +264,8 @@ fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
                     left,
                     M::order(),
                     &y[..n],
-                    &mut w.k,
-                    &mut w.y1[..n],
+                    &mut cache.k,
+                    &mut cache.y_new[..n],
                     step_atol.options_for_first_size(asked),
                 );
                 r.evals += 1;
@@ -265,8 +273,8 @@ fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
             h = h.min(h_max);
             // Turn to the fastest direction first, and then measure it.
             if tape {
-                fastest.at(p, &mut w.linear, t, &y[..n], 10);
-                fastest.follow(&w.linear.model, &w.linear.jac, 6);
+                fastest.at(p, &mut cache.linear, t, &y[..n], 10);
+                fastest.follow(&cache.linear.jac_pattern, &cache.linear.jac, 6);
             }
         }
         if tape {
@@ -281,27 +289,32 @@ fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
         }
         // Try the step, and estimate its error. `signed` is the step with its direction.
         let signed = dir * step;
-        attempt::<M>(p, t, signed, &y[..n], &mut w.k, &mut w.y1[..n], &mut w.r);
+        attempt::<M>(p, t, signed, &y[..n], &mut cache.k, &mut cache.y_new[..n], &mut cache.residual);
         r.evals += s - 1;
-        let mut err = error_norm::<M>(step, &y[..n], &w.y1[..n], &w.r, &w.k, o);
+        let mut err = error_norm::<M>(step, &y[..n], &cache.y_new[..n], &cache.residual, &cache.k, o);
         // An infinite state would allow an infinite error.
-        if !all_finite(&w.y1[..n]) {
+        if !all_finite(&cache.y_new[..n]) {
             err = f64::NAN;
         }
         let t_new = if last { goal } else { t + signed };
         // Where a state inside the step is needed, that has to be good enough too.
-        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out) };
-        let some = |x: f64, which: &[usize], out: &mut [f64]| table.some_within(x, signed, &y[..n], &w.k, which, out);
+        let now = Step {
+            t0: t,
+            t1: t_new,
+            y_new: &cache.y_new,
+            inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
+        };
+        let some = |x: f64, which: &[usize], out: &mut [f64]| table.some_within(x, signed, &y[..n], &cache.k, which, out);
         if err <= 1.0 && track.inside(p, save, &now, &some) {
-            table.slope_within(LOOK, &w.zero[..n], &w.k, &mut w.r);
-            track.defect(p, &w.linear, &now, signed, &w.r);
+            table.slope_within(LOOK, &cache.zero[..n], &cache.k, &mut cache.residual);
+            track.defect(p, &cache.linear, &now, signed, &cache.residual);
             r.evals += 1;
-            err = larger(err, BETWEEN * step * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));
+            err = larger(err, BETWEEN * step * scaled_norm(&track.d, &y[..n], &cache.y_new[..n], o));
         }
         // Now the columns, whose error counts too.
-        if err <= 1.0 && sens.m > 0 {
-            sens.allowed(&y[n..], o, &mut per);
-            let Some(more) = sens.explicit_step::<M, P>(&mut columns, &table, w, p, t, signed, y, &per) else {
+        if err <= 1.0 && sens.n_params > 0 {
+            sens.allowed(&y[n..], o, &mut error_weights);
+            let Some(more) = sens.explicit_step::<M, P>(&mut columns, &table, cache, p, t, signed, y, &error_weights) else {
                 r.status = Status::NoSensitivities;
                 break;
             };
@@ -317,44 +330,49 @@ fn explicit_steps<M: Tableau, P: Problem, A: StepAtol>(
 
         // The step is good. Note it.
         if tape {
-            if !save.tape.stages_step(p, w, t, t_new, signed, y) {
+            if !save.tape.stages_step(p, cache, t, t_new, signed, y) {
                 r.status = Status::NoSensitivities;
                 break;
             }
-            fastest.at(p, &mut w.linear, t_new, &w.y1[..n], 3);
+            fastest.at(p, &mut cache.linear, t_new, &cache.y_new[..n], 3);
         }
         // Save states, and find the first event in the step, if there is one.
         r.accepted += 1;
-        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &w.k, &columns.k, out) };
+        let now = Step {
+            t0: t,
+            t1: t_new,
+            y_new: &cache.y_new,
+            inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
+        };
         let (after, at) = track.go_on(p, save, &now);
-        copy(y, track.state(&w.y1));
+        copy(y, track.state(&cache.y_new));
         t = at;
         // An event, a stop or the end may be there.
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
-        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         // Is the model stiff here? After an event, look again later. If not even as many steps are left as were made, a change is not worth its start: staying
         // can at most double the steps.
         if let Some(watch) = &mut watch {
             if restart {
                 watch.restart();
             } else if (t1 - t).abs() > r.accepted as f64 * step
-                && watch.step(p, t, signed, y, &w.k[(s - 1) * n..s * n], step_atol.options(asked), r.evals)
+                && watch.step(p, t, signed, y, &cache.k[(s - 1) * n..s * n], step_atol.options(asked), r.evals)
             {
                 (r.status, r.stiff_from) = (Status::Success, Some(t));
                 break;
             }
         }
         // The last stage is the new state, so its slope starts the next step.
-        w.k.copy_within((s - 1) * n..s * n, 0);
+        cache.k.copy_within((s - 1) * n..s * n, 0);
         columns.next();
         // Choose the next step size from this error and the last one.
         h = (step * control.grow(err, 10.0)).min(h_max);
         trouble = Status::StepTooSmall;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
-    r.jacobians = w.linear.jacobians - before;
+    r.status = sens.end(p, cache, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
+    r.jacobians = cache.linear.jacobians - before;
     if r.stiff_from.is_some() {
         save.adaptive_atol = step_atol.learned();
     }

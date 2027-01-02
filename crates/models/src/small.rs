@@ -1,7 +1,7 @@
 //! Small stiff problems from the literature: E. Hairer and G. Wanner, Solving Ordinary Differential
 //! Equations II, section IV.10, and the Test Set for IVP Solvers.
 
-use bde::Problem;
+use bde::OdeProblem;
 use std::f64::consts::PI;
 
 /// The oscillator of van der Pol, with very fast jumps.
@@ -14,8 +14,8 @@ impl VanDerPol {
     }
 }
 
-impl Problem for VanDerPol {
-    fn size(&self) -> usize {
+impl OdeProblem for VanDerPol {
+    fn n_states(&self) -> usize {
         2
     }
     fn autonomous(&self) -> bool {
@@ -37,8 +37,8 @@ impl Oregonator {
     }
 }
 
-impl Problem for Oregonator {
-    fn size(&self) -> usize {
+impl OdeProblem for Oregonator {
+    fn n_states(&self) -> usize {
         3
     }
     fn autonomous(&self) -> bool {
@@ -61,8 +61,8 @@ impl Hires {
     }
 }
 
-impl Problem for Hires {
-    fn size(&self) -> usize {
+impl OdeProblem for Hires {
+    fn n_states(&self) -> usize {
         8
     }
     fn autonomous(&self) -> bool {
@@ -91,8 +91,8 @@ impl Amplifier {
     }
 }
 
-impl Problem for Amplifier {
-    fn size(&self) -> usize {
+impl OdeProblem for Amplifier {
+    fn n_states(&self) -> usize {
         8
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -109,7 +109,7 @@ impl Problem for Amplifier {
         out[7] = y[7] / 9000.0;
     }
     /// Five capacitors, of 1 to 5 microfarads.
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         for (i, j, c) in [(0, 1, 1e-6), (3, 4, 3e-6), (6, 7, 5e-6)] {
             out[8 * i + i] = -c;
             out[8 * j + j] = -c;

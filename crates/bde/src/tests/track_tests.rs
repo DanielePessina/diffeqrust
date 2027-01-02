@@ -21,10 +21,10 @@ fn check_seen(seen: &[Seen], exact: &[(usize, f64)], within: f64) {
     }
 }
 
-fn run<P: Problem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, tol: f64, times: &[f64]) -> (Report, Vec<f64>) {
-    let mut w = Stiff::new(p);
-    let mut saves = Saves::at(times);
-    let r = integrate(method, p, y, t0, t1, tolerance(tol), &mut w, &mut saves);
+fn run<P: OdeProblem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, tol: f64, times: &[f64]) -> (SolveReport, Vec<f64>) {
+    let mut cache = SolverCache::new(p);
+    let mut saves = SavedStates::at(times);
+    let r = integrate(method, p, y, t0, t1, tolerance(tol), &mut cache, &mut saves);
     (r, saves.states)
 }
 
@@ -32,18 +32,18 @@ fn run<P: Problem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, t
 struct Swing {
     seen: Vec<Seen>,
 }
-impl Problem for Swing {
-    fn size(&self) -> usize {
+impl OdeProblem for Swing {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1];
         out[1] = -y[0];
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         3
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out.fill(y[0]);
     }
     fn crossing(&self, i: usize) -> Crossing {
@@ -95,17 +95,17 @@ fn an_event_function_that_is_zero_at_the_start_makes_no_event_there() {
 struct Pair {
     seen: Vec<Seen>,
 }
-impl Problem for Pair {
-    fn size(&self) -> usize {
+impl OdeProblem for Pair {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -y[0];
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         2
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0] - 0.5;
         out[1] = 0.25 - y[0] * y[0];
     }
@@ -136,17 +136,17 @@ struct Clinic {
     go_on: bool,
     seen: Vec<Seen>,
 }
-impl Problem for Clinic {
-    fn size(&self) -> usize {
+impl OdeProblem for Clinic {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -y[0];
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         2
     }
-    fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = t - self.when;
         out[1] = y[0] - 1.2;
     }
@@ -219,17 +219,17 @@ struct Touch {
     way: Crossing,
     seen: Vec<Seen>,
 }
-impl Problem for Touch {
-    fn size(&self) -> usize {
+impl OdeProblem for Touch {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, _: &[f64], out: &mut [f64]) {
         out[0] = 1.0;
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = (y[0] - 0.45) * (y[0] - 0.45) - self.depth;
     }
     fn crossing(&self, _: usize) -> Crossing {
@@ -278,22 +278,22 @@ struct Bound {
     last: usize,
     seen: Vec<Seen>,
 }
-impl Problem for Bound {
-    fn size(&self) -> usize {
+impl OdeProblem for Bound {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -y[0];
         out[1] = y[1] - y[0] * y[0] - t;
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out[0] = 1.0;
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         2
     }
-    fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0] - 0.5;
         out[1] = y[1] - t - 0.25;
     }
@@ -394,18 +394,18 @@ struct Switched {
     pull: f64,
     flips: usize,
 }
-impl Problem for Switched {
-    fn size(&self) -> usize {
+impl OdeProblem for Switched {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, _: &[f64], out: &mut [f64]) {
         out[0] = if self.on { self.pull } else { self.push };
         out[1] = if self.on { 10.0 } else { 0.0 };
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0];
     }
     fn on_event(&mut self, _: usize, _: f64, _: &mut [f64]) -> bool {
@@ -450,9 +450,9 @@ fn a_switch_that_sends_the_state_back_each_time_does_not_hang() {
     for method in ALL {
         let mut p = Switched { on: false, push: 1.0, pull: -1.0, flips: 0 };
         let mut y = [0.0, 0.0];
-        let mut w = Stiff::new(&p);
-        let o = Options { max_steps: 2000, ..Options::default() };
-        let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut w, &mut Saves::none());
+        let mut cache = SolverCache::new(&p);
+        let o = SolverOptions { max_steps: 2000, ..SolverOptions::default() };
+        let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut cache, &mut SavedStates::none());
         assert!(matches!(r.status, Status::Success | Status::MaxSteps | Status::StepTooSmall));
         // Time went on, and the state stayed close to the switch.
         assert!(r.t > 0.0);
@@ -468,8 +468,8 @@ struct Follower {
     told: usize,
     dosed: bool,
 }
-impl Problem for Follower {
-    fn size(&self) -> usize {
+impl OdeProblem for Follower {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -477,16 +477,16 @@ impl Problem for Follower {
         out[1] = y[1] - y[0] * y[0] - if self.on { self.jump } else { 0.0 };
         out[2] = if self.on { 1.0 } else { 0.0 };
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.fill(0.0);
         out[0] = 1.0;
         out[8] = 1.0;
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1] - 3.0;
     }
     fn on_side(&mut self, _: usize, above: bool, _: f64, _: &[f64]) -> bool {
@@ -540,23 +540,23 @@ struct Gate {
     on: bool,
     flips: usize,
 }
-impl Problem for Gate {
-    fn size(&self) -> usize {
+impl OdeProblem for Gate {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = 1.0;
         out[1] = y[1] - if self.on { 10.0 } else { 0.0 };
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.fill(0.0);
         out[0] = 1.0;
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0] - 1.0;
     }
     fn on_event(&mut self, _: usize, _: f64, _: &mut [f64]) -> bool {
@@ -592,18 +592,18 @@ fn in_a_dae_a_switch_that_moves_a_constraint_is_not_taken_back() {
 struct Pole {
     on: bool,
 }
-impl Problem for Pole {
-    fn size(&self) -> usize {
+impl OdeProblem for Pole {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = 1.0;
         out[1] = if self.on { y[0].ln() } else { 0.0 };
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0];
     }
     fn on_side(&mut self, _: usize, above: bool, _: f64, _: &[f64]) -> bool {
@@ -632,10 +632,10 @@ fn a_saved_state_is_the_one_after_events_and_stops_or_before_them_if_asked() {
         for before in [false, true] {
             let mut p = Clinic { when: 0.5, go_on: true, seen: vec![] };
             let mut y = [1.0];
-            let mut w = Stiff::new(&p);
-            let mut saves = Saves::at(&[0.5, 1.0, 1.0, 1.5]);
-            let o = Options { rtol: 1e-9, atol: 1e-9.into(), before, ..Options::default() };
-            let r = integrate(method, &mut p, &mut y, 0.0, 1.5, o, &mut w, &mut saves);
+            let mut cache = SolverCache::new(&p);
+            let mut saves = SavedStates::at(&[0.5, 1.0, 1.0, 1.5]);
+            let o = SolverOptions { rtol: 1e-9, atol: 1e-9.into(), before, ..SolverOptions::default() };
+            let r = integrate(method, &mut p, &mut y, 0.0, 1.5, o, &mut cache, &mut saves);
             assert_eq!(r.status, Status::Success);
             let fall = (-0.5f64).exp();
             let exact = if before { [fall, 5.0 * fall, 5.0 * fall] } else { [5.0, 5.0 * fall + 1.0, 5.0 * fall + 1.0] };

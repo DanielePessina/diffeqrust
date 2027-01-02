@@ -6,16 +6,16 @@
 //! method has converged, follows the ideas of CVODE: A. C. Hindmarsh and others, ACM Transactions on
 //! Mathematical Software 31 (2005), 363.
 
-use crate::derivatives::sens::{Sens, worst};
-use crate::linear::gmres::Near;
-use crate::linear::turns::Turns;
-use crate::methods::rosenbrock::Stiff;
-use crate::options::{Atol, Options, Report, Status, valid, why_failed};
-use crate::problem::Problem;
+use crate::derivatives::sens::{ForwardSensitivities, worst};
+use crate::linear::gmres::JacobianFreeProduct;
+use crate::linear::selector::LinearSolverSelector;
+use crate::methods::rosenbrock::SolverCache;
+use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
+use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
-use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
+use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
 use lu::F64x4;
 use std::mem::take;
@@ -57,13 +57,13 @@ pub(crate) const PAUSE: usize = 100;
 
 /// The highest order allowed now. Order 6 is stable only within 18 degrees of the negative axis, order 5 within 52, so a step of order 6
 /// that fails may be a sign of that: then it has to wait. The angles: L. Lóczi, arXiv 1901.08347 (2019).
-struct Ceiling {
+struct BdfOrderLimit {
     most: usize,
     wait: usize,
     pause: usize,
 }
 
-impl Ceiling {
+impl BdfOrderLimit {
     fn now(&self) -> usize {
         if self.wait > 0 { self.most.min(5) } else { self.most }
     }
@@ -89,15 +89,15 @@ pub(crate) fn error_part(k: usize) -> f64 {
     KAPPA[k] * HARMONIC[k] + 1.0 / (k + 1) as f64
 }
 
-/// Root of the mean square of `x`, each number times its part of `per`.
+/// Root of the mean square of `x`, each number times its part of `error_weights`.
 #[inline]
-pub(crate) fn rms(x: &[f64], per: &[f64]) -> f64 {
-    for_size!(x.len(), rms_of::<>(x, per))
+pub(crate) fn rms(x: &[f64], error_weights: &[f64]) -> f64 {
+    for_size!(x.len(), rms_of::<>(x, error_weights))
 }
 
-fn rms_of<const N: usize>(x: &[f64], per: &[f64]) -> f64 {
+fn rms_of<const N: usize>(x: &[f64], error_weights: &[f64]) -> f64 {
     let n = if N > 0 { N } else { x.len() };
-    let (x, per) = (&x[..n], &per[..n]);
+    let (x, per) = (&x[..n], &error_weights[..n]);
     // Sum of squares, four numbers at a time.
     let mut lanes = F64x4::splat(0.0);
     let mut i = 0;
@@ -213,22 +213,22 @@ fn add_up_some(which: &[usize], c: &[f64], d: &[f64], corr: &[f64], zero: &[f64]
 }
 
 /// Puts `f - M (psi + corr) / c` in `b`.
-fn newton_side<const N: usize>(w: &mut Stiff, corr: &[f64], psi: &[f64], per_c: f64) {
-    let n = if N > 0 { N } else { w.b.len() };
-    let (corr, psi, f) = (&corr[..n], &psi[..n], &w.f[..n]);
+fn newton_side<const N: usize>(cache: &mut SolverCache, corr: &[f64], psi: &[f64], per_c: f64) {
+    let n = if N > 0 { N } else { cache.linear_rhs.len() };
+    let (corr, psi, f) = (&corr[..n], &psi[..n], &cache.f[..n]);
     // Without a mass matrix there is nothing to multiply.
-    if w.linear.mass.is_empty() {
-        let b = &mut w.b[..n];
+    if cache.linear.mass_matrix.is_empty() {
+        let b = &mut cache.linear_rhs[..n];
         for i in 0..n {
             b[i] = f[i] - per_c * (psi[i] + corr[i]);
         }
     } else {
         for i in 0..n {
-            w.r[i] = per_c * (psi[i] + corr[i]);
+            cache.residual[i] = per_c * (psi[i] + corr[i]);
         }
-        w.linear.mass_times(&w.r, &mut w.b);
+        cache.linear.mass_times(&cache.residual, &mut cache.linear_rhs);
         for i in 0..n {
-            w.b[i] = f[i] - w.b[i];
+            cache.linear_rhs[i] = f[i] - cache.linear_rhs[i];
         }
     }
 }
@@ -245,71 +245,79 @@ fn apply<const N: usize>(by: &[f64], guess: &[f64], corr: &mut [f64], y1: &mut [
 
 /// Integrates `y` in place from `t0` to `t1`, in either direction, with orders up to `max_order` of the options. If `y` has columns for
 /// sensitivities behind the state, they are solved too; with a mass matrix only if that is diagonal.
-pub fn bdf<P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
-    bdf_with(NEWTON, p, y, t0, t1, o, w, save)
+pub fn bdf<P: OdeProblem>(
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
+    bdf_with(NEWTON, p, y, t0, t1, o, cache, save)
 }
 
 /// Newton's method ends when the error that it leaves is below `newton` times the tolerance.
-pub(crate) fn bdf_with<P: Problem>(
+pub(crate) fn bdf_with<P: OdeProblem>(
     newton: f64,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
     if o.atol == Atol::Auto {
-        bdf_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, w, save)
+        bdf_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, cache, save)
     } else {
-        bdf_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, w, save)
+        bdf_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, cache, save)
     }
 }
 
-fn bdf_steps<P: Problem, A: StepAtol>(
+fn bdf_steps<P: OdeProblem, A: StepAtol>(
     newton: f64,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
-    let n = w.linear.n;
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
+    let n = cache.linear.n;
     let all = y.len();
     // Refuse bad input.
     if !valid(o, n, y, t0, t1) || !(1..=MOST).contains(&o.max_order) {
-        return Report::new(Status::BadInput, t0);
+        return SolveReport::new(Status::BadInput, t0);
     }
-    let mut r = Report::new(Status::Success, t0);
+    let mut r = SolveReport::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, newton) {
+    let (mut sens, mut track) = match ready(p, cache, save, y, t0, t1, o, newton) {
         Ok(both) => both,
-        Err(status) => return Report::new(status, t0),
+        Err(status) => return SolveReport::new(status, t0),
     };
     // Room for the state and its history.
     // Difference `j` is the state `j` of `k`; the last ones tell the error of the next higher order.
-    w.fit(all, (MOST + 3) * all);
+    cache.fit(all, (MOST + 3) * all);
     // Nothing to solve: only save.
     if t0 == t1 {
-        save.tape.start(p, &mut w.linear, t0, y, false);
+        save.tape.start(p, &mut cache.linear, t0, y, false);
         track.restart(p, save, t0, y, o);
         return r;
     }
     // Direction of time, largest step, and the counters before this solve.
     let dir = track.dir;
     let h_max = o.longest(t1 - t0);
-    let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations, w.gmres.products);
+    let before = (cache.linear.evals, cache.linear.jacobians, cache.linear.factorisations, cache.gmres.products);
     // The correction, the fixed part of the formula, and the prediction.
     let mut corr = vec![0.0; all];
     let mut psi = vec![0.0; all];
     let mut guess = vec![0.0; all];
     // One over the error allowed in each state.
-    let mut per = vec![0.0; all];
+    let mut error_weights = vec![0.0; all];
 
     // Where the solve stands: time, step size, order, steps of equal size, failures.
     let mut t = t0;
@@ -318,14 +326,14 @@ fn bdf_steps<P: Problem, A: StepAtol>(
     let mut equal = 0;
     let mut restart = true;
     let mut failures = 0;
-    let mut ceiling = Ceiling { most: o.max_order, wait: 0, pause: PAUSE };
+    let mut ceiling = BdfOrderLimit { most: o.max_order, wait: 0, pause: PAUSE };
     // The factorisation: whether there is one, its `c`, how many steps ago, and whether `J` belongs to this step.
     // With GMRES there are no factors, only a Jacobian that is ready for its products.
     let mut have = false;
     let mut c_of = 0.0;
     let mut age = 0;
     // Whose turn it is to solve the linear systems, and whether what we have is for GMRES.
-    let mut turns = Turns::new(p, w, o, wanted);
+    let mut selector = LinearSolverSelector::new(p, cache, o, wanted);
     let mut iterative = false;
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;
@@ -350,26 +358,26 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             restart = false;
             let known = h;
             // The slope here; with a mass matrix, `settle` finds it and moves `y` onto the constraints.
-            if w.linear.mass.is_empty() {
-                p.rhs(t, &y[..n], &mut w.ft);
+            if cache.linear.mass_matrix.is_empty() {
+                p.rhs(t, &y[..n], &mut cache.time_derivative);
                 r.evals += 1;
-                if !all_finite(&w.ft) {
+                if !all_finite(&cache.time_derivative) {
                     r.status = Status::NonFinite;
                     break;
                 }
             } else {
-                if !track.settle(w, p, t, dir * left, &mut y[..n], o) {
+                if !track.settle(cache, p, t, dir * left, &mut y[..n], o) {
                     r.status = Status::Inconsistent;
                     break;
                 }
-                h = first_size(&w.ft, &y[..n], t, left, step_atol.options_for_first_size(asked));
+                h = first_size(&cache.time_derivative, &y[..n], t, left, step_atol.options_for_first_size(asked));
             }
             if wanted && track.spoiled(&mut save.tape, t) {
                 r.status = Status::NoDerivative;
                 break;
             }
             // The derivatives of the states without a rate.
-            if let Some(status) = sens.begin(p, &mut w.linear, &mut save.tape, true, t, y) {
+            if let Some(status) = sens.begin(p, &mut cache.linear, &mut save.tape, true, t, y) {
                 r.status = status;
                 break;
             }
@@ -383,8 +391,8 @@ fn bdf_steps<P: Problem, A: StepAtol>(
                 h = known;
             } else if o.h0 > 0.0 {
                 h = o.h0;
-            } else if w.linear.mass.is_empty() {
-                copy(&mut w.k[..n], &w.ft);
+            } else if cache.linear.mass_matrix.is_empty() {
+                copy(&mut cache.k[..n], &cache.time_derivative);
                 h = initial_step(
                     &mut |tt, yy, out| p.rhs(tt, yy, out),
                     t,
@@ -392,8 +400,8 @@ fn bdf_steps<P: Problem, A: StepAtol>(
                     left,
                     1,
                     &y[..n],
-                    &mut w.k,
-                    &mut w.y1[..n],
+                    &mut cache.k,
+                    &mut cache.y_new[..n],
                     step_atol.options_for_first_size(asked),
                 );
                 r.evals += 1;
@@ -406,18 +414,18 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             new_j = true;
             rate = 1.0;
             // The history: the state, and below h times its slope.
-            w.k.fill(0.0);
-            copy(&mut w.k[..all], y);
-            if sens.m > 0 && !sens.start(p, &mut w.linear, t, dir * h, y, &w.ft, &mut w.k[all + n..2 * all]) {
+            cache.k.fill(0.0);
+            copy(&mut cache.k[..all], y);
+            if sens.n_params > 0 && !sens.start(p, &mut cache.linear, t, dir * h, y, &cache.time_derivative, &mut cache.k[all + n..2 * all]) {
                 r.status = Status::NoDerivative;
                 break;
             }
-            copy(&mut w.k[all..all + n], &w.ft);
-            for v in &mut w.k[all..2 * all] {
+            copy(&mut cache.k[all..all + n], &cache.time_derivative);
+            for v in &mut cache.k[all..2 * all] {
                 *v *= dir * h;
             }
             // The error allowed in each number.
-            allow(&sens, y, o, &mut per);
+            allow(&sens, y, o, &mut error_weights);
         }
         // Fit the step to end exactly at the goal. If less than two steps are left, make them equal: a tiny last one
         // would need new factors.
@@ -429,7 +437,7 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             h
         };
         if fit != h {
-            rescale(&mut w.k, all, k, fit / h);
+            rescale(&mut cache.k, all, k, fit / h);
             h = fit;
             equal = 0;
         }
@@ -444,42 +452,42 @@ fn bdf_steps<P: Problem, A: StepAtol>(
         let c = dir * h / alpha(k);
 
         // Prediction, and the part of the formula that does not change.
-        sum_up(&mut guess, &w.zero, &w.k, &[1.0; ROW][..=k]);
+        sum_up(&mut guess, &cache.zero, &cache.k, &[1.0; ROW][..=k]);
         let part = HARMONIC.map(|v| v / alpha(k));
-        sum_up(&mut psi, &w.zero, &w.k, &part[..=k]);
+        sum_up(&mut psi, &cache.zero, &cache.k, &part[..=k]);
 
         let mut converged = false;
         let mut singular = false;
         // This can change who solves the linear systems. Without a Jacobian there is nothing that could be newer.
-        turns.attempt(c);
-        let mut fresh = turns.free();
-        // Whether `w.f` belongs to the guess.
+        selector.attempt(c);
+        let mut fresh = selector.free();
+        // Whether `cache.f` belongs to the guess.
         let mut known = false;
         // Solving the columns has just made a Jacobian for the last state, which is as good as one for the guess.
-        let keep = if sens.m > 0 { 2 } else { w.linear.keep(o) };
+        let keep = if sens.n_params > 0 { 2 } else { cache.linear.keep(o) };
         // Correct the prediction; if that fails, once more with a new Jacobian.
         loop {
             // Factor the matrix M / c - J, if the old factors are too far off or too old.
-            let oldest = if iterative && !w.linear.differenced { turns.oldest } else { AGE };
-            if !have || iterative != turns.gmres || (c / c_of - 1.0).abs() > DRIFT || age >= oldest {
+            let oldest = if iterative && !cache.linear.differenced { selector.oldest } else { AGE };
+            if !have || iterative != selector.gmres || (c / c_of - 1.0).abs() > DRIFT || age >= oldest {
                 // First a new Jacobian J = df/dy, if it is time for one.
-                if turns.free() {
+                if selector.free() {
                     new_j = true;
                 } else if new_j || j_age >= keep {
-                    p.rhs(t_new, &guess[..n], &mut w.f);
+                    p.rhs(t_new, &guess[..n], &mut cache.f);
                     r.evals += 1;
-                    w.linear.differentiate(p, t_new, &guess[..n], &w.f, o);
+                    cache.linear.differentiate(p, t_new, &guess[..n], &cache.f, o);
                     new_j = false;
                     j_age = 0;
                     fresh = true;
                     known = true;
                 }
-                iterative = turns.gmres;
+                iterative = selector.gmres;
                 if iterative {
-                    if !turns.free() {
-                        w.gmres.renew(&w.linear);
+                    if !selector.free() {
+                        cache.gmres.renew(&cache.linear);
                     }
-                } else if !w.linear.factor(1.0 / c) {
+                } else if !cache.linear.factor(1.0 / c) {
                     // No usable factors: try a new Jacobian, or give up this step.
                     have = false;
                     if !fresh {
@@ -500,7 +508,7 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             }
             // In a DAE an error that Newton's method leaves in a constraint does not fade when steps get shorter,
             // so how fast it converges is measured in each step.
-            if w.linear.singular {
+            if cache.linear.is_dae {
                 rate = 0.99;
             }
             // Derivatives need steps that are solved well. With another `c` the old factors are less good, so measure it anew.
@@ -512,39 +520,39 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             let relax = if iterative { 1.0 } else { relaxation(c, c_of) };
             let mut solved = true;
             corr[..n].fill(0.0);
-            copy(&mut w.y1[..n], &guess[..n]);
+            copy(&mut cache.y_new[..n], &guess[..n]);
             let mut previous = 0.0;
             for round in 0..4 {
                 // f at the present guess, unless it is known already.
                 if !take(&mut known) {
-                    p.rhs(t_new, &w.y1[..n], &mut w.f);
+                    p.rhs(t_new, &cache.y_new[..n], &mut cache.f);
                     r.evals += 1;
                 }
                 // Solve the linear system for a correction, and measure it.
-                for_size!(n, newton_side::<>(w, &corr, &psi, 1.0 / c));
+                for_size!(n, newton_side::<>(cache, &corr, &psi, 1.0 / c));
                 if iterative {
-                    let near = Near { p, t: t_new, y: &w.y1[..n], f: &w.f, evals: &mut w.linear.evals };
-                    solved = turns.solve(&mut w.gmres, near, c, &mut w.b, &per[..n], LINEAR * newton / error_part(k));
+                    let near = JacobianFreeProduct { p, t: t_new, y: &cache.y_new[..n], f: &cache.f, evals: &mut cache.linear.evals };
+                    solved = selector.solve(&mut cache.gmres, near, c, &mut cache.linear_rhs, &error_weights[..n], LINEAR * newton / error_part(k));
                     if !solved {
                         break;
                     }
                 } else {
-                    w.linear.solve(&mut w.b);
+                    cache.linear.solve(&mut cache.linear_rhs);
                 }
                 if relax != 1.0 {
-                    for v in &mut w.b {
+                    for v in &mut cache.linear_rhs {
                         *v *= relax;
                     }
                 }
-                let size = rms(&w.b, &per[..n]);
+                let size = rms(&cache.linear_rhs, &error_weights[..n]);
                 if !size.is_finite() {
                     break;
                 }
                 // Apply the correction.
-                for_size!(n, apply::<>(&w.b, &guess, &mut corr, &mut w.y1));
+                for_size!(n, apply::<>(&cache.linear_rhs, &guess, &mut corr, &mut cache.y_new));
                 // How fast do the corrections shrink? Stop if they grow.
                 if round > 0 {
-                    rate = if w.linear.singular && round == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
+                    rate = if cache.linear.is_dae && round == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
                     if size > SLOW * previous && j_age > 0 {
                         new_j = true;
                     }
@@ -553,7 +561,7 @@ fn bdf_steps<P: Problem, A: StepAtol>(
                     }
                 }
                 // Done if the error that is left is small enough.
-                let rest = if w.linear.singular && rate < 1.0 { rate / (1.0 - rate) } else { rate.min(1.0) };
+                let rest = if cache.linear.is_dae && rate < 1.0 { rate / (1.0 - rate) } else { rate.min(1.0) };
                 if size * rest * error_part(k) <= newton {
                     converged = true;
                     break;
@@ -561,7 +569,7 @@ fn bdf_steps<P: Problem, A: StepAtol>(
                 previous = size;
             }
             // GMRES gave up on this system: the same step with factors.
-            if !solved && !turns.gmres {
+            if !solved && !selector.gmres {
                 continue;
             }
             // It worked, or there is nothing newer to try.
@@ -579,72 +587,73 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             equal = 0;
             k = ceiling.after_failure(k);
             let by = 0.25;
-            rescale(&mut w.k, all, k, by);
+            rescale(&mut cache.k, all, k, by);
             h *= by;
             restart = failures % STUCK == 0;
-            trouble = why_failed(singular, all_finite(&w.f));
+            trouble = why_failed(singular, all_finite(&cache.f));
             continue;
         }
 
         // The error of the step, from the size of the correction.
-        let mut err = error_part(k) * rms(&corr[..n], &per[..n]);
+        let mut err = error_part(k) * rms(&corr[..n], &error_weights[..n]);
         // Where a state inside the step is needed, that has to be good enough too.
         let mut between = 0.0;
         if err <= 1.0 {
             let now = Step {
                 t0: t,
                 t1: t_new,
-                y1: &w.y1,
-                inside: |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out),
+                y_new: &cache.y_new,
+                inside: |x: f64, out: &mut [f64]| add_up(&weights_in_step(x, k).0[..=k], &cache.k, &corr, &cache.zero, out),
             };
-            let some = |x: f64, which: &[usize], out: &mut [f64]| add_up_some(which, &weights_in_step(x, k).0[..=k], &w.k, &corr, &w.zero, out);
+            let some =
+                |x: f64, which: &[usize], out: &mut [f64]| add_up_some(which, &weights_in_step(x, k).0[..=k], &cache.k, &corr, &cache.zero, out);
             if track.inside(p, save, &now, &some) {
                 let slopes = weights_in_step(LOOK, k).1.map(|v| v / (dir * h));
-                add_up(&slopes[..=k], &w.k, &corr, &w.zero, &mut w.r);
-                track.defect(p, &w.linear, &now, dir * h, &w.r);
+                add_up(&slopes[..=k], &cache.k, &corr, &cache.zero, &mut cache.residual);
+                track.defect(p, &cache.linear, &now, dir * h, &cache.residual);
                 r.evals += 1;
-                if iterative && turns.differences {
-                    p.rhs(t_new, &w.y1[..n], &mut w.f);
+                if iterative && selector.differences {
+                    p.rhs(t_new, &cache.y_new[..n], &mut cache.f);
                     r.evals += 1;
                 }
-                let near = Near { p, t: t_new, y: &w.y1[..n], f: &w.f, evals: &mut w.linear.evals };
+                let near = JacobianFreeProduct { p, t: t_new, y: &cache.y_new[..n], f: &cache.f, evals: &mut cache.linear.evals };
                 between = if !iterative {
-                    w.linear.solve(&mut track.d);
+                    cache.linear.solve(&mut track.d);
                     c / c_of
-                } else if turns.solve(&mut w.gmres, near, c, &mut track.d, &per[..n], LINEAR) {
+                } else if selector.solve(&mut cache.gmres, near, c, &mut track.d, &error_weights[..n], LINEAR) {
                     1.0
                 } else {
                     f64::INFINITY
                 };
-                between *= BETWEEN * alpha(k) * scaled_norm(&track.d, &y[..n], &w.y1[..n], o);
+                between *= BETWEEN * alpha(k) * scaled_norm(&track.d, &y[..n], &cache.y_new[..n], o);
                 err = larger(err, between);
             }
         }
-        if err <= 1.0 && sens.m > 0 {
+        if err <= 1.0 && sens.n_params > 0 {
             // Now the columns, with the Jacobian at the new state. New factors only if the old ones do not do.
-            if !sens.differentiate(p, &mut w.linear, t_new, &w.y1[..n]) {
+            if !sens.differentiate(p, &mut cache.linear, t_new, &cache.y_new[..n]) {
                 r.status = Status::NoSensitivities;
                 break;
             }
             new_j = false;
             j_age = 0;
             let relax = relaxation(c, c_of);
-            let mut good = sens.correct(&mut w.linear, c, relax, error_part(k), &guess[n..], &psi[n..], &mut corr[n..], &per[n..]);
+            let mut good = sens.correct(&mut cache.linear, c, relax, error_part(k), &guess[n..], &psi[n..], &mut corr[n..], &error_weights[n..]);
             // Not good enough: new factors, and once more.
             if !good {
-                have = w.linear.factor(1.0 / c);
+                have = cache.linear.factor(1.0 / c);
                 c_of = c;
                 age = 0;
                 rate = 1.0;
                 sens.rate = 1.0;
-                good = have && sens.correct(&mut w.linear, c, 1.0, error_part(k), &guess[n..], &psi[n..], &mut corr[n..], &per[n..]);
+                good = have && sens.correct(&mut cache.linear, c, 1.0, error_part(k), &guess[n..], &psi[n..], &mut corr[n..], &error_weights[n..]);
             }
             // The error of the columns counts too.
             if good {
-                for ((y, guess), corr) in w.y1[n..all].iter_mut().zip(&guess[n..]).zip(&corr[n..]) {
+                for ((y, guess), corr) in cache.y_new[n..all].iter_mut().zip(&guess[n..]).zip(&corr[n..]) {
                     *y = guess + corr;
                 }
-                err = larger(err, error_part(k) * worst(&corr, &per, n));
+                err = larger(err, error_part(k) * worst(&corr, &error_weights, n));
             } else {
                 err = f64::INFINITY;
             }
@@ -657,7 +666,7 @@ fn bdf_steps<P: Problem, A: StepAtol>(
             // Errors that grew because order 6 is not stable need a much shorter step than the estimate says.
             let by = if k == 6 { by.min(0.5) } else { by };
             k = ceiling.after_failure(k);
-            rescale(&mut w.k, all, k, by);
+            rescale(&mut cache.k, all, k, by);
             h *= by;
             trouble = why_failed(false, err.is_finite());
             equal = 0;
@@ -666,7 +675,7 @@ fn bdf_steps<P: Problem, A: StepAtol>(
         }
 
         // The step is good. Note it.
-        if tape && !save.tape.step(p, &mut w.linear, t_new, dir * h, k, &w.y1) {
+        if tape && !save.tape.step(p, &mut cache.linear, t_new, dir * h, k, &cache.y_new) {
             r.status = Status::NoSensitivities;
             break;
         }
@@ -678,28 +687,28 @@ fn bdf_steps<P: Problem, A: StepAtol>(
         j_age += 1;
         equal += 1;
         ceiling.wait = ceiling.wait.saturating_sub(1);
-        for_size!(all, advance::<>(&mut w.k, &corr, k));
+        for_size!(all, advance::<>(&mut cache.k, &corr, k));
         // Save states, and find the first event in the step, if there is one.
-        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |x: f64, out: &mut [f64]| look_back(x - 1.0, &w.k, k, &w.zero, out) };
+        let now = Step { t0: t, t1: t_new, y_new: &cache.y_new, inside: |x: f64, out: &mut [f64]| look_back(x - 1.0, &cache.k, k, &cache.zero, out) };
         let (after, at) = track.go_on(p, save, &now);
-        copy(y, track.state(&w.y1));
+        copy(y, track.state(&cache.y_new));
         t = at;
         // An event, a stop or the end may be there.
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
-        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         if restart {
             continue;
         }
         // The error allowed at the new state.
-        allow(&sens, y, step_atol.options(asked), &mut per);
+        allow(&sens, y, step_atol.options(asked), &mut error_weights);
 
         // After `k + 1` equal steps: would another order allow a larger step?
         if equal <= k {
             continue;
         }
-        let (order, best) = next_order(&w.k, &per, n, k, ceiling.now(), err, between);
+        let (order, best) = next_order(&cache.k, &error_weights, n, k, ceiling.now(), err, between);
         // Change the step only if that is worth it.
         let mut by = best.min(10.0).min(h_max / h);
         if by < WORTH && by > 0.9 && order == k {
@@ -710,28 +719,28 @@ fn bdf_steps<P: Problem, A: StepAtol>(
         }
         // Take the new order and step size.
         k = order;
-        rescale(&mut w.k, all, k, by);
+        rescale(&mut cache.k, all, k, by);
         h *= by;
         equal = 0;
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
+    r.status = sens.end(p, cache, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
     // Count the work of this solve.
-    r.evals += w.linear.evals - before.0;
-    r.jacobians = w.linear.jacobians - before.1;
-    r.factorisations = w.linear.factorisations - before.2;
-    r.products = w.gmres.products - before.3;
+    r.evals += cache.linear.evals - before.0;
+    r.jacobians = cache.linear.jacobians - before.1;
+    r.factorisations = cache.linear.factorisations - before.2;
+    r.products = cache.gmres.products - before.3;
     r
 }
 
-/// Puts one over the error allowed in each number of `y`, the state and its columns, in `per`.
-pub(crate) fn allow(sens: &Sens, y: &[f64], o: Options<'_>, per: &mut [f64]) {
+/// Puts one over the error allowed in each number of `y`, the state and its columns, in `error_weights`.
+pub(crate) fn allow(sens: &ForwardSensitivities, y: &[f64], o: SolverOptions<'_>, per: &mut [f64]) {
     let n = sens.n;
     for_size!(n, allow_state::<>(&y[..n], o, &mut per[..n]));
     sens.allowed(&y[n..], o, &mut per[n..]);
 }
 
 /// The part of `allow` for the state.
-pub(crate) fn allow_state<const N: usize>(y: &[f64], o: Options<'_>, per: &mut [f64]) {
+pub(crate) fn allow_state<const N: usize>(y: &[f64], o: SolverOptions<'_>, per: &mut [f64]) {
     let n = if N > 0 { N } else { y.len() };
     let (y, per) = (&y[..n], &mut per[..n]);
     for i in 0..n {
@@ -765,14 +774,14 @@ fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
 
 /// The order that allows the largest next step, after a step of order `k` with the error `err`, and how many times as large that step
 /// can be. `between` is the error of the states inside the step, 0 if they were not needed. `n` is the number of states.
-fn next_order(d: &[f64], per: &[f64], n: usize, k: usize, most: usize, err: f64, between: f64) -> (usize, f64) {
-    let all = per.len();
+fn next_order(d: &[f64], error_weights: &[f64], n: usize, k: usize, most: usize, err: f64, between: f64) -> (usize, f64) {
+    let all = error_weights.len();
     // With this order.
     let mut best = 0.95 * err.max(1e-10).powf(-1.0 / (k + 1) as f64) / 1.2;
     let mut order = k;
     // With one order less.
     if k > 1 {
-        let e = (error_part(k - 1) * worst(&d[k * all..(k + 1) * all], per, n)).max(1e-10);
+        let e = (error_part(k - 1) * worst(&d[k * all..(k + 1) * all], error_weights, n)).max(1e-10);
         let by = 0.95 * e.powf(-1.0 / k as f64) / 1.3;
         if by > best {
             best = by;
@@ -781,7 +790,7 @@ fn next_order(d: &[f64], per: &[f64], n: usize, k: usize, most: usize, err: f64,
     }
     // With one order more.
     if k < most {
-        let e = (error_part(k + 1) * worst(&d[(k + 2) * all..(k + 3) * all], per, n)).max(1e-10);
+        let e = (error_part(k + 1) * worst(&d[(k + 2) * all..(k + 3) * all], error_weights, n)).max(1e-10);
         let by = 0.95 * e.powf(-1.0 / (k + 2) as f64) / 1.4;
         if by > best {
             best = by;

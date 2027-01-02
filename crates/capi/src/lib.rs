@@ -13,7 +13,7 @@ mod prepared;
 #[cfg(test)]
 mod tests;
 
-use bde::{Atol, Crossing, LinearSolver, Method, Options, Pattern, Problem, Report, Saves, Stiff, integrate};
+use bde::{Atol, Crossing, LinearSolver, Method, OdeProblem, SavedStates, SolveReport, SolverCache, SolverOptions, SparsityPattern, integrate};
 use border::{Answer, Fill, guard, slice, slice_mut};
 use std::ffi::c_void;
 
@@ -24,16 +24,16 @@ pub extern "C" fn bde_needs_v3() -> i32 {
 }
 
 /// A model made of C functions, for one solve.
-struct Model<'a> {
+struct CallbackProblem<'a> {
     n: usize,
     f: Option<Fill>,
     jac: Option<Fill>,
     event: Option<Fill>,
     on_event: Option<Answer>,
     ctx: *mut c_void,
-    pattern: Pattern,
+    jac_pattern: SparsityPattern,
     /// In the order of the pattern. Empty: the identity.
-    mass: &'a [f64],
+    mass_matrix: &'a [f64],
     /// For each event function: positive if only going up counts, negative if only going down, 0 for both.
     ways: &'a [i32],
     /// The instants where the solver stops to change the state, in the direction of the solve, and how many it has passed.
@@ -41,7 +41,7 @@ struct Model<'a> {
     given: usize,
 }
 
-impl Model<'_> {
+impl CallbackProblem<'_> {
     fn fill(&self, f: Option<Fill>, t: f64, y: &[f64], out: &mut [f64]) {
         let f = f.expect("the model does not have this function");
         // SAFETY: the caller of `bde_solve` promises that this is such a function. It gets the lengths of both arrays.
@@ -55,32 +55,32 @@ impl Model<'_> {
     }
 }
 
-impl Problem for Model<'_> {
+impl OdeProblem for CallbackProblem<'_> {
     fn outside() -> bool {
         true
     }
-    fn size(&self) -> usize {
+    fn n_states(&self) -> usize {
         self.n
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         self.fill(self.f, t, y, out);
     }
-    fn pattern(&self) -> Pattern {
-        self.pattern.clone()
+    fn jac_pattern(&self) -> SparsityPattern {
+        self.jac_pattern.clone()
     }
-    fn jacobian(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         if self.jac.is_some() {
             self.fill(self.jac, t, y, out);
         }
         self.jac.is_some()
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
-        put_mass(self.mass, out)
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
+        put_mass(self.mass_matrix, out)
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         self.ways.len()
     }
-    fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         self.fill(self.event, t, y, out);
     }
     fn crossing(&self, i: usize) -> Crossing {
@@ -133,7 +133,7 @@ fn linear_of(which: i32) -> LinearSolver {
     }
 }
 
-/// Two with a `+` between them are an explicit one and the one for `Options::stiff`.
+/// Two with a `+` between them are an explicit one and the one for `SolverOptions::stiff`.
 fn method_of(name: &[u8]) -> (Method, Option<Method>) {
     let name = std::str::from_utf8(name).expect("no such method");
     let named = |name| Method::named(name).expect("no such method");
@@ -147,7 +147,7 @@ fn method_of(name: &[u8]) -> (Method, Option<Method>) {
 /// described at `Fill` and `Answer`. `f` puts the derivative in `out`, `jac` the entries of the Jacobian in the order of the
 /// pattern, and `event` the event functions; `on_event` may change `y`, and ends the solve if it returns 0. It is also
 /// called at each of `stops`, with the number of event functions plus that of the stop, and cannot end the solve there.
-/// `starts` and `rows` are the pattern by columns; empty: every entry. `mass`, `ways` and `stops` are as in `Model`.
+/// `starts` and `rows` are the pattern by columns; empty: every entry. `mass`, `ways` and `stops` are as in `CallbackProblem`.
 /// `atol` and `atols` are as in `atol_of`. `max_order` is for BDF, from 1 to 6. `keep_jacobian` is as in `kept`. `before` is not
 /// 0: a state saved at the instant of an event is the one before it.
 ///
@@ -225,14 +225,14 @@ pub unsafe extern "C" fn bde_solve(
         let n = y.len();
         // An explicit method needs no Jacobian here, so no pattern either.
         let pattern = if method.is_explicit() && stiff.is_none() && mass.is_empty() {
-            Pattern::empty(n)
+            SparsityPattern::empty(n)
         } else if starts.is_empty() {
-            Pattern::full(n)
+            SparsityPattern::full(n)
         } else {
-            Pattern { starts: starts.to_vec(), rows: rows.to_vec() }
+            SparsityPattern { starts: starts.to_vec(), rows: rows.to_vec() }
         };
-        let mut model = Model { n, f, jac, event, on_event, ctx, pattern, mass, ways, stops, given: 0 };
-        let o = Options {
+        let mut model = CallbackProblem { n, f, jac, event, on_event, ctx, jac_pattern: pattern, mass_matrix: mass, ways, stops, given: 0 };
+        let o = SolverOptions {
             rtol,
             atol: atol_of(atol, atols),
             h_max,
@@ -242,13 +242,13 @@ pub unsafe extern "C" fn bde_solve(
             stiff,
             linear: linear_of(linear),
             before: before != 0,
-            ..Options::default()
+            ..SolverOptions::default()
         };
-        let mut saves = Saves::at(times);
-        let mut work = Stiff::new(&model);
+        let mut saves = SavedStates::at(times);
+        let mut cache = SolverCache::new(&model);
         // SAFETY: the caller promises the numbers, and what is at the addresses.
-        work.set_library(unsafe { dense::library(slice(library, library_len)) });
-        let r = integrate(method, &mut model, y, t0, t1, o, &mut work, &mut saves);
+        cache.set_library(unsafe { dense::library(slice(library, library_len)) });
+        let r = integrate(method, &mut model, y, t0, t1, o, &mut cache, &mut saves);
         states[..saves.states.len()].copy_from_slice(&saves.states);
         counters[5] = saves.states.len() / n.max(1);
         tell(&r, &mut end[0], counters)
@@ -267,7 +267,7 @@ fn atol_of(atol: f64, atols: &[f64]) -> Atol<'_> {
 }
 
 /// The numbers and the code that `bde_solve` describes.
-fn tell(r: &Report, end: &mut f64, counters: &mut [usize]) -> i32 {
+fn tell(r: &SolveReport, end: &mut f64, counters: &mut [usize]) -> i32 {
     *end = r.t;
     counters[..5].copy_from_slice(&[r.evals, r.accepted, r.rejected, r.jacobians, r.factorisations]);
     counters[8] = r.products;

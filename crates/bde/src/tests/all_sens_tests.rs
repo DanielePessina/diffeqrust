@@ -5,46 +5,46 @@ use crate::choose::{Method, integrate};
 use crate::methods::bdf::bdf_with;
 use crate::methods::dirk::dirk_with;
 use crate::methods::dirk_tableaus::{KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5, TrBdf2};
-use crate::options::{Options, Report, Status};
-use crate::stepping::track::Saves;
+use crate::options::{SolveReport, SolverOptions, Status};
+use crate::stepping::track::SavedStates;
 use crate::test_models::*;
 
 /// As `integrate`, but Newton's method leaves only `newton` times the tolerance. Then what is left is the error of the method.
-fn solve_tight<P: Problem>(
+fn solve_tight<P: OdeProblem>(
     method: Method,
     newton: f64,
     p: &mut P,
     y: &mut [f64],
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
     match method {
-        Method::Bdf => bdf_with(newton, p, y, 0.0, t1, o, w, save),
-        Method::TrBdf2 => dirk_with::<TrBdf2, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::Kvaerno3 => dirk_with::<Kvaerno3, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::Kvaerno4 => dirk_with::<Kvaerno4, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::Kvaerno5 => dirk_with::<Kvaerno5, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::KenCarp4 => dirk_with::<KenCarp4, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::KenCarp5 => dirk_with::<KenCarp5, P>(newton, p, y, 0.0, t1, o, w, save),
-        Method::Radau5 => crate::methods::radau::radau_with(Some(newton), p, y, 0.0, t1, o, w, save),
-        _ => integrate(method, p, y, 0.0, t1, o, w, save),
+        Method::Bdf => bdf_with(newton, p, y, 0.0, t1, o, cache, save),
+        Method::TrBdf2 => dirk_with::<TrBdf2, P>(newton, p, y, 0.0, t1, o, cache, save),
+        Method::Kvaerno3 => dirk_with::<Kvaerno3, P>(newton, p, y, 0.0, t1, o, cache, save),
+        Method::Kvaerno4 => dirk_with::<Kvaerno4, P>(newton, p, y, 0.0, t1, o, cache, save),
+        Method::Kvaerno5 => dirk_with::<Kvaerno5, P>(newton, p, y, 0.0, t1, o, cache, save),
+        Method::KenCarp4 => dirk_with::<KenCarp4, P>(newton, p, y, 0.0, t1, o, cache, save),
+        Method::KenCarp5 => dirk_with::<KenCarp5, P>(newton, p, y, 0.0, t1, o, cache, save),
+        Method::Radau5 => crate::methods::radau::radau_with(Some(newton), p, y, 0.0, t1, o, cache, save),
+        _ => integrate(method, p, y, 0.0, t1, o, cache, save),
     }
 }
 
 /// For a model that is linear in `parts`: its start, then its parameters. Then each saved state is the sum of its derivatives times
 /// those, whatever the steps were, and however large their error. Returns by how much that is missed on the way back.
-fn missed_back<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, o: Options<'_>, times: &[f64]) -> f64 {
+fn missed_back<P: OdeProblem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, o: SolverOptions<'_>, times: &[f64]) -> f64 {
     let n = y0.len();
-    let mut w = Stiff::new(&model);
-    let mut saves = Saves::recorded(times);
-    let r = solve_tight(method, 1e-14 / o.rtol, &mut model, &mut y0.to_vec(), t1, o, &mut w, &mut saves);
+    let mut cache = SolverCache::new(&model);
+    let mut saves = SavedStates::recorded(times);
+    let r = solve_tight(method, 1e-14 / o.rtol, &mut model, &mut y0.to_vec(), t1, o, &mut cache, &mut saves);
     assert_eq!(r.status, Status::Success);
     let mut most = 0.0f64;
     for i in 0..n * times.len() {
-        let (mut first, mut gradient) = (vec![0.0; n], vec![0.0; model.parameters()]);
-        assert!(saves.tape.back(&mut model, &mut w, times, &unit(n * times.len(), i), 1e-15, &mut first, &mut gradient));
+        let (mut first, mut gradient) = (vec![0.0; n], vec![0.0; model.n_params()]);
+        assert!(saves.tape.back(&mut model, &mut cache, times, &unit(n * times.len(), i), 1e-15, &mut first, &mut gradient));
         let sum: f64 = first.iter().zip(y0).chain(gradient.iter().zip(parameters)).map(|(a, b)| a * b).sum();
         most = most.max((sum - saves.states[i]).abs());
     }
@@ -52,11 +52,11 @@ fn missed_back<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters:
 }
 
 /// The same for the columns. Here the start is among the parameters, and `y` has the state and its columns.
-fn missed_forward<P: Problem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, o: Options<'_>, times: &[f64]) -> f64 {
+fn missed_forward<P: OdeProblem>(method: Method, mut model: P, y0: &[f64], parameters: &[f64], t1: f64, o: SolverOptions<'_>, times: &[f64]) -> f64 {
     let n = y0.len() / (parameters.len() + 1);
-    let mut w = Stiff::new(&model);
-    let mut saves = Saves::at(times);
-    let r = solve_tight(method, 1e-14 / o.rtol, &mut model, &mut y0.to_vec(), t1, o, &mut w, &mut saves);
+    let mut cache = SolverCache::new(&model);
+    let mut saves = SavedStates::at(times);
+    let r = solve_tight(method, 1e-14 / o.rtol, &mut model, &mut y0.to_vec(), t1, o, &mut cache, &mut saves);
     assert_eq!(r.status, Status::Success);
     let mut most = 0.0f64;
     for saved in saves.states.chunks_exact(y0.len()) {
@@ -104,7 +104,7 @@ fn derivatives_belong_to_the_steps_of_bdf_with_each_highest_order() {
     for max_order in 1..=6 {
         // The tight one is what order 6 is for.
         let tol = if max_order > 3 { 1e-9 } else { 1e-4 };
-        let o = Options { max_order, ..tolerance(tol) };
+        let o = SolverOptions { max_order, ..tolerance(tol) };
         let back = missed_back(Method::Bdf, ode, &[3.0, 2.0], &ode.p, 5.0, o, &times);
         let forward = missed_forward(Method::Bdf, ode, &[3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &ode.p, 5.0, o, &times);
         assert!(back < 1e-11 && forward < 1e-11, "{max_order}: {back}, {forward}");
@@ -112,10 +112,10 @@ fn derivatives_belong_to_the_steps_of_bdf_with_each_highest_order() {
         let forward = missed_forward(Method::Bdf, dae, &[3.0, 0.7, 0.0, 5.0, 1.0, -4.0], &[2.0, 3.0], 5.0, o, &times);
         assert!(back < 1e-10 && forward < 1e-10, "{max_order}, DAE: {back}, {forward}");
         // The solve does use that order.
-        let (mut model, mut saves) = (ode, Saves::recorded(&times));
-        let mut w = Stiff::new(&model);
-        integrate(Method::Bdf, &mut model, &mut [3.0, 2.0], 0.0, 5.0, o, &mut w, &mut saves);
-        assert_eq!(saves.tape.notes.iter().map(|note| note.k).max(), Some(max_order));
+        let (mut model, mut saves) = (ode, SavedStates::recorded(&times));
+        let mut cache = SolverCache::new(&model);
+        integrate(Method::Bdf, &mut model, &mut [3.0, 2.0], 0.0, 5.0, o, &mut cache, &mut saves);
+        assert_eq!(saves.tape.entries.iter().map(|note| note.k).max(), Some(max_order));
     }
 }
 
@@ -125,46 +125,46 @@ struct Pol {
     mu: f64,
 }
 
-impl Problem for Pol {
-    fn size(&self) -> usize {
+impl OdeProblem for Pol {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1];
         out[1] = self.mu * (1.0 - y[0] * y[0]) * y[1] - y[0];
     }
-    fn jacobian(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[0.0, -2.0 * self.mu * y[0] * y[1] - 1.0, 1.0, self.mu * (1.0 - y[0] * y[0])]);
         true
     }
     fn autonomous(&self) -> bool {
         true
     }
-    fn curve_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 2], rows: vec![1, 1] }
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 2], rows: vec![1, 1] }
     }
-    fn curve(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
         out[0] = -2.0 * self.mu * (y[1] * k[0] + y[0] * k[1]);
         out[1] = -2.0 * self.mu * y[0] * k[0];
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.parameter_pattern()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.param_jac_pattern()
     }
-    fn curve_by_parameters(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
         out[0] = (1.0 - y[0] * y[0]) * k[1] - 2.0 * y[0] * y[1] * k[0];
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         2
     }
-    fn parameter(&self, j: usize) -> f64 {
+    fn param_scale(&self, j: usize) -> f64 {
         if j == 0 { self.mu } else { 1.0 }
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1], rows: vec![1] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1], rows: vec![1] }
     }
-    fn by_parameters(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out[0] = (1.0 - y[0] * y[0]) * y[1];
         true
     }
@@ -173,23 +173,23 @@ impl Problem for Pol {
 /// Forward and back with the same equal steps, which are so short that `tol` refuses none. Newton's method leaves about 1e-11. Returns by how
 /// much they differ, in parts of the parameters `size`. `y` has the state and its columns. From parameter `real` on, they are the start of
 /// the state.
-fn apart<P: Problem + Clone>(method: Method, p: P, y: &[f64], size: &[f64], real: usize, t1: f64, steps: usize, tol: f64, times: &[f64]) -> f64 {
+fn apart<P: OdeProblem + Clone>(method: Method, p: P, y: &[f64], size: &[f64], real: usize, t1: f64, steps: usize, tol: f64, times: &[f64]) -> f64 {
     let m = size.len();
     let n = y.len() / (m + 1);
     let h = t1 / steps as f64;
-    let o = Options { h0: h, h_max: h, ..tolerance(tol) };
+    let o = SolverOptions { h0: h, h_max: h, ..tolerance(tol) };
     let mut forward = p.clone();
-    let mut w = Stiff::new(&forward);
-    let mut columns = Saves::at(times);
-    let a = solve_tight(method, 1e-11 / tol, &mut forward, &mut y.to_vec(), t1, o, &mut w, &mut columns);
+    let mut cache = SolverCache::new(&forward);
+    let mut columns = SavedStates::at(times);
+    let a = solve_tight(method, 1e-11 / tol, &mut forward, &mut y.to_vec(), t1, o, &mut cache, &mut columns);
     let mut back = p;
-    let mut recorded = Saves::recorded(times);
-    let b = solve_tight(method, 1e-11 / tol, &mut back, &mut y[..n].to_vec(), t1, o, &mut w, &mut recorded);
+    let mut recorded = SavedStates::recorded(times);
+    let b = solve_tight(method, 1e-11 / tol, &mut back, &mut y[..n].to_vec(), t1, o, &mut cache, &mut recorded);
     assert_eq!(a.accepted, b.accepted);
     let mut most = 0.0f64;
     for i in 0..n * times.len() {
         let (mut first, mut gradient) = (vec![0.0; n], vec![0.0; m]);
-        assert!(recorded.tape.back(&mut back, &mut w, times, &unit(n * times.len(), i), 1e-15, &mut first, &mut gradient));
+        assert!(recorded.tape.back(&mut back, &mut cache, times, &unit(n * times.len(), i), 1e-15, &mut first, &mut gradient));
         for j in 0..m {
             let found = if j < real { gradient[j] } else { first[j - real] };
             most = most.max(size[j] * (found - columns.states[i / n * y.len() + (j + 1) * n + i % n]).abs());
@@ -291,11 +291,12 @@ fn every_method_a_stiff_problem_with_adaptive_steps_against_small_changes() {
 /// Van der Pol's oscillator to the time 1 with equal steps, with its columns: by mu and by the start of y.
 fn pol_end(method: Method, mu: f64, steps: usize) -> [f64; 6] {
     let mut p = Pol { mu };
-    let mut w = Stiff::new(&p);
+    let mut cache = SolverCache::new(&p);
     // It starts where the slow part of the solution is, so that all steps can be equal.
     let mut y = [2.0, -2.0 / (3.0 * mu), 0.0, 2.0 / (3.0 * mu * mu), 1.0, 0.0];
     let h = 1.0 / steps as f64;
-    let r = solve_tight(method, 1e-43, &mut p, &mut y, 1.0, Options { h0: h, h_max: h, ..tolerance(1e30) }, &mut w, &mut Saves::none());
+    let r =
+        solve_tight(method, 1e-43, &mut p, &mut y, 1.0, SolverOptions { h0: h, h_max: h, ..tolerance(1e30) }, &mut cache, &mut SavedStates::none());
     assert!(r.status == Status::Success && r.accepted == steps);
     y
 }
@@ -362,10 +363,10 @@ fn a_stop_at_the_very_start_which_can_move_and_reads_a_state_without_a_rate() {
         // It can also save the state before the dose.
         for (before, right) in [(false, 2.0), (true, 1.5)] {
             let mut model = Tank::new(p);
-            let mut saves = Saves::at(&[0.0]);
-            let mut w = Stiff::new(&model);
-            let o = Options { before, ..Options::default() };
-            assert_eq!(integrate(method, &mut model, &mut [1.5, 0.0, 0.0], 0.0, 0.5, o, &mut w, &mut saves).status, Status::Success);
+            let mut saves = SavedStates::at(&[0.0]);
+            let mut cache = SolverCache::new(&model);
+            let o = SolverOptions { before, ..SolverOptions::default() };
+            assert_eq!(integrate(method, &mut model, &mut [1.5, 0.0, 0.0], 0.0, 0.5, o, &mut cache, &mut saves).status, Status::Success);
             assert!((saves.states[0] - right).abs() < 1e-9);
         }
     }
@@ -373,37 +374,37 @@ fn a_stop_at_the_very_start_which_can_move_and_reads_a_state_without_a_rate() {
 
 /// `y' = p[1] - p[0] y`, whose derivative by the first parameter stops being a number at the time 0.5. That by the second stays fine.
 struct HalfBroken;
-impl Problem for HalfBroken {
-    fn size(&self) -> usize {
+impl OdeProblem for HalfBroken {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = 1.0 - y[0];
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = -1.0;
         true
     }
     fn autonomous(&self) -> bool {
         true
     }
-    fn curve(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1], rows: vec![0] }
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1], rows: vec![0] }
     }
-    fn curve_by_parameters(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         out[0] = -k[0];
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         2
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 2], rows: vec![0, 0] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 2], rows: vec![0, 0] }
     }
-    fn by_parameters(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[if t > 0.5 { f64::NAN } else { -y[0] }, 1.0]);
         true
     }

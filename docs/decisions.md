@@ -2,6 +2,24 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 1 January 2027: descriptive names
+
+Only names changed, so steps and results are the same. Older entries on this page keep the names of their time.
+
+| Decision | | Why |
+|---|---|---|
+| A type is named by its role, with the usual words of the field. The rule is in `AGENTS.md` | | names such as `Stiff`, `Track`, `Turns` and `Plan` did not say what they were for, which also hides duplicates |
+| `Problem` is `OdeProblem`, `Pattern` is `SparsityPattern`, `Saves` is `SavedStates`, `Options` is `SolverOptions`, `Report` is `SolveReport`, `Solved` is `BatchResult`, `Start` is `BatchInput` | | public names of the Rust crate |
+| `Stiff` is `SolverCache`, and `Work` is `ExplicitCache` | | the explicit methods use the first one too when they come through `integrate`, so it is not a cache of implicit solves only |
+| `Track` is `EventTracker`, `Turns` is `LinearSolverSelector`, `Linear` is `LinearSystem`, and the `Plan` of the LU is `SymbolicLu` | | |
+| In `OdeProblem`: `jac`, `jac_pattern`, `mass_matrix`, `time_derivative`, `param_jac`, `param_jac_pattern`, `n_states`, `n_params`, `param_scale`, `rhs_cost` | | before: `jacobian`, `pattern`, `mass`, `time_slope`, `by_parameters`, `parameter_pattern`, `size`, `parameters`, `parameter`, `work` |
+| `hessian_product` and `param_hessian_product`, for `curve` and `curve_by_parameters` | | second derivatives times a vector. They also contain the part with `tau`, as their comment says |
+| `n_events`, `event_values`, `event_gradient`, `event_sensitivities`, `event_adjoint`, and the same for `stop_` | | before: `events`, `event`, `event_slope`, `after_event`, `back_event` |
+| `n_switches`, `save_switches`, `restore_switches`, for `memory_size`, `memory` and `recall` | | |
+| No two types of the Rust crates share a name that means different things: there were two `Plan`, `Batch`, `Columns`, `Slopes` and `Model` | | |
+| In the C file of a model, `by_parameters` is `param_jac` | | the same name as in `OdeProblem`, and before the first release nobody has to change a file |
+| The other names in Python, in the C interface and in the C file stay | | users have them in their programs |
+
 ## 1 January 2027: wheels for PyPI
 
 Nothing is published yet. Until the first release, the guides and `python/README.md` install from GitHub. They change to `pip install diffeqrust` with it.

@@ -84,7 +84,7 @@ class CModel(Model):
         by_y = _pattern(pattern, (n, n), "pattern", moving)
         by_p = _pattern(parameter_pattern, (n, m), "parameter_pattern")
         one = lambda name, size: _Code(library, name, n, size)
-        self.f = _Function(self, one("rhs", n), by_y=_Function(self, one("jacobian", by_y[1].size), by_y), by_p=_Function(self, one("by_parameters", by_p[1].size), by_p))
+        self.f = _Function(self, one("rhs", n), by_y=_Function(self, one("jacobian", by_y[1].size), by_y), by_p=_Function(self, one("param_jac", by_p[1].size), by_p))
         self.f._diagonal = moving
         by_t = one("by_time", n)
         if not by_t.address:
@@ -94,7 +94,7 @@ class CModel(Model):
         self._timed = True  # Maybe.
 
     def _handle(self, with_derivatives, with_curves=False, with_jacobian=True, recorded=False):
-        missing = [name for name, f in (("jacobian", self.f.by_y), ("by_parameters", self.f.by_p)) if not f.code.address]
+        missing = [name for name, f in (("jacobian", self.f.by_y), ("param_jac", self.f.by_p)) if not f.code.address]
         if with_derivatives and missing:
             raise ValueError(f"derivatives of a model from C need its functions {' and '.join(missing)}: see Model.from_c")
         if with_curves:

@@ -11,14 +11,14 @@ python/diffeqrust    formulas and          |
       |              machine code          |
 crates/capi          the C interface       |
       |                                    |
-      +---------> bde::Problem <-----------+
+      +--------> bde::OdeProblem <---------+
                         |
                crates/bde      one loop per family of methods
                         |
                crates/lu       sparse linear solver
 ```
 
-Everything meets in `bde::Problem`, the list of questions that a solver may ask a model: its rates, Jacobian, events and so on. A solver does not know where a model comes from.
+Everything meets in `bde::OdeProblem`, the list of questions that a solver may ask a model: its rates, Jacobian, events and so on. A solver does not know where a model comes from.
 
 A **crate** is a part that Rust compiles on its own. It sees of another crate only what that one makes public. Python loads one file, `libbde_capi`, made of `lu`, `bde` and `capi`. `crates/models` only has test problems.
 
@@ -54,7 +54,7 @@ Each file names what it uses from the others at its top. `pub(crate)` stands bef
 | The simplest solver, for a first read | `solve` in `crates/bde/src/solve.rs` |
 | How large is the next step? | `crates/bde/src/stepping/size.rs` |
 | How does BDF work? | `crates/bde/src/methods/bdf.rs` |
-| LU or GMRES? | `crates/bde/src/linear/turns.rs`, and [LU or GMRES](gmres.md) |
+| LU or GMRES? | `crates/bde/src/linear/selector.rs`, and [LU or GMRES](gmres.md) |
 | Rosenbrock, ESDIRK, Radau, explicit | `rosenbrock.rs`, `dirk.rs`, `radau.rs`, `explicit.rs` in `crates/bde/src/methods/` |
 | Where are the coefficients? | `tableaus.rs` and `*_tableaus.rs` in `crates/bde/src/methods/`, generated once from the sources in the README |
 | Events and saved times | `crates/bde/src/stepping/track.rs`, `events.rs` for where the events are, and [Events](events.md) |
@@ -70,7 +70,7 @@ An implicit method solves linear systems with the same pattern of zeros again an
 
 `complex.rs` is for Radau, `batch.rs` for four matrices at once, `many.rs` for up to sixteen right sides, and `transpose.rs` for going backwards. More: [Sparse LU](sparse-lu.md).
 
-BDF can also solve them without factors, by GMRES. `crates/bde/src/linear/turns.rs` decides, and may change its mind during a solve: [LU or GMRES](gmres.md).
+BDF can also solve them without factors, by GMRES. `crates/bde/src/linear/selector.rs` decides, and may change its mind during a solve: [LU or GMRES](gmres.md).
 
 ## Derivatives
 
@@ -79,7 +79,7 @@ In `crates/bde/src/derivatives/`:
 | | How | Files |
 |---|---|---|
 | Forwards | columns `dy/dp` stand behind the state, and each step solves for them too, with the same factors | `sens.rs`, `*_sens.rs` |
-| Backwards | the solve notes each step on a tape. `Tape::back` then goes from the last step to the first. One column for all parameters at once goes along, so that the steps suit the derivatives too. For explicit methods the model gives its slope in one call, `Problem::moved` | `tape.rs`, `along.rs`, `*_sens.rs` |
+| Backwards | the solve notes each step on a tape. `Tape::back` then goes from the last step to the first. One column for all parameters at once goes along, so that the steps suit the derivatives too. For explicit methods the model gives its slope in one call, `OdeProblem::directional_derivative` | `tape.rs`, `along.rs`, `*_sens.rs` |
 
 Forwards costs more with each parameter, backwards hardly. More: [Sensitivities](sensitivities.md).
 
@@ -90,6 +90,6 @@ Forwards costs more with each parameter, backwards hardly. More: [Sensitivities]
 1. `compile/symbols.py` calls the user's function once, with symbols instead of numbers. That gives formulas.
 2. `compile/formulas.py` derives the Jacobian and the other derivatives with SymEngine, and `machine.py` makes machine code of all formulas in memory, with LLVM. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks. See [loops.md](loops.md).
 3. `_core.py` passes the addresses of that code to the Rust library, `libbde_capi`.
-4. `crates/capi/src/model.rs` makes a `bde::Problem` of them, and `prepared.rs` next to it solves one or many. The solver then runs without going back to Python.
+4. `crates/capi/src/model.rs` makes a `bde::OdeProblem` of them, and `prepared.rs` next to it solves one or many. The solver then runs without going back to Python.
 
 More: [Models from Python](models-from-python.md).

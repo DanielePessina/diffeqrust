@@ -10,12 +10,12 @@
 //! that says how much work its `f` is gets the cheaper one. If all states act on all, a product by the Jacobian reads the whole matrix, and an
 //! `f` with shared sums can be far cheaper than that.
 
-use crate::linear::gmres::{Gmres, Near};
-use crate::linear::systems::Linear;
+use crate::linear::gmres::{GmresCache, JacobianFreeProduct};
+use crate::linear::systems::LinearSystem;
 use crate::methods::bdf::{AGE, DRIFT};
-use crate::methods::rosenbrock::Stiff;
-use crate::options::Options;
-use crate::problem::Problem;
+use crate::methods::rosenbrock::SolverCache;
+use crate::options::SolverOptions;
+use crate::problem::OdeProblem;
 
 /// What GMRES does with fewer states than this hardly matters, as their LU is very cheap.
 const FEW: usize = 100;
@@ -55,28 +55,28 @@ struct Costs {
 }
 
 /// A product by the Jacobian. A full one is read without indices.
-fn by_jacobian(l: &Linear) -> f64 {
-    let entry = if l.model.is_full() { 0.15 } else { 0.4 };
+fn by_jacobian(l: &LinearSystem) -> f64 {
+    let entry = if l.jac_pattern.is_full() { 0.15 } else { 0.4 };
     entry * l.jac.len() as f64 + 2.0 * l.n as f64 + 200.0
 }
 
 /// The share of each product in making the Jacobian. A full one is made less often.
-fn share(l: &Linear) -> f64 {
-    let entry = if l.model.is_full() { 0.05 } else { 0.1 };
+fn share(l: &LinearSystem) -> f64 {
+    let entry = if l.jac_pattern.is_full() { 0.05 } else { 0.1 };
     entry * l.jac.len() as f64
 }
 
-/// A product by differences, if an `f` takes `work` operations: see `Problem::work`. Calling the model takes some time too.
+/// A product by differences, if an `f` takes `work` operations: see `OdeProblem::rhs_cost`. Calling the model takes some time too.
 fn by_differences(work: f64) -> f64 {
     0.15 * work + 500.0
 }
 
 impl Costs {
-    fn new(l: &Linear, product: f64, free: bool) -> Costs {
-        let (n, stored, blocks) = (l.n as f64, l.plan.stored() as f64, l.plan.blocks() as f64);
+    fn new(l: &LinearSystem, product: f64, free: bool) -> Costs {
+        let (n, stored, blocks) = (l.n as f64, l.symbolic.stored() as f64, l.symbolic.blocks() as f64);
         let jacobian = if free { 0.8 * l.jac.len() as f64 } else { 0.0 };
         Costs {
-            factor: l.plan.flops() / 30.0 + 1.5 * stored + 60.0 * blocks + jacobian,
+            factor: l.symbolic.flops() / 30.0 + 1.5 * stored + 60.0 * blocks + jacobian,
             solve: 0.3 * stored + 8.0 * blocks + 2.0 * n,
             product,
             pair: 0.3 * n,
@@ -85,12 +85,12 @@ impl Costs {
 }
 
 /// How many rounds of correction with old factors take as long as making new ones.
-pub(crate) fn rounds_for_factors(l: &Linear) -> f64 {
+pub(crate) fn rounds_for_factors(l: &LinearSystem) -> f64 {
     let costs = Costs::new(l, by_jacobian(l), false);
     costs.factor / (costs.solve + costs.product)
 }
 
-pub(crate) struct Turns {
+pub(crate) struct LinearSolverSelector {
     /// Whether it is the turn of GMRES.
     pub(crate) gmres: bool,
     /// Whether the turns can change.
@@ -110,18 +110,18 @@ pub(crate) struct Turns {
     lost_at: f64,
 }
 
-impl Turns {
+impl LinearSolverSelector {
     /// `wanted`: the solve is for derivatives too.
-    pub(crate) fn new<P: Problem>(p: &P, w: &mut Stiff, o: Options<'_>, wanted: bool) -> Turns {
-        let l = &mut w.linear;
+    pub(crate) fn new<P: OdeProblem>(p: &P, cache: &mut SolverCache, o: SolverOptions<'_>, wanted: bool) -> LinearSolverSelector {
+        let l = &mut cache.linear;
         // GMRES measures in units of the allowed error, so every state needs one.
         let measured = (0..l.n).all(|i| o.floor(i).is_finite());
-        let can = l.mass.is_empty() && !wanted && measured && o.linear != LinearSolver::Lu;
-        let (slope, difference) = (by_jacobian(l), p.work().map_or(f64::INFINITY, by_differences));
+        let can = l.mass_matrix.is_empty() && !wanted && measured && o.linear != LinearSolver::Lu;
+        let (slope, difference) = (by_jacobian(l), p.rhs_cost().map_or(f64::INFINITY, by_differences));
         let differences = can && difference < CHEAPER * (slope + share(l));
-        let auto = can && o.linear == LinearSolver::Auto && l.n >= if l.model.is_full() { FEW_FULL } else { FEW };
+        let auto = can && o.linear == LinearSolver::Auto && l.n >= if l.jac_pattern.is_full() { FEW_FULL } else { FEW };
         // A full one costs as much to make as many products, so it is kept as long as LU would keep it.
-        let oldest = if l.model.is_full() { AGE } else { RENEW };
+        let oldest = if l.jac_pattern.is_full() { AGE } else { RENEW };
         let costs = if auto {
             l.ready();
             Costs::new(l, if differences { difference } else { slope }, differences)
@@ -130,9 +130,9 @@ impl Turns {
         };
         let gmres = auto || (can && o.linear == LinearSolver::Gmres);
         if gmres {
-            w.gmres.fit(l.n);
+            cache.gmres.fit(l.n);
         }
-        Turns { gmres, auto, differences, oldest, costs, spent: 0.0, lu: 0.0, c_of: 0.0, age: 0, lost_at: 0.0 }
+        LinearSolverSelector { gmres, auto, differences, oldest, costs, spent: 0.0, lu: 0.0, c_of: 0.0, age: 0, lost_at: 0.0 }
     }
 
     /// Whether the linear systems need no Jacobian now.
@@ -157,10 +157,18 @@ impl Turns {
         self.age += 1;
     }
 
-    /// `Gmres::solve`, and what it cost. Afterwards it may be the turn of the LU. False: `b` is of no use.
-    pub(crate) fn solve<P: Problem>(&mut self, g: &mut Gmres, near: Near<'_, P>, c: f64, b: &mut [f64], per: &[f64], enough: f64) -> bool {
+    /// `GmresCache::solve`, and what it cost. Afterwards it may be the turn of the LU. False: `b` is of no use.
+    pub(crate) fn solve<P: OdeProblem>(
+        &mut self,
+        g: &mut GmresCache,
+        near: JacobianFreeProduct<'_, P>,
+        c: f64,
+        b: &mut [f64],
+        error_weights: &[f64],
+        enough: f64,
+    ) -> bool {
         let before = (g.products, g.pairs);
-        let good = g.solve(self.differences.then_some(near), c, b, per, enough);
+        let good = g.solve(self.differences.then_some(near), c, b, error_weights, enough);
         self.spent += (g.products - before.0) as f64 * self.costs.product + (g.pairs - before.1) as f64 * self.costs.pair;
         self.lu += self.costs.solve;
         if self.auto && (!good || self.spent > self.lu) {

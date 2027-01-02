@@ -1,6 +1,6 @@
 //! Well-known stiff test problems.
 
-use bde::{Pattern, Problem};
+use bde::{OdeProblem, SparsityPattern};
 
 /// The chemistry of H. H. Robertson (1966): three species, rates from 0.04 to 3e7.
 #[derive(Clone, Copy)]
@@ -12,8 +12,8 @@ impl Robertson {
     }
 }
 
-impl Problem for Robertson {
-    fn size(&self) -> usize {
+impl OdeProblem for Robertson {
+    fn n_states(&self) -> usize {
         3
     }
     fn autonomous(&self) -> bool {
@@ -26,7 +26,7 @@ impl Problem for Robertson {
         out[1] = a - b;
         out[2] = b;
     }
-    fn jacobian(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         let (c, d) = (1e4 * y[2], 1e4 * y[1]);
         let e = 6e7 * y[1];
         // Column by column: the derivatives by y[0], then y[1], then y[2].
@@ -58,7 +58,7 @@ impl Brusselator {
     }
 
     pub fn start(&self) -> Vec<f64> {
-        let mut y = Vec::with_capacity(self.size());
+        let mut y = Vec::with_capacity(self.n_states());
         for i in 0..self.side {
             for j in 0..self.side {
                 // The position of the point, from 0 to 1.
@@ -83,8 +83,8 @@ impl Brusselator {
     }
 }
 
-impl Problem for Brusselator {
-    fn size(&self) -> usize {
+impl OdeProblem for Brusselator {
+    fn n_states(&self) -> usize {
         2 * self.side * self.side
     }
     fn autonomous(&self) -> bool {
@@ -105,9 +105,9 @@ impl Problem for Brusselator {
         }
     }
     /// By columns: the state itself, the other state of the point, and the four neighbours.
-    fn pattern(&self) -> Pattern {
+    fn jac_pattern(&self) -> SparsityPattern {
         let mut starts = vec![0];
-        let mut rows = Vec::with_capacity(6 * self.size());
+        let mut rows = Vec::with_capacity(6 * self.n_states());
         for i in 0..self.side {
             for j in 0..self.side {
                 let k = 2 * (i * self.side + j);
@@ -119,9 +119,9 @@ impl Problem for Brusselator {
                 }
             }
         }
-        Pattern { starts, rows }
+        SparsityPattern { starts, rows }
     }
-    fn jacobian(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         // Twelve entries for each point, six for each of its states.
         for k in 0..self.side * self.side {
             let (u, v) = (y[2 * k], y[2 * k + 1]);

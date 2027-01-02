@@ -14,12 +14,12 @@ mod simd;
 mod tiny;
 mod transpose;
 
-pub use batch::{Batch, LANES};
-pub use complex::Complex;
+pub use batch::{BatchedLuFactors, LANES};
+pub use complex::ComplexLuFactors;
 pub use dissect::{best_order, nested_dissection};
-pub use factor::Factors;
+pub use factor::LuFactors;
 pub use library::{FullBlocks, Library};
 pub use many::Row;
 pub use order::minimum_degree;
-pub use plan::{Plan, plan};
+pub use plan::{SymbolicLu, plan};
 pub use simd::F64x4;

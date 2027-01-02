@@ -3,30 +3,30 @@
 //! A single solve waits for memory and for the last addition of each sum. With more right sides the processor has
 //! enough independent sums to stay busy, and each number of L and U is loaded once for all of them.
 
-use crate::factor::Factors;
-use crate::plan::Plan;
+use crate::factor::LuFactors;
+use crate::plan::SymbolicLu;
 use crate::simd::F64x4;
 
 /// One row of the right sides: `4 Q` numbers.
 pub type Row<const Q: usize> = [F64x4; Q];
 
-impl Factors {
+impl LuFactors {
     /// Puts the solutions of `A x = b` in the place of the `4 Q` right sides: `b[4 Q i + c]` is row `i` of side `c`. `Q` is 1, 2 or 4.
-    /// `Factors::solve` gives the same but for rounding.
-    pub fn solve_many<const Q: usize>(&mut self, p: &Plan, b: &mut [f64]) {
+    /// `LuFactors::solve` gives the same but for rounding.
+    pub fn solve_many<const Q: usize>(&mut self, p: &SymbolicLu, b: &mut [f64]) {
         assert_eq!(b.len(), 4 * Q * p.n);
         // Eight sums at once keep the processor busy: as many rows of the matrix as make that many.
         if Q > 2 { self.solve_rows::<Q, 2>(p, b) } else { self.solve_rows::<Q, 4>(p, b) }
     }
 
     /// The same, with `R` rows of the matrix at once.
-    fn solve_rows<const Q: usize, const R: usize>(&mut self, p: &Plan, b: &mut [f64]) {
+    fn solve_rows<const Q: usize, const R: usize>(&mut self, p: &SymbolicLu, b: &mut [f64]) {
         // The first time, make room.
         if self.many_x.len() < Q * p.n {
             self.many_x = vec![F64x4::splat(0.0); Q * p.n];
             self.many_y = vec![F64x4::splat(0.0); Q * p.tallest];
         }
-        let Factors { u, l, swap, inv, many_x, many_y, .. } = self;
+        let LuFactors { u, l, swap, inv, many_x, many_y, .. } = self;
         let (x, y) = (&mut many_x.as_chunks_mut::<Q>().0[..p.n], many_y.as_chunks_mut::<Q>().0);
         let b = b.as_chunks_mut::<4>().0.as_chunks_mut::<Q>().0;
         // Put `b` in the order of elimination.

@@ -41,7 +41,7 @@ fn natural(n: usize) -> Vec<usize> {
 /// Largest entry of `b - A x`, for the `x` that the factors give.
 fn residual(n: usize, m: &Made, order: &[usize]) -> f64 {
     let p = plan(n, &m.starts, &m.rows, order);
-    let mut f = Factors::new(&p);
+    let mut f = LuFactors::new(&p);
     // Twice, as the second time meets the numbers of the first.
     assert!(f.factor(&p, &m.vals));
     assert!(f.factor(&p, &m.vals));
@@ -72,7 +72,7 @@ fn residual(n: usize, m: &Made, order: &[usize]) -> f64 {
 }
 
 /// `4 Q` at once: the same right side, times 1, 2, 3 and so on.
-fn error_of_many<const Q: usize>(p: &Plan, f: &mut Factors, right: &[f64], x: &[f64]) -> f64 {
+fn error_of_many<const Q: usize>(p: &SymbolicLu, f: &mut LuFactors, right: &[f64], x: &[f64]) -> f64 {
     let mut many: Vec<f64> = right.iter().flat_map(|b| (1..=4 * Q).map(move |c| c as f64 * b)).collect();
     f.solve_many::<Q>(p, &mut many);
     many.iter().enumerate().fold(0.0, |worst, (at, v)| worst.max((v / (at % (4 * Q) + 1) as f64 - x[at / (4 * Q)]).abs()))
@@ -127,7 +127,7 @@ fn any_order_of_elimination_gives_the_solution() {
 #[test]
 fn a_singular_matrix_is_refused() {
     let p = plan(2, &[0, 2, 4], &[0, 1, 0, 1], &[0, 1]);
-    let mut f = Factors::new(&p);
+    let mut f = LuFactors::new(&p);
     assert!(!f.factor(&p, &[1.0, 2.0, 2.0, 4.0]));
     assert!(!f.factor(&p, &[f64::NAN, 2.0, 2.0, 4.0]));
 }
@@ -143,10 +143,10 @@ fn a_batch_gives_what_four_single_factorisations_give() {
             let a: Vec<f64> = (0..LANES * m.vals.len()).map(|i| value(i / LANES, i % LANES)).collect();
             let b: Vec<f64> = (0..LANES * n).map(|i| 1.0 + (i % 11) as f64).collect();
             let mut x = b.clone();
-            let mut batch = Batch::new(&p);
+            let mut batch = BatchedLuFactors::new(&p);
             assert_eq!(batch.factor(&p, &a), [true; 4]);
             batch.solve(&p, &mut x);
-            let mut single = Factors::new(&p);
+            let mut single = LuFactors::new(&p);
             for k in 0..LANES {
                 let lane = |all: &[f64]| -> Vec<f64> { all.iter().skip(k).step_by(LANES).copied().collect() };
                 let mut y = lane(&b);
@@ -161,7 +161,7 @@ fn a_batch_gives_what_four_single_factorisations_give() {
 #[test]
 fn a_batch_says_which_matrix_is_singular() {
     let p = plan(1, &[0, 1], &[0], &[0]);
-    let mut f = Batch::new(&p);
+    let mut f = BatchedLuFactors::new(&p);
     assert_eq!(f.factor(&p, &[1.0, 0.0, 2.0, 3.0]), [true, false, true, true]);
 }
 
@@ -263,7 +263,7 @@ fn nested_dissection_needs_clearly_fewer_operations_than_minimum_degree_on_a_lar
 /// Factors `re + i im` twice, as the second time meets the numbers of the first, and solves.
 fn complex_solve(n: usize, m: &Made, im: &[f64], x: &mut [f64], x_im: &mut [f64]) {
     let p = plan(n, &m.starts, &m.rows, &minimum_degree(n, &m.starts, &m.rows));
-    let mut f = Complex::new(&p);
+    let mut f = ComplexLuFactors::new(&p);
     assert!(f.factor(&p, &m.vals, im));
     assert!(f.factor(&p, &m.vals, im));
     f.solve(&p, x, x_im);
@@ -286,7 +286,7 @@ fn complex_residual(n: usize, m: &Made) -> f64 {
     let mut worst = b.iter().chain(&b_im).fold(0.0, |worst: f64, e| worst.max(e.abs()));
     // The transpose: row `j` of it is column `j` of the matrix.
     let p = plan(n, &m.starts, &m.rows, &minimum_degree(n, &m.starts, &m.rows));
-    let mut f = Complex::new(&p);
+    let mut f = ComplexLuFactors::new(&p);
     assert!(f.factor(&p, &m.vals, &im));
     let (mut x, mut x_im) = (right.clone(), right_im.clone());
     f.solve_transposed(&p, &mut x, &mut x_im);
@@ -324,7 +324,7 @@ fn complex_factors_of_a_real_matrix_give_the_solution_of_real_factors() {
             let p = plan(n, &m.starts, &m.rows, &natural(n));
             let mut x: Vec<f64> = (0..n).map(|i| 1.0 + (i % 11) as f64).collect();
             let mut y = x.clone();
-            let mut real = Factors::new(&p);
+            let mut real = LuFactors::new(&p);
             assert!(real.factor(&p, &m.vals));
             real.solve(&p, &mut y);
             // The imaginary part of the right side is twice the real part.
@@ -341,7 +341,7 @@ fn complex_factors_of_a_real_matrix_give_the_solution_of_real_factors() {
 #[test]
 fn a_singular_complex_matrix_is_refused_an_imaginary_pivot_is_not() {
     let p = plan(2, &[0, 2, 4], &[0, 1, 0, 1], &[0, 1]);
-    let mut f = Complex::new(&p);
+    let mut f = ComplexLuFactors::new(&p);
     // The second row is i times the first.
     assert!(!f.factor(&p, &[1.0, 0.0, 2.0, 0.0], &[0.0, 1.0, 0.0, 2.0]));
     assert!(!f.factor(&p, &[1.0, 0.0, 0.0, 1.0], &[f64::NAN, 0.0, 0.0, 0.0]));
@@ -406,7 +406,7 @@ fn a_library_for_the_large_blocks_gives_the_same_solution() {
         for per in [2, 5, 200] {
             let m = random(n, per, 3.0, 3 * n + per);
             let p = plan(n, &m.starts, &m.rows, &natural(n));
-            let (mut own, mut other) = (Factors::new(&p), Factors::new(&p));
+            let (mut own, mut other) = (LuFactors::new(&p), LuFactors::new(&p));
             assert!(own.factor(&p, &m.vals) && other.factor_with(&p, &m.vals, Some(&library)));
             let mut a: Vec<f64> = (0..n).map(|i| 1.0 + i as f64).collect();
             let mut b = a.clone();
@@ -430,7 +430,7 @@ fn a_full_matrix_goes_the_short_way() {
         let p = plan(n, &starts, &rows, &best_order(n, &starts, &rows));
         let exact: Vec<f64> = (0..n).map(|i| 1.0 + i as f64 / n as f64).collect();
         let b: Vec<f64> = (0..n).map(|i| (0..n).map(|j| vals[j * n + i] * exact[j]).sum()).collect();
-        let mut f = Factors::new(&p);
+        let mut f = LuFactors::new(&p);
         for library in [None, Some(&library)] {
             assert!(f.factor_with(&p, &vals, library));
             let mut x = b.clone();

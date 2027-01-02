@@ -4,9 +4,9 @@
 //! product is two real ones with twice as many inner terms, and the real kernel can do both:
 //! `re C -= [re A, -im A] [re B; im B]` and `im C -= [im A, re A] [re B; im B]`.
 
-use crate::factor::{Factors, PANEL, WIDE_PANEL, dot};
+use crate::factor::{LuFactors, PANEL, WIDE_PANEL, dot};
 use crate::kernels::{BROAD, DEPTH, TALL, pack_a, pack_b, sub_packed, sub_small};
-use crate::plan::Plan;
+use crate::plan::SymbolicLu;
 use crate::simd::F64x4;
 
 /// Half as many columns as a real product may have, since each counts twice.
@@ -15,19 +15,19 @@ const HALF_DEPTH: usize = DEPTH / 2;
 /// The real and imaginary parts of L, U and one over the pivots. The swaps are in `re`.
 /// `re.pb` holds a packed B, `re.pa` and `im.pa` the two packed forms of A.
 #[derive(Clone)]
-pub struct Complex {
-    pub(crate) re: Factors,
-    pub(crate) im: Factors,
+pub struct ComplexLuFactors {
+    pub(crate) re: LuFactors,
+    pub(crate) im: LuFactors,
 }
 
-impl Complex {
-    pub fn new(p: &Plan) -> Complex {
-        Complex { re: Factors::new(p), im: Factors::new(p) }
+impl ComplexLuFactors {
+    pub fn new(p: &SymbolicLu) -> ComplexLuFactors {
+        ComplexLuFactors { re: LuFactors::new(p), im: LuFactors::new(p) }
     }
 
     /// Factors the matrix `re + i im`, whose entries are in the order of the pattern given to `plan`. As with
-    /// `Factors`, rows are only swapped inside a block. False if a pivot is zero or not finite.
-    pub fn factor(&mut self, p: &Plan, re: &[f64], im: &[f64]) -> bool {
+    /// `LuFactors`, rows are only swapped inside a block. False if a pivot is zero or not finite.
+    pub fn factor(&mut self, p: &SymbolicLu, re: &[f64], im: &[f64]) -> bool {
         assert!(re.len() == p.entries && im.len() == p.entries);
         // Collect the numbers of each block, then eliminate its columns.
         (0..p.blocks).all(|b| {
@@ -38,11 +38,11 @@ impl Complex {
     }
 
     /// Eliminates the columns of block `b`, on the two levels of the real `eliminate`.
-    fn eliminate(&mut self, p: &Plan, b: usize) -> bool {
+    fn eliminate(&mut self, p: &SymbolicLu, b: usize) -> bool {
         let (col, w, below) = p.block(b);
         let r = below.len();
         let step = w + r;
-        let Complex { re, im } = self;
+        let ComplexLuFactors { re, im } = self;
         let (u_mine, l_mine) = (p.u_at[b]..p.u_at[b + 1], p.l_at[b]..p.l_at[b + 1]);
         let (u, u_im) = (&mut re.u[u_mine.clone()], &mut im.u[u_mine]);
         let (l, l_im) = (&mut re.l[l_mine.clone()], &mut im.l[l_mine]);
@@ -125,10 +125,10 @@ impl Complex {
     }
 
     /// Puts the solution of `A x = b` in the place of `b = re + i im`.
-    pub fn solve(&mut self, p: &Plan, re: &mut [f64], im: &mut [f64]) {
+    pub fn solve(&mut self, p: &SymbolicLu, re: &mut [f64], im: &mut [f64]) {
         assert!(re.len() == p.n && im.len() == p.n);
-        let Factors { u, l, swap, inv, x, y, .. } = &mut self.re;
-        let Factors { u: u_im, l: l_im, inv: inv_im, x: x_im, y: y_im, .. } = &mut self.im;
+        let LuFactors { u, l, swap, inv, x, y, .. } = &mut self.re;
+        let LuFactors { u: u_im, l: l_im, inv: inv_im, x: x_im, y: y_im, .. } = &mut self.im;
         // Put `b` in the order of elimination.
         for (k, &i) in p.perm.iter().enumerate() {
             x[k] = re[i];

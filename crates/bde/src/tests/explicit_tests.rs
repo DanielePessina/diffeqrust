@@ -11,7 +11,7 @@ fn back_over_a_problem_that_is_a_little_stiff() {
     let start = Straight { p: [4.0, 5.0, 3.0, 2.0], given: false };
     let mut exact = [3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
     let o = tolerance(1e-8);
-    let r = integrate(Method::Rodas5P, &mut { start }, &mut exact, 0.0, 5.0, o, &mut Stiff::new(&start), &mut Saves::none());
+    let r = integrate(Method::Rodas5P, &mut { start }, &mut exact, 0.0, 5.0, o, &mut SolverCache::new(&start), &mut SavedStates::none());
     assert_eq!(r.status, Status::Success);
     for method in EXPLICIT {
         for tol in [3e-4, 1e-4, 6e-5, 3e-5, 1.8e-5, 1e-5, 1e-6] {
@@ -28,8 +28,8 @@ fn back_over_a_problem_that_is_a_little_stiff() {
 
 #[test]
 fn the_largest_eigenvalue_also_of_a_turning_motion_and_when_another_direction_takes_over() {
-    let full = Pattern::full(2);
-    let mut q = Fastest { v: vec![0.0; 2], next: vec![0.0; 2], rate: 0.0 };
+    let full = SparsityPattern::full(2);
+    let mut q = SpectralRadiusEstimator { v: vec![0.0; 2], next: vec![0.0; 2], rate: 0.0 };
     q.follow(&full, &[-5.0, 0.0, 3.0, -900.0], 16);
     assert!((q.rate / 900.0 - 1.0).abs() < 0.1);
     // The other state is the fastest now.
@@ -52,9 +52,9 @@ fn events_cost_no_steps_and_saved_states_only_few() {
         let counts = [(-1.0, 0), (9.0, 0), (-1.0, 200)].map(|(limit, saved)| {
             let times: Vec<f64> = (1..=saved).map(|i| 0.05 * i as f64).collect();
             let mut p = Prey { limit };
-            let mut w = Stiff::new(&p);
+            let mut cache = SolverCache::new(&p);
             let o = tolerance(1e-6);
-            let r = integrate(method, &mut p, &mut [1.0, 1.0], 0.0, 10.0, o, &mut w, &mut Saves::at(&times));
+            let r = integrate(method, &mut p, &mut [1.0, 1.0], 0.0, 10.0, o, &mut cache, &mut SavedStates::at(&times));
             assert_eq!(r.status, Status::Success);
             r.accepted + r.rejected
         });
@@ -67,18 +67,18 @@ struct Prey {
     limit: f64,
 }
 
-impl Problem for Prey {
-    fn size(&self) -> usize {
+impl OdeProblem for Prey {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = 1.5 * y[0] - y[0] * y[1];
         out[1] = y[0] * y[1] - 3.0 * y[1];
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         if self.limit < 0.0 { 0 } else { 1 }
     }
-    fn event(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0] - 100.0 * self.limit;
     }
 }

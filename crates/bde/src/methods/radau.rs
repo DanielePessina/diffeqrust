@@ -8,16 +8,16 @@
 //! The three equations for `z` are coupled, a system of size `3 n`. But `1/A = T D (1/T)`, where `D` has a
 //! real number and a 2 by 2 block. So `z = T w` leaves one real and one complex system of size `n`.
 
-use crate::derivatives::radau_sens::Trio;
-use crate::linear::systems::Linear;
+use crate::derivatives::radau_sens::RadauSensitivities;
+use crate::linear::systems::LinearSystem;
 use crate::methods::bdf::{allow_state, rms};
-use crate::methods::rosenbrock::Stiff;
-use crate::options::{Atol, Options, Report, Status, valid, why_failed};
-use crate::problem::Problem;
+use crate::methods::rosenbrock::SolverCache;
+use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
+use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
 use crate::stepping::size::{LastStep, initial_step, least_step, next_goal};
 use crate::stepping::start::{first_size, ready};
-use crate::stepping::track::{BETWEEN, LOOK, Saves, Step};
+use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
 use std::mem::take;
 
@@ -60,7 +60,7 @@ const SAFE: f64 = 0.9;
 
 /// The three stages of a step, one state after another.
 #[derive(Clone)]
-pub(crate) struct Stages {
+pub(crate) struct RadauStages {
     pub(crate) z: Vec<f64>,
     pub(crate) w: Vec<f64>,
     pub(crate) f: Vec<f64>,
@@ -68,7 +68,7 @@ pub(crate) struct Stages {
     pub(crate) re: Vec<f64>,
     pub(crate) im: Vec<f64>,
     /// One over the error allowed in each state.
-    pub(crate) per: Vec<f64>,
+    pub(crate) error_weights: Vec<f64>,
     pub(crate) evals: usize,
     /// Of the last use of Newton's method: its rounds, by what each multiplied the error, and by what to
     /// multiply the step size if it failed.
@@ -129,15 +129,27 @@ fn sum_of<const N: usize>(a: &[f64], b: &[f64], out: &mut [f64]) {
 }
 
 /// Factors the two matrices for steps of size `h`.
-pub(crate) fn factor_both(l: &mut Linear, h: f64) -> bool {
+pub(crate) fn factor_both(l: &mut LinearSystem, h: f64) -> bool {
     l.factor_pair(RADAU_D[4] / h, RADAU_D[7] / h) && l.factor(RADAU_D[0] / h)
 }
 
-impl Stages {
-    pub(crate) fn new(n: usize) -> Stages {
+impl RadauStages {
+    pub(crate) fn new(n: usize) -> RadauStages {
         let z = vec![0.0; n];
         let z3 = vec![0.0; 3 * n];
-        Stages { z: z3.clone(), w: z3.clone(), f: z3, re: z.clone(), im: z.clone(), per: z, evals: 0, rounds: 0, rate: 0.0, shrink: 1.0, rest: 1.0 }
+        RadauStages {
+            z: z3.clone(),
+            w: z3.clone(),
+            f: z3,
+            re: z.clone(),
+            im: z.clone(),
+            error_weights: z,
+            evals: 0,
+            rounds: 0,
+            rate: 0.0,
+            shrink: 1.0,
+            rest: 1.0,
+        }
     }
 
     /// Starts Newton's method from the polynomial of the step before, whose stages are `old`, for a step of
@@ -161,7 +173,7 @@ impl Stages {
     }
 
     /// Right side `i` of the systems: `sum_j (1/T)_ij f_j - M sum_j D_ij w_j / h`. `r` and `mr` are room to work in.
-    fn side(&self, i: usize, h: f64, l: &Linear, zero: &[f64], r: &mut [f64], mr: &mut [f64], out: &mut [f64]) {
+    fn side(&self, i: usize, h: f64, l: &LinearSystem, zero: &[f64], r: &mut [f64], mr: &mut [f64], out: &mut [f64]) {
         // The part with M and `w`, then the part with f.
         sum_up(r, zero, &self.w, &[-RADAU_D[3 * i] / h, -RADAU_D[3 * i + 1] / h, -RADAU_D[3 * i + 2] / h]);
         l.mass_times(r, mr);
@@ -170,7 +182,7 @@ impl Stages {
 
     /// Newton's method for the stages, from the guess in `z` and `w`, with factors that are ready. It stops when
     /// the error left is about `small`, and gives up as soon as `ROUNDS` rounds will not be enough.
-    pub(crate) fn newton<P: Problem>(&mut self, w: &mut Stiff, p: &mut P, t: f64, h: f64, y: &[f64], small: f64) -> bool {
+    pub(crate) fn newton<P: OdeProblem>(&mut self, cache: &mut SolverCache, p: &mut P, t: f64, h: f64, y: &[f64], small: f64) -> bool {
         let n = y.len();
         self.shrink = 0.5;
         self.rate = 0.0;
@@ -181,20 +193,20 @@ impl Stages {
             self.rounds = round;
             // f at the three stages.
             for (i, (z, f)) in self.z.chunks_exact(n).zip(self.f.chunks_exact_mut(n)).enumerate() {
-                for_size!(n, sum_of::<>(y, z, &mut w.y1));
-                p.rhs(t + RADAU_AT[i] * h, &w.y1[..n], f);
+                for_size!(n, sum_of::<>(y, z, &mut cache.y_new));
+                p.rhs(t + RADAU_AT[i] * h, &cache.y_new[..n], f);
             }
             self.evals += 3;
             // The right sides of the real system and of the complex one.
-            self.side(0, h, &w.linear, &w.zero[..n], &mut w.r, &mut w.ft, &mut w.b);
-            self.side(1, h, &w.linear, &w.zero[..n], &mut w.r, &mut w.ft, &mut w.f);
-            copy(&mut self.re, &w.f);
-            self.side(2, h, &w.linear, &w.zero[..n], &mut w.r, &mut w.ft, &mut w.f);
-            copy(&mut self.im, &w.f);
+            self.side(0, h, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, &mut cache.linear_rhs);
+            self.side(1, h, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, &mut cache.f);
+            copy(&mut self.re, &cache.f);
+            self.side(2, h, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, &mut cache.f);
+            copy(&mut self.im, &cache.f);
             // Solve both for the corrections, and measure them.
-            w.linear.solve(&mut w.b);
-            w.linear.solve_pair(&mut self.re, &mut self.im);
-            let (a, b, c) = (rms(&w.b, &self.per), rms(&self.re, &self.per), rms(&self.im, &self.per));
+            cache.linear.solve(&mut cache.linear_rhs);
+            cache.linear.solve_pair(&mut self.re, &mut self.im);
+            let (a, b, c) = (rms(&cache.linear_rhs, &self.error_weights), rms(&self.re, &self.error_weights), rms(&self.im, &self.error_weights));
             let size = ((a * a + b * b + c * c) / 3.0).sqrt();
             if !size.is_finite() {
                 return false;
@@ -218,13 +230,13 @@ impl Stages {
             }
             previous = size;
             // Apply the corrections to `w`, and compute the stages `z` from it.
-            for (w, by) in self.w.chunks_exact_mut(n).zip([&w.b, &self.re, &self.im]) {
+            for (w, by) in self.w.chunks_exact_mut(n).zip([&cache.linear_rhs, &self.re, &self.im]) {
                 for (w, by) in w.iter_mut().zip(by) {
                     *w += by;
                 }
             }
             for (i, z) in self.z.chunks_exact_mut(n).enumerate() {
-                sum_up(z, &w.zero[..n], &self.w, &RADAU_T[3 * i..3 * i + 3]);
+                sum_up(z, &cache.zero[..n], &self.w, &RADAU_T[3 * i..3 * i + 3]);
             }
             // Small enough: done.
             if self.rest * size <= small {
@@ -236,35 +248,35 @@ impl Stages {
 
     /// The estimated error of a step, where 1 is allowed. `f0 = f(t, y)`. With `again`, the estimate is filtered
     /// twice, which costs an evaluation, but does not refuse a good step in a fast transient.
-    fn error<P: Problem>(&mut self, w: &mut Stiff, p: &mut P, t: f64, h: f64, y: &[f64], f0: &[f64], again: bool) -> f64 {
+    fn error<P: OdeProblem>(&mut self, cache: &mut SolverCache, p: &mut P, t: f64, h: f64, y: &[f64], f0: &[f64], again: bool) -> f64 {
         let n = y.len();
         // The difference to the formula of order 3, filtered with the factors.
-        sum_up(&mut w.r, &w.zero[..n], &self.z, &RADAU_E.map(|e| e / h));
-        w.linear.mass_times(&w.r, &mut w.ft);
+        sum_up(&mut cache.residual, &cache.zero[..n], &self.z, &RADAU_E.map(|e| e / h));
+        cache.linear.mass_times(&cache.residual, &mut cache.time_derivative);
         for i in 0..n {
-            w.b[i] = f0[i] + w.ft[i];
+            cache.linear_rhs[i] = f0[i] + cache.time_derivative[i];
         }
-        w.linear.solve(&mut w.b);
-        let err = rms(&w.b, &self.per);
+        cache.linear.solve(&mut cache.linear_rhs);
+        let err = rms(&cache.linear_rhs, &self.error_weights);
         if err < 1.0 || !again {
             return err;
         }
         // Too large: filter once more, with f at the state changed by the estimate.
         for i in 0..n {
-            w.y1[i] = y[i] + w.b[i];
+            cache.y_new[i] = y[i] + cache.linear_rhs[i];
         }
-        p.rhs(t, &w.y1[..n], &mut w.f);
+        p.rhs(t, &cache.y_new[..n], &mut cache.f);
         self.evals += 1;
         for i in 0..n {
-            w.b[i] = w.f[i] + w.ft[i];
+            cache.linear_rhs[i] = cache.f[i] + cache.time_derivative[i];
         }
-        w.linear.solve(&mut w.b);
-        rms(&w.b, &self.per)
+        cache.linear.solve(&mut cache.linear_rhs);
+        rms(&cache.linear_rhs, &self.error_weights)
     }
 }
 
 /// Puts `by` times the absolute tolerance of each state in `scaled`.
-fn scale_atol(o: Options<'_>, by: f64, scaled: &mut [f64]) {
+fn scale_atol(o: SolverOptions<'_>, by: f64, scaled: &mut [f64]) {
     for (i, scaled) in scaled.iter_mut().enumerate() {
         *scaled = by * o.floor(i);
     }
@@ -272,69 +284,77 @@ fn scale_atol(o: Options<'_>, by: f64, scaled: &mut [f64]) {
 
 /// Integrates `y` in place from `t0` to `t1`, in either direction. If `y` has columns for sensitivities behind the state, they are
 /// solved too; see `radau_sens.rs`.
-pub fn radau<P: Problem>(p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
-    radau_with(None, p, y, t0, t1, o, w, save)
+pub fn radau<P: OdeProblem>(
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
+    radau_with(None, p, y, t0, t1, o, cache, save)
 }
 
 /// The tests set `newton` themselves, to see the error of the method alone: the part of the tolerance that Newton's method may leave.
-pub(crate) fn radau_with<P: Problem>(
+pub(crate) fn radau_with<P: OdeProblem>(
     newton: Option<f64>,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
     if o.atol == Atol::Auto {
-        radau_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, w, save)
+        radau_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, cache, save)
     } else {
-        radau_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, w, save)
+        radau_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, cache, save)
     }
 }
 
-fn radau_steps<P: Problem, A: StepAtol>(
+fn radau_steps<P: OdeProblem, A: StepAtol>(
     newton: Option<f64>,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
     t1: f64,
-    o: Options<'_>,
-    w: &mut Stiff,
-    save: &mut Saves,
-) -> Report {
-    let n = w.linear.n;
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
+    let n = cache.linear.n;
     let all = y.len();
     // Refuse bad input.
     if !valid(o, n, y, t0, t1) {
-        return Report::new(Status::BadInput, t0);
+        return SolveReport::new(Status::BadInput, t0);
     }
-    let mut r = Report::new(Status::Success, t0);
+    let mut r = SolveReport::new(Status::Success, t0);
     // Room for the state, and for the stages of the last good step.
-    w.fit(all, 3 * n);
+    cache.fit(all, 3 * n);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
     let wanted = tape || all > n;
-    let (mut sens, mut track) = match ready(p, w, save, y, t0, t1, o, 1.0) {
+    let (mut sens, mut track) = match ready(p, cache, save, y, t0, t1, o, 1.0) {
         Ok(both) => both,
-        Err(status) => return Report::new(status, t0),
+        Err(status) => return SolveReport::new(status, t0),
     };
-    let mut x = Trio::new(&w.linear, &sens);
+    let mut x = RadauSensitivities::new(&cache.linear, &sens);
     if tape {
         save.tape.for_radau();
     }
     // Nothing to solve: only save.
     if t0 == t1 {
-        save.tape.start(p, &mut w.linear, t0, y, false);
+        save.tape.start(p, &mut cache.linear, t0, y, false);
         track.restart(p, save, t0, y, o);
         return r;
     }
     // Direction of time, largest step, the counters before this solve, and memory.
     let dir = track.dir;
     let h_max = o.longest(t1 - t0);
-    let before = (w.linear.evals, w.linear.jacobians, w.linear.factorisations);
-    let mut s = Stages::new(n);
+    let before = (cache.linear.evals, cache.linear.jacobians, cache.linear.factorisations);
+    let mut s = RadauStages::new(n);
     let mut f0 = vec![0.0; n];
 
     // The estimate is of order 3 and the result of order 5, so the estimate is far too large when steps are
@@ -374,17 +394,17 @@ fn radau_steps<P: Problem, A: StepAtol>(
             step_atol.start(&y[..n], asked.rtol);
         }
         let o = step_atol.options(asked);
-        let inner = Options { rtol, atol: (&inner_atol).into(), ..o };
+        let inner = SolverOptions { rtol, atol: (&inner_atol).into(), ..o };
         // Go to the next stop, such as a dose, or to the end.
         let (goal, left) = next_goal(p, t, t1, dir);
         // With a mass matrix: first move `y` onto the constraints.
-        if restart && !w.linear.mass.is_empty() {
-            if !track.settle(w, p, t, dir * left, &mut y[..n], o) {
+        if restart && !cache.linear.mass_matrix.is_empty() {
+            if !track.settle(cache, p, t, dir * left, &mut y[..n], o) {
                 r.status = Status::Inconsistent;
                 break;
             }
-            scale_atol(step_atol.options_for_first_size(asked), by, &mut w.r[..n]);
-            h = first_size(&w.ft, &y[..n], t, left, Options { rtol, atol: (&w.r[..n]).into(), ..o });
+            scale_atol(step_atol.options_for_first_size(asked), by, &mut cache.residual[..n]);
+            h = first_size(&cache.time_derivative, &y[..n], t, left, SolverOptions { rtol, atol: (&cache.residual[..n]).into(), ..o });
         }
         if wanted && track.spoiled(&mut save.tape, t) {
             r.status = Status::NoDerivative;
@@ -399,20 +419,20 @@ fn radau_steps<P: Problem, A: StepAtol>(
                 r.status = Status::NonFinite;
                 break;
             }
-            for_size!(n, allow_state::<>(&y[..n], inner, &mut s.per));
-            sens.allowed(&y[n..], inner, &mut x.per);
+            for_size!(n, allow_state::<>(&y[..n], inner, &mut s.error_weights));
+            sens.allowed(&y[n..], inner, &mut x.error_weights);
         }
         // Start afresh: at the beginning, and after an event or a stop.
         if restart {
             restart = false;
             // The derivatives of the states without a rate. Only for them the tape needs the slopes here.
-            let slopes = w.linear.singular;
-            if let Some(status) = sens.begin(p, &mut w.linear, &mut save.tape, slopes, t, y) {
+            let slopes = cache.linear.is_dae;
+            if let Some(status) = sens.begin(p, &mut cache.linear, &mut save.tape, slopes, t, y) {
                 r.status = status;
                 break;
             }
-            if sens.m > 0 {
-                x.begin(&w.linear, &sens);
+            if sens.n_params > 0 {
+                x.begin(&cache.linear, &sens);
             }
             // Save this state, if its time was asked for. After a stop at the very start, such as a first dose, start again from there.
             if track.begin(p, save, t0, t, y, o) {
@@ -426,11 +446,11 @@ fn radau_steps<P: Problem, A: StepAtol>(
             // Choose the first step size.
             if o.h0 > 0.0 {
                 h = o.h0;
-            } else if w.linear.mass.is_empty() {
-                copy(&mut w.k[..n], &f0);
-                scale_atol(step_atol.options_for_first_size(asked), by, &mut w.r[..n]);
-                let first = Options { rtol, atol: (&w.r[..n]).into(), ..o };
-                h = initial_step(&mut |tt, yy, out| p.rhs(tt, yy, out), t, dir, left, 3, &y[..n], &mut w.k, &mut w.y1[..n], first);
+            } else if cache.linear.mass_matrix.is_empty() {
+                copy(&mut cache.k[..n], &f0);
+                scale_atol(step_atol.options_for_first_size(asked), by, &mut cache.residual[..n]);
+                let first = SolverOptions { rtol, atol: (&cache.residual[..n]).into(), ..o };
+                h = initial_step(&mut |tt, yy, out| p.rhs(tt, yy, out), t, dir, left, 3, &y[..n], &mut cache.k, &mut cache.y_new[..n], first);
                 r.evals += 1;
             }
             h = h.min(h_max);
@@ -448,21 +468,21 @@ fn radau_steps<P: Problem, A: StepAtol>(
         let signed = dir * h;
         // A new Jacobian (df/dy), if the old one was not kept.
         if !have_j {
-            w.linear.differentiate(p, t, &y[..n], &f0, o);
+            cache.linear.differentiate(p, t, &y[..n], &f0, o);
             fresh = true;
             h_of = 0.0;
         }
         // New factors, if the step size or the Jacobian changed.
         let mut good = true;
         if (h - h_of).abs() > 1e-9 * h {
-            good = factor_both(&mut w.linear, signed);
+            good = factor_both(&mut cache.linear, signed);
             h_of = if good { h } else { 0.0 };
         }
         // Newton's method for the three stages.
         let mut converged = false;
         if good {
-            s.guess(&w.zero[..n], &w.k[..if last_step.h > 0.0 { 3 * n } else { 0 }], h / last_step.h);
-            converged = s.newton(w, p, t, signed, &y[..n], small);
+            s.guess(&cache.zero[..n], &cache.k[..if last_step.h > 0.0 { 3 * n } else { 0 }], h / last_step.h);
+            converged = s.newton(cache, p, t, signed, &y[..n], small);
             if !converged && !fresh {
                 // The Jacobian may be too old: try the same step with a new one.
                 have_j = false;
@@ -471,27 +491,27 @@ fn radau_steps<P: Problem, A: StepAtol>(
         }
         // The error of the step.
         let first = rejected || last_step.h == 0.0;
-        let mut err = if converged { larger(1e-10, s.error(w, p, t, signed, &y[..n], &f0, first)) } else { f64::INFINITY };
+        let mut err = if converged { larger(1e-10, s.error(cache, p, t, signed, &y[..n], &f0, first)) } else { f64::INFINITY };
         let t_new = if last { goal } else { t + signed };
         if err <= 1.0 {
             // The third stage is the new state.
             for i in 0..n {
-                w.y1[i] = y[i] + s.z[2 * n + i];
+                cache.y_new[i] = y[i] + s.z[2 * n + i];
             }
             // Where a state inside the step is needed, that has to be good enough too.
-            let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
+            let now = Step { t0: t, t1: t_new, y_new: &cache.y_new, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
             let some = |at: f64, which: &[usize], out: &mut [f64]| sum_up_some(which, out, &y[..n], &s.z, &weights(at));
             if track.inside(p, save, &now, &some) {
-                sum_up(&mut w.r, &w.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
-                track.defect(p, &w.linear, &now, signed, &w.r);
+                sum_up(&mut cache.residual, &cache.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
+                track.defect(p, &cache.linear, &now, signed, &cache.residual);
                 r.evals += 1;
-                w.linear.solve(&mut track.d);
-                err = larger(err, BETWEEN * RADAU_D[0].abs() * scaled_norm(&track.d, &y[..n], &w.y1[..n], o));
+                cache.linear.solve(&mut track.d);
+                err = larger(err, BETWEEN * RADAU_D[0].abs() * scaled_norm(&track.d, &y[..n], &cache.y_new[..n], o));
             }
         }
         // Now the columns, whose error counts too.
-        if err <= 1.0 && sens.m > 0 {
-            let Some(more) = x.step(&sens, w, p, t, signed, y, &s.z, h / last_step.h, first) else {
+        if err <= 1.0 && sens.n_params > 0 {
+            let Some(more) = x.step(&sens, cache, p, t, signed, y, &s.z, h / last_step.h, first) else {
                 r.status = Status::NoSensitivities;
                 break;
             };
@@ -523,17 +543,17 @@ fn radau_steps<P: Problem, A: StepAtol>(
         }
 
         // The step is good. Note it, with the Jacobians of its stages.
-        if tape && !save.tape.radau_step(p, w, t, t_new, signed, y, &s.z) {
+        if tape && !save.tape.radau_step(p, cache, t, t_new, signed, y, &s.z) {
             r.status = Status::NoSensitivities;
             break;
         }
         // Save states, and find the first event in the step, if there is one.
         r.accepted += 1;
-        let now = Step { t0: t, t1: t_new, y1: &w.y1, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
+        let now = Step { t0: t, t1: t_new, y_new: &cache.y_new, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
         let (after, here) = track.go_on(p, save, &now);
-        copy(y, track.state(&w.y1));
+        copy(y, track.state(&cache.y_new));
         x.next();
-        copy(&mut w.k[..3 * n], &s.z);
+        copy(&mut cache.k[..3 * n], &s.z);
         t = here;
         have_f = false;
         fresh = false;
@@ -541,7 +561,7 @@ fn radau_steps<P: Problem, A: StepAtol>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
-        step_atol.update(&y[..n], asked.rtol, &mut track.speeds.atol);
+        step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         if A::LEARNS {
             scale_atol(step_atol.options(asked), by, &mut inner_atol);
         }
@@ -559,10 +579,10 @@ fn radau_steps<P: Problem, A: StepAtol>(
         }
         h = (h * grow).min(h_max);
     }
-    r.status = sens.end(p, w, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
+    r.status = sens.end(p, cache, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
     // Count the work of this solve.
-    r.evals += s.evals + w.linear.evals - before.0;
-    r.jacobians = w.linear.jacobians - before.1;
-    r.factorisations = w.linear.factorisations - before.2;
+    r.evals += s.evals + cache.linear.evals - before.0;
+    r.jacobians = cache.linear.jacobians - before.1;
+    r.factorisations = cache.linear.factorisations - before.2;
     r
 }

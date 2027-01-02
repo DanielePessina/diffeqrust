@@ -1,6 +1,6 @@
 //! Loops over whole states.
 
-use crate::options::Options;
+use crate::options::SolverOptions;
 use lu::F64x4;
 
 /// `f::<M, N>(...)`, where `N` is the number of states, if there are few: a loop over five states takes longer to start than to run, and with
@@ -131,7 +131,7 @@ pub(crate) fn larger(a: f64, b: f64) -> f64 {
 }
 
 /// RMS of `x`, each component divided by the error allowed there: `atol + rtol max(|a|, |b|)`.
-pub(crate) fn scaled_norm(x: &[f64], a: &[f64], b: &[f64], o: Options<'_>) -> f64 {
+pub(crate) fn scaled_norm(x: &[f64], a: &[f64], b: &[f64], o: SolverOptions<'_>) -> f64 {
     let n = x.len();
     let (a, b) = (&a[..n], &b[..n]);
     let rtol = F64x4::splat(o.rtol);

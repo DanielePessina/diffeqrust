@@ -1,8 +1,8 @@
 //! Which events of a step are the first, against a plain search, which pins down every event of the step. Both must agree to the last bit.
 
 use super::*;
-use crate::derivatives::sens::Speeds;
-use crate::options::Options;
+use crate::derivatives::sens::StateDerivative;
+use crate::options::SolverOptions;
 use std::f64::consts::PI;
 
 /// Event functions of the time alone.
@@ -11,17 +11,17 @@ struct Clocks {
     way: Crossing,
     calls: usize,
 }
-impl Problem for Clocks {
-    fn size(&self) -> usize {
+impl OdeProblem for Clocks {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, _: &[f64], out: &mut [f64]) {
         out[0] = 1.0;
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         self.functions.len()
     }
-    fn event(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
         self.calls += 1;
         for (out, f) in out.iter_mut().zip(&self.functions) {
             *out = f(t);
@@ -42,25 +42,25 @@ struct First {
 /// With `plain`, every event is pinned down.
 fn first(functions: Vec<Box<dyn Fn(f64) -> f64>>, way: Crossing, t0: f64, t1: f64, plain: bool) -> First {
     let mut p = Clocks { functions, way, calls: 0 };
-    let step = Step { t0, t1, y1: &[], inside: |_: f64, _: &mut [f64]| {} };
-    let mut s = Track::new(&mut p, t0, &[0.0], Speeds::new(false, 1, t1 - t0, Options::default()));
+    let step = Step { t0, t1, y_new: &[], inside: |_: f64, _: &mut [f64]| {} };
+    let mut s = EventTracker::new(&mut p, t0, &[0.0], StateDerivative::new(false, 1, t1 - t0, SolverOptions::default()));
     for (i, f) in p.functions.iter().enumerate() {
         s.found[i] = bracket(|x| f(t0 + x * (t1 - t0)), way);
     }
     p.calls = 0;
     let end = if plain { pin_all(&mut s, &mut p, &step) } else { s.first_events(&mut p, &step) };
-    let events = (0..p.events()).filter(|&i| s.found[i].a <= end).map(|i| (i, s.found[i].b)).collect();
+    let events = (0..p.n_events()).filter(|&i| s.found[i].a <= end).map(|i| (i, s.found[i].b)).collect();
     First { end, events, calls: p.calls }
 }
 
 /// The first two points of a step between which `g` crosses zero.
-fn bracket(g: impl Fn(f64) -> f64, way: Crossing) -> Bracket {
+fn bracket(g: impl Fn(f64) -> f64, way: Crossing) -> EventBracket {
     let point = |j: usize| j as f64 / PARTS as f64;
-    let between = |j: usize| Bracket { a: point(j), b: point(j + 1), ga: g(point(j)), gb: g(point(j + 1)) };
+    let between = |j: usize| EventBracket { a: point(j), b: point(j + 1), ga: g(point(j)), gb: g(point(j + 1)) };
     (0..PARTS).map(between).find(|f| counts(way, f.ga, f.gb)).unwrap_or(NONE)
 }
 
-fn pin_all(s: &mut Track, p: &mut Clocks, step: &Step<'_, impl Inside>) -> f64 {
+fn pin_all(s: &mut EventTracker, p: &mut Clocks, step: &Step<'_, impl Inside>) -> f64 {
     let small = 4.0 * f64::EPSILON * (step.t0.abs().max(step.t1.abs()) / step.length()).max(1.0);
     for i in (0..s.found.len()).filter(|&i| s.found[i].a <= 1.0).collect::<Vec<_>>() {
         s.found[i] = s.pin(p, i, s.found[i], small, step);
@@ -127,7 +127,7 @@ fn of_many_events_in_a_step_few_are_pinned_down() {
 fn an_event_that_looks_later_can_be_the_first() {
     // Straight lines between 0 and 0.25 are zero close to 0 for the first function, and close to 0.25 for the second.
     let make = || vec![through(0.2, 3, true), through(0.1, 4, true)];
-    let guesses: Vec<f64> = make().iter().map(|f| Bracket { a: 0.0, b: 0.25, ga: f(0.0), gb: f(0.25) }.guess()).collect();
+    let guesses: Vec<f64> = make().iter().map(|f| EventBracket { a: 0.0, b: 0.25, ga: f(0.0), gb: f(0.25) }.guess()).collect();
     assert!(guesses[0] < 0.1 && guesses[1] > 0.2, "{guesses:?}");
     let found = first(make(), Crossing::Both, 0.0, 1.0, false);
     assert!(matches!(found.events[..], [(1, x)] if (x - 0.1).abs() < 1e-14), "{:?}", found.events);

@@ -10,7 +10,7 @@ use crate::tiny::TINY;
 pub(crate) const NONE: usize = usize::MAX;
 
 #[derive(Clone)]
-pub struct Plan {
+pub struct SymbolicLu {
     pub(crate) n: usize,
     pub(crate) entries: usize,
     /// `perm[k]` is the row and column of the matrix that is eliminated `k`-th.
@@ -41,7 +41,7 @@ pub struct Plan {
     pub(crate) full: bool,
 }
 
-impl Plan {
+impl SymbolicLu {
     pub fn size(&self) -> usize {
         self.n
     }
@@ -330,7 +330,7 @@ fn sort_entries(n: usize, starts: &[usize], rows: &[usize], place: &[usize], of:
 
 /// Plans the factorisation of an `n` by `n` matrix whose column `j` has the rows
 /// `rows[starts[j]..starts[j + 1]]`. `order[k]` is the column to eliminate `k`-th.
-pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan {
+pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> SymbolicLu {
     assert!(starts.len() == n + 1 && order.len() == n && rows.len() == starts[n]);
     // Once to find the tree, and once more after renumbering the columns by it.
     let a = upper(n, starts, rows, &inverse(order));
@@ -441,7 +441,7 @@ pub fn plan(n: usize, starts: &[usize], rows: &[usize], order: &[usize]) -> Plan
     let sizes: Vec<usize> = rows_at.windows(2).map(|at| (at[1] - at[0]).pow(2)).collect();
     let (s_at, s_len) = scratch(&sizes, &kids_at, &kids);
     let full = rows.len() == n * n && rows.iter().enumerate().all(|(e, &row)| row == e % n) && blocks == 1 && perm.iter().copied().eq(0..n);
-    Plan {
+    SymbolicLu {
         n,
         entries: rows.len(),
         perm,

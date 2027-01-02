@@ -1,7 +1,7 @@
 //! How large the next step is: the first one, the rules that follow the error, and where a step must end.
 
-use crate::options::Options;
-use crate::problem::Problem;
+use crate::options::SolverOptions;
+use crate::problem::OdeProblem;
 use crate::vector::scaled_norm;
 
 /// No step from `t` is shorter than this: next to `t`, a shorter one would be lost in rounding. At `t = 0` nothing gets lost, and the
@@ -14,16 +14,16 @@ pub(crate) fn least_step(t: f64) -> f64 {
 /// The PI control of the step size: the factor is `0.9 err^-alpha err_prev^beta`. E. Hairer and G. Wanner, Solving Ordinary Differential
 /// Equations II, section IV.2.
 #[derive(Clone)]
-pub(crate) struct Control {
+pub(crate) struct StepSizeController {
     /// The error goes with this power of the step size.
     q: f64,
     err_prev: f64,
     rejected: bool,
 }
 
-impl Control {
-    pub(crate) fn new(embedded_order: usize) -> Control {
-        Control { q: (embedded_order + 1) as f64, err_prev: 1e-4, rejected: false }
+impl StepSizeController {
+    pub(crate) fn new(embedded_order: usize) -> StepSizeController {
+        StepSizeController { q: (embedded_order + 1) as f64, err_prev: 1e-4, rejected: false }
     }
 
     /// For a solve that starts afresh.
@@ -52,7 +52,7 @@ impl Control {
 
 /// Where the next step may go at most from `t`: to the next stop, such as a dose, or to the end `t1`. And how far that is.
 #[inline]
-pub(crate) fn next_goal<P: Problem>(p: &mut P, t: f64, t1: f64, dir: f64) -> (f64, f64) {
+pub(crate) fn next_goal<P: OdeProblem>(p: &mut P, t: f64, t1: f64, dir: f64) -> (f64, f64) {
     let stop = p.next_stop(t);
     let goal = if dir * (stop - t1) < 0.0 && dir * (stop - t) > 0.0 { stop } else { t1 };
     (goal, (goal - t).abs())
@@ -101,7 +101,7 @@ pub(crate) fn initial_step(
     y: &[f64],
     k: &mut [f64],
     y1: &mut [f64],
-    o: Options<'_>,
+    o: SolverOptions<'_>,
 ) -> f64 {
     let n = y.len();
     // Size of the state and of its slope, in units of the tolerance.

@@ -1,10 +1,10 @@
 use super::*;
-use crate::linear::turns::{LinearSolver, Turns};
+use crate::linear::selector::{LinearSolver, LinearSolverSelector};
 use crate::methods::bdf::{bdf, rms};
-use crate::methods::rosenbrock::Stiff;
-use crate::options::{Options, Report, Status};
+use crate::methods::rosenbrock::SolverCache;
+use crate::options::{SolveReport, SolverOptions, Status};
 use crate::problem::Crossing;
-use crate::stepping::track::Saves;
+use crate::stepping::track::SavedStates;
 use crate::test_models::furthest;
 
 /// Heat that spreads around a ring of points: `y[i]' = spread (y[i - 1] - 2 y[i] + y[i + 1])`. A wave of the start fades without changing its shape.
@@ -43,8 +43,8 @@ impl Ring {
 
 const WAVES: [usize; 7] = [1, 2, 3, 5, 8, 20, 77];
 
-impl Problem for Ring {
-    fn size(&self) -> usize {
+impl OdeProblem for Ring {
+    fn n_states(&self) -> usize {
         self.n
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -53,12 +53,12 @@ impl Problem for Ring {
             out[i] = self.spread * (y[(i + n - 1) % n] - 2.0 * y[i] + y[(i + 1) % n]);
         }
     }
-    fn work(&self) -> Option<f64> {
+    fn rhs_cost(&self) -> Option<f64> {
         self.work
     }
-    fn pattern(&self) -> Pattern {
+    fn jac_pattern(&self) -> SparsityPattern {
         let n = self.n;
-        let mut p = Pattern::empty(0);
+        let mut p = SparsityPattern::empty(0);
         for j in 0..n {
             let mut rows = [(j + n - 1) % n, j, (j + 1) % n];
             rows.sort_unstable();
@@ -67,8 +67,8 @@ impl Problem for Ring {
         }
         p
     }
-    fn jacobian(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
-        let p = self.pattern();
+    fn jac(&mut self, _t: f64, _y: &[f64], out: &mut [f64]) -> bool {
+        let p = self.jac_pattern();
         for j in 0..self.n {
             for e in p.column(j) {
                 out[e] = if p.rows[e] == j { -2.0 * self.spread } else { self.spread };
@@ -76,8 +76,8 @@ impl Problem for Ring {
         }
         true
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
-        let p = self.pattern();
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
+        let p = self.jac_pattern();
         for j in 0..self.n {
             for e in p.column(j) {
                 out[e] = f64::from(p.rows[e] == j && j + 1 < self.n);
@@ -85,10 +85,10 @@ impl Problem for Ring {
         }
         self.bound
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         usize::from(self.level.is_some())
     }
-    fn event(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0] - self.level.expect("only asked if there is an event");
     }
     fn crossing(&self, _i: usize) -> Crossing {
@@ -100,13 +100,13 @@ impl Problem for Ring {
         }
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         self.parameters
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, self.n], rows: (0..self.n).collect() }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, self.n], rows: (0..self.n).collect() }
     }
-    fn by_parameters(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         self.rhs(t, y, out);
         for v in out {
             *v /= self.spread;
@@ -115,14 +115,14 @@ impl Problem for Ring {
     }
 }
 
-fn with(linear: LinearSolver) -> Options<'static> {
-    Options { rtol: 1e-9, atol: 1e-11.into(), linear, ..Default::default() }
+fn with(linear: LinearSolver) -> SolverOptions<'static> {
+    SolverOptions { rtol: 1e-9, atol: 1e-11.into(), linear, ..Default::default() }
 }
 
 /// Solves from 0 to `t1` with BDF.
-fn run(p: &mut Ring, y: &mut [f64], t1: f64, linear: LinearSolver, saves: &mut Saves) -> Report {
-    let mut w = Stiff::new(p);
-    let r = bdf(p, y, 0.0, t1, with(linear), &mut w, saves);
+fn run(p: &mut Ring, y: &mut [f64], t1: f64, linear: LinearSolver, saves: &mut SavedStates) -> SolveReport {
+    let mut cache = SolverCache::new(p);
+    let r = bdf(p, y, 0.0, t1, with(linear), &mut cache, saves);
     assert_eq!(r.status, Status::Success);
     r
 }
@@ -130,10 +130,10 @@ fn run(p: &mut Ring, y: &mut [f64], t1: f64, linear: LinearSolver, saves: &mut S
 #[test]
 fn it_solves_a_system_and_says_when_it_cannot() {
     let mut p = Ring::new(1.0);
-    let mut l = Linear::new(&p);
+    let mut l = LinearSystem::new(&p);
     let y = vec![0.0; p.n];
-    l.differentiate(&mut p, 0.0, &y, &y, Options::default());
-    let mut g = Gmres::default();
+    l.differentiate(&mut p, 0.0, &y, &y, SolverOptions::default());
+    let mut g = GmresCache::default();
     g.fit(p.n);
     g.renew(&l);
     // No two rows are alike, and the errors allowed differ.
@@ -141,7 +141,7 @@ fn it_solves_a_system_and_says_when_it_cannot() {
     let per: Vec<f64> = (0..p.n).map(|i| 1.0 + (i % 7) as f64).collect();
     let c = 0.4;
     let mut x = b.clone();
-    assert!(g.solve(None::<Near<'_, Ring>>, c, &mut x, &per, 1e-12));
+    assert!(g.solve(None::<JacobianFreeProduct<'_, Ring>>, c, &mut x, &per, 1e-12));
     // I / c - J times the solution is `b` again.
     assert!(l.factor(1.0 / c));
     let mut left = vec![0.0; p.n];
@@ -150,10 +150,10 @@ fn it_solves_a_system_and_says_when_it_cannot() {
     // Heat goes one point further with each product: too few to reach all points.
     let mut one = vec![0.0; p.n];
     one[0] = 1.0;
-    assert!(!g.solve(None::<Near<'_, Ring>>, 1e6, &mut one, &per, 1e-12));
+    assert!(!g.solve(None::<JacobianFreeProduct<'_, Ring>>, 1e6, &mut one, &per, 1e-12));
     // Without a right side there is nothing to do.
     let mut nothing = y.clone();
-    assert!(g.solve(None::<Near<'_, Ring>>, c, &mut nothing, &per, 1e-12) && nothing == y);
+    assert!(g.solve(None::<JacobianFreeProduct<'_, Ring>>, c, &mut nothing, &per, 1e-12) && nothing == y);
 }
 
 #[test]
@@ -166,21 +166,21 @@ fn a_solution_is_as_good_as_it_says() {
         let (unit, error) = (ten(units), ten(errors));
         for (spread, enough) in [1e-30, 1e-6, 1.0, 1e2, 1e10, 1e25].iter().flat_map(|&s| [1e-1, 1e-3, 1e-5, 1e-7, 1e-12].map(|e| (s, e))) {
             let mut p = Ring::new(spread);
-            let mut l = Linear::new(&p);
-            l.differentiate(&mut p, 0.0, &unit, &unit, Options::default());
+            let mut l = LinearSystem::new(&p);
+            l.differentiate(&mut p, 0.0, &unit, &unit, SolverOptions::default());
             for j in 0..p.n {
-                for e in l.model.column(j) {
-                    l.jac[e] *= unit[l.model.rows[e]] / unit[j];
+                for e in l.jac_pattern.column(j) {
+                    l.jac[e] *= unit[l.jac_pattern.rows[e]] / unit[j];
                 }
             }
-            let mut g = Gmres::default();
+            let mut g = GmresCache::default();
             g.fit(p.n);
             g.renew(&l);
             let c = 0.4;
             let per: Vec<f64> = unit.iter().zip(&error).map(|(u, e)| 1.0 / (u * e)).collect();
             let b: Vec<f64> = per.iter().enumerate().map(|(i, per)| (i as f64).sin() / (c * per)).collect();
             let mut x = b.clone();
-            let good = g.solve(None::<Near<'_, Ring>>, c, &mut x, &per, enough);
+            let good = g.solve(None::<JacobianFreeProduct<'_, Ring>>, c, &mut x, &per, enough);
             // What is really left, and the rounding of finding that out.
             l.factor(1.0 / c);
             let mut left = vec![0.0; p.n];
@@ -201,12 +201,12 @@ fn a_matrix_far_from_normal_does_not_mislead() {
     let (mut solved, many) = (0, 2000);
     for _ in 0..many {
         let n = 3 + (20.0 * number()) as usize;
-        let mut g = Gmres::default();
+        let mut g = GmresCache::default();
         g.fit(n);
         g.full = (0..n * n).map(|e| (number() - 0.5) * if e % n < e / n { 10f64.powf(2.0 * number()) } else { 1.0 } / (n as f64).sqrt()).collect();
         let b: Vec<f64> = (0..n).map(|_| 100.0 * (number() - 0.5)).collect();
         let (mut x, per, enough) = (b.clone(), vec![1.0; n], 0.01);
-        if g.solve(None::<Near<'_, Ring>>, 1.0, &mut x, &per, enough) {
+        if g.solve(None::<JacobianFreeProduct<'_, Ring>>, 1.0, &mut x, &per, enough) {
             let mut left = vec![0.0; n];
             full_times(&g.full, &x, &per, &mut left);
             for ((left, x), b) in left.iter_mut().zip(&x).zip(&b) {
@@ -225,12 +225,12 @@ fn rows_of_any_length_are_multiplied() {
     let n = 40;
     // Row `i` has about `i` entries, some have none.
     let full: Vec<f64> = (0..n * n).map(|e| if e / n < e % n && e % n != 7 { number() } else { 0.0 }).collect();
-    let mut pattern = Pattern::empty(0);
+    let mut pattern = SparsityPattern::empty(0);
     for j in 0..n {
         pattern.rows.extend((0..n).filter(|i| full[j * n + i] != 0.0));
         pattern.starts.push(pattern.rows.len());
     }
-    let mut a = ByRows::new(n, &pattern);
+    let mut a = CsrMatrix::new(n, &pattern);
     let values: Vec<f64> = full.iter().copied().filter(|&v| v != 0.0).collect();
     a.values = a.from.iter().map(|&e| values[e as usize]).collect();
     let (x, by): (Vec<f64>, Vec<f64>) = (0..n).map(|_| (number(), number())).unzip();
@@ -269,7 +269,7 @@ fn an_exact_solution_without_factors() {
     let exact: Vec<f64> = times.iter().flat_map(|&t| p.exact(t)).collect();
     for linear in [LinearSolver::Gmres, LinearSolver::Lu] {
         let mut y = p.exact(0.0);
-        let mut saves = Saves::at(&times);
+        let mut saves = SavedStates::at(&times);
         let r = run(&mut p, &mut y, 2.0, linear, &mut saves);
         assert!(furthest(&saves.states, &exact) < 1e-6);
         let by_gmres = linear == LinearSolver::Gmres;
@@ -282,14 +282,14 @@ fn lu_takes_over_when_a_system_is_too_stiff() {
     // The LU of a ring costs little, and the steps soon become so long that GMRES needs many directions.
     let mut p = Ring::new(1e5);
     let mut y = p.exact(0.0);
-    let r = run(&mut p, &mut y, 0.02, LinearSolver::Auto, &mut Saves::none());
+    let r = run(&mut p, &mut y, 0.02, LinearSolver::Auto, &mut SavedStates::none());
     assert!(r.products > 0 && r.factorisations > 0);
     assert!(furthest(&y, &p.exact(0.02)) < 1e-6);
     // The accounts count operations, so a second solve is the same to the last digit, also with memory that was used before.
-    let mut w = Stiff::new(&p);
+    let mut cache = SolverCache::new(&p);
     for _ in 0..2 {
         let mut again = p.exact(0.0);
-        let second = bdf(&mut p, &mut again, 0.0, 0.02, with(LinearSolver::Auto), &mut w, &mut Saves::none());
+        let second = bdf(&mut p, &mut again, 0.0, 0.02, with(LinearSolver::Auto), &mut cache, &mut SavedStates::none());
         assert!(again == y && second.products == r.products && second.factorisations == r.factorisations);
     }
 }
@@ -298,7 +298,7 @@ fn lu_takes_over_when_a_system_is_too_stiff() {
 fn gmres_alone_takes_shorter_steps_where_it_gives_up() {
     let mut p = Ring::new(1e5);
     let mut y = p.exact(0.0);
-    let r = run(&mut p, &mut y, 1e-3, LinearSolver::Gmres, &mut Saves::none());
+    let r = run(&mut p, &mut y, 1e-3, LinearSolver::Gmres, &mut SavedStates::none());
     assert_eq!(r.factorisations, 0);
     assert!(furthest(&y, &p.exact(1e-3)) < 1e-6);
 }
@@ -310,7 +310,7 @@ fn events_and_saved_times_need_no_factors() {
     let at = 2f64.ln() / p.fades(1);
     let wave = |p: &Ring, more: f64, t: f64| -> Vec<f64> { (0..p.n).map(|i| more + p.wave(1, i) * (-p.fades(1) * t).exp()).collect() };
     let mut y = wave(&p, 1.0, 0.0);
-    let mut saves = Saves::at(&[0.5 * at, 1.5 * at]);
+    let mut saves = SavedStates::at(&[0.5 * at, 1.5 * at]);
     let r = run(&mut p, &mut y, 1.7 * at, LinearSolver::Gmres, &mut saves);
     assert!(r.events == 1 && r.factorisations == 0);
     assert!(furthest(&saves.states[..p.n], &wave(&p, 1.0, 0.5 * at)) < 1e-6);
@@ -323,7 +323,7 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
     // The last point is the mean of its neighbours.
     let mut p = Ring { bound: true, ..Ring::new(20.0) };
     let mut y = p.exact(0.0);
-    let r = run(&mut p, &mut y, 1.0, LinearSolver::Gmres, &mut Saves::none());
+    let r = run(&mut p, &mut y, 1.0, LinearSolver::Gmres, &mut SavedStates::none());
     assert!(r.products == 0 && r.factorisations > 0);
     assert!((y[199] - 0.5 * (y[198] + y[0])).abs() < 1e-8);
     // A state that is left out of the error control has no unit to measure in.
@@ -331,15 +331,16 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
     let mut y = p.exact(0.0);
     let mut floors = vec![1e-11; p.n];
     floors[3] = f64::INFINITY;
-    let mut w = Stiff::new(&p);
-    let r = bdf(&mut p, &mut y, 0.0, 1.0, Options { atol: (&floors).into(), ..with(LinearSolver::Gmres) }, &mut w, &mut Saves::none());
+    let mut cache = SolverCache::new(&p);
+    let r =
+        bdf(&mut p, &mut y, 0.0, 1.0, SolverOptions { atol: (&floors).into(), ..with(LinearSolver::Gmres) }, &mut cache, &mut SavedStates::none());
     assert!(r.status == Status::Success && r.products == 0);
     assert!(furthest(&y, &p.exact(1.0)) < 1e-6);
     // dy/dspread of the waves.
     let mut p = Ring { parameters: 1, ..Ring::new(20.0) };
     let mut y = p.exact(0.0);
     y.resize(2 * p.n, 0.0);
-    let r = run(&mut p, &mut y, 0.5, LinearSolver::Gmres, &mut Saves::none());
+    let r = run(&mut p, &mut y, 0.5, LinearSolver::Gmres, &mut SavedStates::none());
     assert!(r.products == 0 && r.factorisations > 0);
     let slope: Vec<f64> =
         (0..p.n).map(|i| WAVES.iter().map(|&k| p.wave(k, i) * (-p.fades(k) * 0.5).exp() * -0.5 * p.fades(k) / p.spread).sum()).collect();
@@ -348,30 +349,30 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
 
 #[test]
 fn who_begins() {
-    let turns = |ring: Ring, full: bool, linear| {
-        let mut w = Stiff::new(&ring);
+    let selector = |ring: Ring, full: bool, linear| {
+        let mut cache = SolverCache::new(&ring);
         if full {
-            w.linear.model = Pattern::full(ring.n);
-            w.linear.jac = vec![1.0; ring.n * ring.n];
+            cache.linear.jac_pattern = SparsityPattern::full(ring.n);
+            cache.linear.jac = vec![1.0; ring.n * ring.n];
         }
-        let turns = Turns::new(&ring, &mut w, with(linear), false);
-        (turns.gmres, turns.free())
+        let selector = LinearSolverSelector::new(&ring, &mut cache, with(linear), false);
+        (selector.gmres, selector.free())
     };
     let of = |n, work| Ring { n, work, ..Ring::new(1.0) };
     use LinearSolver::*;
     // Few states: LU. More: GMRES, by the Jacobian or by an `f` that is said to be cheap.
-    assert_eq!(turns(of(20, Some(60.0)), false, Auto), (false, false));
-    assert_eq!(turns(of(200, None), false, Auto), (true, false));
-    assert_eq!(turns(of(200, Some(1e5)), false, Auto), (true, false));
-    assert_eq!(turns(of(200, Some(600.0)), false, Auto), (true, true));
+    assert_eq!(selector(of(20, Some(60.0)), false, Auto), (false, false));
+    assert_eq!(selector(of(200, None), false, Auto), (true, false));
+    assert_eq!(selector(of(200, Some(1e5)), false, Auto), (true, false));
+    assert_eq!(selector(of(200, Some(600.0)), false, Auto), (true, true));
     // The same with a full Jacobian.
-    assert_eq!(turns(of(200, None), true, Auto), (true, false));
-    assert_eq!(turns(of(200, Some(1e5)), true, Auto), (true, false));
-    assert_eq!(turns(of(200, Some(3e4)), true, Auto), (true, true));
-    assert!(turns(of(50, None), true, Auto).0 && !turns(of(50, None), false, Auto).0 && !turns(of(20, None), true, Auto).0);
+    assert_eq!(selector(of(200, None), true, Auto), (true, false));
+    assert_eq!(selector(of(200, Some(1e5)), true, Auto), (true, false));
+    assert_eq!(selector(of(200, Some(3e4)), true, Auto), (true, true));
+    assert!(selector(of(50, None), true, Auto).0 && !selector(of(50, None), false, Auto).0 && !selector(of(20, None), true, Auto).0);
     // What was asked for.
-    assert_eq!(turns(of(20, None), true, Gmres), (true, false));
-    assert_eq!(turns(of(200, Some(600.0)), false, Lu), (false, false));
+    assert_eq!(selector(of(20, None), true, Gmres), (true, false));
+    assert_eq!(selector(of(200, Some(600.0)), false, Lu), (false, false));
 }
 
 #[test]
@@ -383,7 +384,7 @@ fn products_by_differences_need_no_jacobian() {
     for work in [None, Some(600.0)] {
         let mut p = start(work);
         let mut y = p.exact(0.0);
-        let mut saves = Saves::at(&times);
+        let mut saves = SavedStates::at(&times);
         let r = run(&mut p, &mut y, 2.0, LinearSolver::Gmres, &mut saves);
         assert!(r.events > 0 && r.products > 0 && r.factorisations == 0);
         assert_eq!(r.jacobians == 0, work.is_some());
@@ -400,7 +401,7 @@ fn products_by_differences_need_no_jacobian() {
 fn lu_takes_over_from_products_by_differences() {
     let mut p = Ring { work: Some(600.0), ..Ring::new(1e5) };
     let mut y = p.exact(0.0);
-    let r = run(&mut p, &mut y, 0.02, LinearSolver::Auto, &mut Saves::none());
+    let r = run(&mut p, &mut y, 0.02, LinearSolver::Auto, &mut SavedStates::none());
     assert!(r.products > 0 && r.factorisations > 0 && r.jacobians > 0);
     assert!(furthest(&y, &p.exact(0.02)) < 1e-6);
 }
@@ -411,8 +412,8 @@ struct Bend {
     evals: usize,
 }
 
-impl Problem for Bend {
-    fn size(&self) -> usize {
+impl OdeProblem for Bend {
+    fn n_states(&self) -> usize {
         100
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -423,7 +424,7 @@ impl Problem for Bend {
             *out = -10f64.powf(i as f64 / 20.0) * (y - 1.0) - pull;
         }
     }
-    fn work(&self) -> Option<f64> {
+    fn rhs_cost(&self) -> Option<f64> {
         Some(1.0)
     }
 }
@@ -432,8 +433,8 @@ impl Problem for Bend {
 fn newton_fails_when_gmres_gets_another_turn() {
     // That attempt must count as one with nothing newer to try. It was made again and again.
     let mut p = Bend { at: 0.5, evals: 0 };
-    let mut w = Stiff::new(&p);
-    let r = bdf(&mut p, &mut [0.0; 100], 0.0, 0.501, Options::default(), &mut w, &mut Saves::none());
+    let mut cache = SolverCache::new(&p);
+    let r = bdf(&mut p, &mut [0.0; 100], 0.0, 0.501, SolverOptions::default(), &mut cache, &mut SavedStates::none());
     assert_eq!(r.status, Status::Success);
     assert!(r.products > 0 && r.factorisations > 0);
 }

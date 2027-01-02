@@ -145,12 +145,12 @@ class Model:
 
             void rhs(double t, const double *y, const double *p, double *dy)
             void jacobian(double t, const double *y, const double *p, double *values)         df/dy, if you like
-            void by_parameters(double t, const double *y, const double *p, double *values)    df/dp, if you like
+            void param_jac(double t, const double *y, const double *p, double *values)        df/dp, if you like
             void by_time(double t, const double *y, const double *p, double *values)          df/dt, if you like
 
         `y` and `p` have the numbers of the state and the parameters in order. The matrices are written column after column: every
         entry, or only those of a pattern. Without `jacobian` or `by_time`, the solver takes differences. Gradients and
-        sensitivities need `jacobian` and `by_parameters`, and a method other than Rosenbrock's. The functions are called from many
+        sensitivities need `jacobian` and `param_jac`, and a method other than Rosenbrock's. The functions are called from many
         threads at once, so they must not write anywhere else. The solver does not see an `if` in them: write what jumps as an event.
 
         start, parameters, events, outputs   As in `Model`, in Python.

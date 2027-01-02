@@ -1,7 +1,7 @@
 //! Reaction networks with mass-action rates, read from the `.net` files of BioNetGen.
 
 use crate::{Bad, evaluate};
-use bde::{Pattern, Problem};
+use bde::{OdeProblem, SparsityPattern};
 use std::collections::HashMap;
 
 /// Reaction `r` runs at `rate[r] * y[left[r]] * y[right[r]]`, where index `n` stands for the constant 1,
@@ -17,13 +17,13 @@ pub struct Network {
     species: Vec<usize>,
     by: Vec<f64>,
     /// The Jacobian's pattern, and for each of `species` its entry in the columns `left` and `right`.
-    pattern: Pattern,
+    pattern: SparsityPattern,
     in_left: Vec<usize>,
     in_right: Vec<usize>,
     /// The different rate constants, in the order in which they first occur.
     rates: Vec<f64>,
     /// The pattern of df/dp, with a column for each of `rates`, and for each of `species` its entry there.
-    rate_pattern: Pattern,
+    rate_pattern: SparsityPattern,
     in_rate: Vec<usize>,
     /// `y` with a 1 behind it.
     z: Vec<f64>,
@@ -130,7 +130,7 @@ impl Network {
             }
         }
         // Sort each column, and remove repeats.
-        let mut pattern = Pattern::empty(0);
+        let mut pattern = SparsityPattern::empty(0);
         for mut column in columns {
             column.sort_unstable();
             column.dedup();
@@ -206,8 +206,8 @@ fn by_rate(rate: &[f64]) -> (Vec<f64>, Vec<Vec<usize>>) {
 }
 
 /// The pattern of df/dp for these groups of reactions, by columns, and where each change of a species goes in it.
-fn rate_pattern(n: usize, groups: &[Vec<usize>], at: &[usize], species: &[usize]) -> (Pattern, Vec<usize>) {
-    let mut pattern = Pattern::empty(0);
+fn rate_pattern(n: usize, groups: &[Vec<usize>], at: &[usize], species: &[usize]) -> (SparsityPattern, Vec<usize>) {
+    let mut pattern = SparsityPattern::empty(0);
     let mut to = vec![0; species.len()];
     let mut where_is = vec![0; n];
     for group in groups {
@@ -234,19 +234,19 @@ fn rate_pattern(n: usize, groups: &[Vec<usize>], at: &[usize], species: &[usize]
 }
 
 /// The entry of `row` in column `j`, whose rows rise. It must be there.
-fn find(g: &Pattern, j: usize, row: usize) -> usize {
+fn find(g: &SparsityPattern, j: usize, row: usize) -> usize {
     let from = g.starts[j];
     from + g.rows[from..g.starts[j + 1]].partition_point(|&i| i < row)
 }
 
-impl Problem for Network {
-    fn size(&self) -> usize {
+impl OdeProblem for Network {
+    fn n_states(&self) -> usize {
         self.n
     }
     fn autonomous(&self) -> bool {
         true
     }
-    fn pattern(&self) -> Pattern {
+    fn jac_pattern(&self) -> SparsityPattern {
         self.pattern.clone()
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -261,17 +261,17 @@ impl Problem for Network {
             }
         }
     }
-    fn jacobian(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         self.z[..self.n].copy_from_slice(&y[..self.n]);
         self.by_reactants(out);
         true
     }
 
     /// The speed `rate a b` of a reaction changes by `rate (ka b + a kb)` along `k`. Its derivatives go where those of the speed go.
-    fn curve_pattern(&self) -> Pattern {
-        self.pattern()
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        self.jac_pattern()
     }
-    fn curve(&mut self, _t: f64, _y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _t: f64, _y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
         // The constant does not move.
         self.z[..self.n].copy_from_slice(&k[..self.n]);
         self.z[self.n] = 0.0;
@@ -279,10 +279,10 @@ impl Problem for Network {
         self.z[self.n] = 1.0;
         true
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.parameter_pattern()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.param_jac_pattern()
     }
-    fn curve_by_parameters(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _t: f64, y: &[f64], k: &[f64], _tau: f64, out: &mut [f64]) -> bool {
         self.z[..self.n].copy_from_slice(&y[..self.n]);
         out.fill(0.0);
         for r in 0..self.rate.len() {
@@ -298,16 +298,16 @@ impl Problem for Network {
         true
     }
 
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         self.rates.len()
     }
-    fn parameter(&self, j: usize) -> f64 {
+    fn param_scale(&self, j: usize) -> f64 {
         self.rates[j]
     }
-    fn parameter_pattern(&self) -> Pattern {
+    fn param_jac_pattern(&self) -> SparsityPattern {
         self.rate_pattern.clone()
     }
-    fn by_parameters(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         self.z[..self.n].copy_from_slice(&y[..self.n]);
         out.fill(0.0);
         // The speed of each reaction, by its rate constant.

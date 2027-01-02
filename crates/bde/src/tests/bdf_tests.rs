@@ -19,16 +19,16 @@ impl Fan {
     }
 
     /// Solves from 0 to 20, starting off the curve. Returns the error at the end.
-    fn solve(mut self, max_order: usize, tol: f64) -> (Report, f64) {
-        let mut w = Stiff::new(&self);
+    fn solve(mut self, max_order: usize, tol: f64) -> (SolveReport, f64) {
+        let mut cache = SolverCache::new(&self);
         let mut y = [0.1; 2 * PAIRS];
-        let r = bdf(&mut self, &mut y, 0.0, 20.0, Options { max_order, ..tolerance(tol) }, &mut w, &mut Saves::none());
+        let r = bdf(&mut self, &mut y, 0.0, 20.0, SolverOptions { max_order, ..tolerance(tol) }, &mut cache, &mut SavedStates::none());
         (r, y.iter().fold(0.0, |most, v| most.max((v - 20f64.sin()).abs())))
     }
 }
 
-impl Problem for Fan {
-    fn size(&self) -> usize {
+impl OdeProblem for Fan {
+    fn n_states(&self) -> usize {
         2 * PAIRS
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -95,7 +95,7 @@ fn order_six_gives_way_where_only_order_five_is_stable() {
             for (steps, (r, _)) in steps.iter_mut().zip([five, six]) {
                 *steps += (r.accepted + r.rejected) as f64;
             }
-            // Without the wait of `Ceiling` it would be up to twice as many.
+            // Without the wait of `BdfOrderLimit` it would be up to twice as many.
             assert!(steps[1] < 1.3 * steps[0], "{degrees} at {tol}: {steps:?}");
             // At 60 degrees order 5 is not stable either, and its error is far above the tolerance too.
             assert!(six.1 < larger(100.0 * tol, 3.0 * five.1), "{degrees} at {tol}: {} and {}", six.1, five.1);

@@ -25,14 +25,14 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 
 ## The rule
 
-In `crates/bde/src/linear/turns.rs`:
+In `crates/bde/src/linear/selector.rs`:
 
 1. GMRES begins, if there are 100 states or more. With a full `J`, 40 are enough.
 2. Two accounts say what GMRES has cost since LU would have made its last factors, and what LU would have cost.
 3. As soon as GMRES is dearer, LU takes over. So a wrong start costs little more than one factorisation.
 4. When `c`, which follows the step size, has fallen to a quarter, GMRES gets another turn. So it does after an event.
 
-Products are by differences if an `f` takes less work than a product by `J` with its share of making `J`. For that the model has to say how much work an `f` is. Models with loops count the steps on their tape: see [loops.md](loops.md). In Rust it is `Problem::work`. Models from C, small ones and those without loops do not say it, and get products by `J`.
+Products are by differences if an `f` takes less work than a product by `J` with its share of making `J`. For that the model has to say how much work an `f` is. Models with loops count the steps on their tape: see [loops.md](loops.md). In Rust it is `OdeProblem::rhs_cost`. Models from C, small ones and those without loops do not say it, and get products by `J`.
 
 The costs are counts of operations, each with a time measured on an M1 Pro. The clock has no part in it, so the same solve always gives the same digits. On another processor the choice may be less good.
 

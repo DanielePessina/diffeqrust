@@ -1,19 +1,19 @@
 //! Where in a step the events are: the points where an event function crosses zero.
 
-use crate::problem::{Crossing, Pattern, Problem};
-use crate::stepping::track::{Inside, Step, Track};
+use crate::problem::{Crossing, OdeProblem, SparsityPattern};
+use crate::stepping::track::{EventTracker, Inside, Step};
 use std::mem::take;
 
 /// An event lies between the points `a` and `b` of a step, where its function is `ga` and `gb`. No event: `a` is infinite.
 #[derive(Clone, Copy)]
-pub(crate) struct Bracket {
+pub(crate) struct EventBracket {
     pub(crate) a: f64,
     pub(crate) b: f64,
     pub(crate) ga: f64,
     pub(crate) gb: f64,
 }
 
-impl Bracket {
+impl EventBracket {
     /// Where a straight line through both ends is zero.
     fn guess(&self) -> f64 {
         self.a + (self.b - self.a) * (self.ga / (self.ga - self.gb))
@@ -21,7 +21,7 @@ impl Bracket {
 }
 
 /// No event.
-pub(crate) const NONE: Bracket = Bracket { a: f64::INFINITY, b: f64::INFINITY, ga: 0.0, gb: 0.0 };
+pub(crate) const NONE: EventBracket = EventBracket { a: f64::INFINITY, b: f64::INFINITY, ga: 0.0, gb: 0.0 };
 
 /// Event functions are looked at where this many equal parts of a step begin and end.
 pub(crate) const PARTS: usize = 4;
@@ -29,9 +29,9 @@ pub(crate) const PARTS: usize = 4;
 /// Where to look first for the side of zero that an event function goes to, if it starts at zero.
 pub(crate) const JUST: f64 = 0.01;
 
-impl Track {
+impl EventTracker {
     /// Looks at the event functions along the step, and notes for each where its first event is, if there is one.
-    pub(crate) fn look<P: Problem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>, some: &impl Fn(f64, &[usize], &mut [f64])) {
+    pub(crate) fn look<P: OdeProblem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>, some: &impl Fn(f64, &[usize], &mut [f64])) {
         let m = self.g0.len();
         // The start; a function that is zero there is looked at just after it.
         self.seen[..m].copy_from_slice(&self.g0);
@@ -49,16 +49,16 @@ impl Track {
             self.seen[j * m..(j + 1) * m].copy_from_slice(&self.gm);
         }
         // The end of the step.
-        p.event(step.t1, &step.y1[..self.n], &mut self.seen[PARTS * m..(PARTS + 1) * m]);
+        p.event_values(step.t1, &step.y_new[..self.n], &mut self.seen[PARTS * m..(PARTS + 1) * m]);
         // Search for the first event of each function.
         self.search(p, step, some);
     }
 
     /// Puts the event functions at the point `x` of the step in `gm`.
     #[inline]
-    pub(crate) fn at<P: Problem>(&mut self, p: &mut P, x: f64, step: &Step<'_, impl Inside>) {
+    pub(crate) fn at<P: OdeProblem>(&mut self, p: &mut P, x: f64, step: &Step<'_, impl Inside>) {
         (step.inside)(x, &mut self.z[..self.n]);
-        p.event(step.time(x), &self.z[..self.n], &mut self.gm);
+        p.event_values(step.time(x), &self.z[..self.n], &mut self.gm);
     }
 
     /// Point `j` at which event function `i` was looked at, and its value there.
@@ -87,15 +87,15 @@ impl Track {
     /// Functions of one group read different states, so one call answers for all of them, though each looks at its own point of the step. The
     /// idea is that of A. R. Curtis, M. J. D. Powell and J. K. Reid, IMA Journal of Applied Mathematics 13 (1974), 117, for Jacobians by
     /// differences.
-    pub(crate) fn search<P: Problem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>, some: &impl Fn(f64, &[usize], &mut [f64])) {
+    pub(crate) fn search<P: OdeProblem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>, some: &impl Fn(f64, &[usize], &mut [f64])) {
         self.found.fill(NONE);
         let (group, order) = (take(&mut self.group), take(&mut self.order));
         // The searches of a group that have to look at a point.
-        let mut open: Vec<Search> = vec![];
+        let mut open: Vec<EventSearch> = vec![];
         for together in order.chunk_by(|&i, &j| group[i] == group[j]) {
             for &i in together {
                 if !self.is_plain(i) {
-                    let s = Search { i, way: p.crossing(i), known: self.g0[i] != 0.0, ..Search::default() };
+                    let s = EventSearch { i, way: p.crossing(i), known: self.g0[i] != 0.0, ..EventSearch::default() };
                     open.extend(self.next(s));
                 }
             }
@@ -109,7 +109,7 @@ impl Track {
     }
 
     /// Puts the event functions in `gm`, those of `open` each at its own point.
-    fn at_each<P: Problem>(&mut self, p: &mut P, open: &[Search], step: &Step<'_, impl Inside>, some: &impl Fn(f64, &[usize], &mut [f64])) {
+    fn at_each<P: OdeProblem>(&mut self, p: &mut P, open: &[EventSearch], step: &Step<'_, impl Inside>, some: &impl Fn(f64, &[usize], &mut [f64])) {
         if let [s] = open {
             return self.at(p, s.x, step);
         }
@@ -122,11 +122,11 @@ impl Track {
             }
             some(s.x, states, &mut self.z);
         }
-        p.event(t, &self.z[..self.n], &mut self.gm);
+        p.event_values(t, &self.z[..self.n], &mut self.gm);
     }
 
     /// The function of `s` is in `gm`. Returns the search if it has to look at another point.
-    fn go_on_searching(&mut self, mut s: Search) -> Option<Search> {
+    fn go_on_searching(&mut self, mut s: EventSearch) -> Option<EventSearch> {
         self.found[s.i] = s.see(self.gm[s.i]);
         if self.found[s.i].a <= 1.0 {
             return None;
@@ -135,7 +135,7 @@ impl Track {
     }
 
     /// Goes on with a search up to the next point where it has to look. None: it is over, and an event is in `found`.
-    fn next(&mut self, mut s: Search) -> Option<Search> {
+    fn next(&mut self, mut s: EventSearch) -> Option<EventSearch> {
         while s.next < 2 * PARTS {
             // Two neighbouring points, and the first or the second of them as the middle of a dip.
             let (j, second) = (s.next / 2, s.next % 2);
@@ -150,7 +150,7 @@ impl Track {
                 s.known = true;
                 // It crossed zero between them.
                 if counts(s.way, a.1, b.1) {
-                    self.found[s.i] = Bracket { a: a.0, b: b.0, ga: a.1, gb: b.1 };
+                    self.found[s.i] = EventBracket { a: a.0, b: b.0, ga: a.1, gb: b.1 };
                     return None;
                 }
             }
@@ -170,7 +170,7 @@ impl Track {
 
     /// The point of the step where the first events are, or infinity. These are all events with `a` up to there: what
     /// lies within rounding of the first event counts as the same instant.
-    pub(crate) fn first_events<P: Problem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>) -> f64 {
+    pub(crate) fn first_events<P: OdeProblem>(&mut self, p: &mut P, step: &Step<'_, impl Inside>) -> f64 {
         // The precision that rounding allows, and what counts as the same instant.
         let small = 4.0 * f64::EPSILON * (step.t0.abs().max(step.t1.abs()) / step.length()).max(1.0);
         let same = 8.0 * small;
@@ -198,7 +198,7 @@ impl Track {
     /// The point of the first event, if the step has several. Pins down the one that looks like the first, then drops those that come later, and
     /// so on. So of many events, few have to be pinned.
     #[inline(never)]
-    fn first_of_many<P: Problem>(&mut self, p: &mut P, small: f64, same: f64, step: &Step<'_, impl Inside>) -> f64 {
+    fn first_of_many<P: OdeProblem>(&mut self, p: &mut P, small: f64, same: f64, step: &Step<'_, impl Inside>) -> f64 {
         let mut first = f64::INFINITY;
         let mut open: Vec<usize> = (0..self.found.len()).filter(|&i| self.found[i].a <= 1.0).collect();
         while let Some(i) = self.take_first(&mut open) {
@@ -218,8 +218,8 @@ impl Track {
     }
 
     /// Looks at the point `x`, just behind an event. Brackets of `open` whose function has not crossed zero there begin at `x` from now on.
-    fn start_later<P: Problem>(&mut self, p: &mut P, open: &[usize], x: f64, step: &Step<'_, impl Inside>) {
-        let around = |f: &Bracket| f.a < x && x < f.b;
+    fn start_later<P: OdeProblem>(&mut self, p: &mut P, open: &[usize], x: f64, step: &Step<'_, impl Inside>) {
+        let around = |f: &EventBracket| f.a < x && x < f.b;
         if !open.iter().any(|&i| around(&self.found[i])) {
             return;
         }
@@ -233,12 +233,12 @@ impl Track {
     }
 
     /// Closes a bracket to the width `small`: regula falsi with the change of Illinois.
-    pub(crate) fn pin<P: Problem>(&mut self, p: &mut P, i: usize, f: Bracket, small: f64, step: &Step<'_, impl Inside>) -> Bracket {
-        let Bracket { mut a, mut b, mut ga, mut gb } = f;
+    pub(crate) fn pin<P: OdeProblem>(&mut self, p: &mut P, i: usize, f: EventBracket, small: f64, step: &Step<'_, impl Inside>) -> EventBracket {
+        let EventBracket { mut a, mut b, mut ga, mut gb } = f;
         for round in 0..100 {
             // Exactly zero, or close enough: done.
             if gb == 0.0 {
-                return Bracket { a: b, b, ga, gb };
+                return EventBracket { a: b, b, ga, gb };
             }
             if b - a <= small {
                 break;
@@ -264,7 +264,7 @@ impl Track {
                 gb *= 0.5;
             }
         }
-        Bracket { a, b, ga, gb }
+        EventBracket { a, b, ga, gb }
     }
 
     /// The largest size of event function `i` in the step.
@@ -276,12 +276,12 @@ impl Track {
 /// The search for the first event of function `i` in a step. It follows parabolas, first through a point of the step and its neighbours, to where
 /// the function comes closest to zero between `low` and `high`.
 #[derive(Default)]
-struct Search {
+struct EventSearch {
     i: usize,
     way: Crossing,
     /// Whether it is known on which side of zero the function started.
     known: bool,
-    /// Where `Track::next` goes on.
+    /// Where `EventTracker::next` goes on.
     next: usize,
     /// Three neighbouring points with the values there.
     points: [(f64, f64); 3],
@@ -292,7 +292,7 @@ struct Search {
     x: f64,
 }
 
-impl Search {
+impl EventSearch {
     /// Puts in `x` where the parabola turns. False: there is no dip, as that needs all points on the same side, or it was followed far enough.
     fn turn(&mut self) -> bool {
         let [(a, ga), (b, gb), (c, gc)] = self.points;
@@ -307,7 +307,7 @@ impl Search {
     }
 
     /// The function is `g` at `x`. If it crossed zero, the event is on the way into the dip, or on the way out.
-    fn see(&mut self, g: f64) -> Bracket {
+    fn see(&mut self, g: f64) -> EventBracket {
         let (x, [a, b, c]) = (self.x, self.points);
         // The two points around `x`.
         let (a, c) = if x < b.0 { (a, b) } else { (b, c) };
@@ -316,22 +316,22 @@ impl Search {
         if !counts(Crossing::Both, a.1, g) {
             NONE
         } else if counts(self.way, a.1, g) {
-            Bracket { a: a.0, b: x, ga: a.1, gb: g }
+            EventBracket { a: a.0, b: x, ga: a.1, gb: g }
         } else {
-            Bracket { a: x, b: c.0, ga: g, gb: c.1 }
+            EventBracket { a: x, b: c.0, ga: g, gb: c.1 }
         }
     }
 }
 
 /// Whether `reads` says for each of `m` event functions what it reads, in order, among `n` states and the time.
-fn fits(reads: &Pattern, n: usize, m: usize) -> bool {
+fn fits(reads: &SparsityPattern, n: usize, m: usize) -> bool {
     let rows = |w: &[usize]| reads.rows.get(w[0]..w[1]).is_some_and(|own| own.is_sorted_by(|a, b| a < b) && own.last().is_none_or(|&last| last <= n));
     reads.starts.len() == m + 1 && reads.starts.windows(2).all(rows)
 }
 
 /// A group for each of `m` event functions, so that those of one group read different things: `reads` is that of the model with `n` states. If it
 /// does not say, or nothing that fits, each has its own. Then `reads` is never used.
-pub(crate) fn groups(reads: &Pattern, n: usize, m: usize) -> Vec<usize> {
+pub(crate) fn groups(reads: &SparsityPattern, n: usize, m: usize) -> Vec<usize> {
     if !fits(reads, n, m) {
         return (0..m).collect();
     }

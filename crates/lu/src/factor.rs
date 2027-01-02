@@ -3,7 +3,7 @@
 
 use crate::kernels::{BROAD, DEPTH, add_row, pack_a, pack_b, sub_packed, sub_small};
 use crate::library::{Library, turn};
-use crate::plan::Plan;
+use crate::plan::SymbolicLu;
 use crate::simd::F64x4;
 use crate::tiny::{TINY, eliminate_tiny, solve_tiny};
 
@@ -13,7 +13,7 @@ pub(crate) const WIDE_PANEL: usize = 64;
 
 /// L and U of one matrix, and the scratch memory to compute them. Factoring again allocates nothing.
 #[derive(Clone)]
-pub struct Factors {
+pub struct LuFactors {
     pub(crate) u: Vec<f64>,
     pub(crate) l: Vec<f64>,
     pub(crate) s: Vec<f64>,
@@ -32,10 +32,10 @@ pub struct Factors {
     pub(crate) square: Vec<f64>,
 }
 
-impl Factors {
-    pub fn new(p: &Plan) -> Factors {
+impl LuFactors {
+    pub fn new(p: &SymbolicLu) -> LuFactors {
         let wide = (p.tallest + BROAD) * DEPTH;
-        Factors {
+        LuFactors {
             u: vec![0.0; p.u_at[p.blocks]],
             l: vec![0.0; p.l_at[p.blocks]],
             s: vec![0.0; p.s_len],
@@ -54,12 +54,12 @@ impl Factors {
     /// Factors the matrix with the entries `a`, in the order of the pattern given to `plan`. Rows are only
     /// swapped inside a block, so the result can be inaccurate: check a residual. False if a pivot is zero
     /// or not finite.
-    pub fn factor(&mut self, p: &Plan, a: &[f64]) -> bool {
+    pub fn factor(&mut self, p: &SymbolicLu, a: &[f64]) -> bool {
         self.factor_with(p, a, None)
     }
 
     /// The same, but `library` does the large blocks.
-    pub fn factor_with(&mut self, p: &Plan, a: &[f64], library: Option<&Library>) -> bool {
+    pub fn factor_with(&mut self, p: &SymbolicLu, a: &[f64], library: Option<&Library>) -> bool {
         assert_eq!(a.len(), p.entries);
         if p.n <= TINY {
             self.u.fill(0.0);
@@ -89,7 +89,7 @@ impl Factors {
     }
 
     /// Sets up the front of block `b` from the matrix and from what the children left.
-    pub(crate) fn assemble(&mut self, p: &Plan, a: &[f64], b: usize) {
+    pub(crate) fn assemble(&mut self, p: &SymbolicLu, a: &[f64], b: usize) {
         assemble(p, a, b, 0.0, [&mut self.u, &mut self.l, &mut self.s], scatter);
     }
 
@@ -97,7 +97,7 @@ impl Factors {
     ///
     /// Two levels: the triangles are solved `PANEL` columns at a time, so that almost all the work is in
     /// products, and what is far from the diagonal waits for `WIDE_PANEL` columns, so that it is read less often.
-    fn eliminate(&mut self, p: &Plan, b: usize) -> bool {
+    fn eliminate(&mut self, p: &SymbolicLu, b: usize) -> bool {
         let (col, w, below) = p.block(b);
         let r = below.len();
         let step = w + r;
@@ -178,9 +178,9 @@ impl Factors {
     }
 
     /// Puts the solution of `A x = b` in the place of `b`.
-    pub fn solve(&mut self, p: &Plan, b: &mut [f64]) {
+    pub fn solve(&mut self, p: &SymbolicLu, b: &mut [f64]) {
         assert_eq!(b.len(), p.n);
-        let Factors { u, l, swap, inv, x, y, .. } = self;
+        let LuFactors { u, l, swap, inv, x, y, .. } = self;
         if (1..=TINY).contains(&p.n) {
             solve_tiny(b, &p.perm, u, swap, inv);
             return;
@@ -276,7 +276,14 @@ impl Factors {
 /// Sets up the front of block `b` from the matrix and from what the children left. `T` is a number, or that of each of four matrices, and
 /// `scatter` adds a row of a child to one of its parent.
 #[inline]
-pub(crate) fn assemble<T: Copy>(p: &Plan, a: &[T], b: usize, zero: T, [u, l, s]: [&mut [T]; 3], scatter: impl Fn(&mut [T], &[T], &[usize], usize)) {
+pub(crate) fn assemble<T: Copy>(
+    p: &SymbolicLu,
+    a: &[T],
+    b: usize,
+    zero: T,
+    [u, l, s]: [&mut [T]; 3],
+    scatter: impl Fn(&mut [T], &[T], &[usize], usize),
+) {
     let (_, w, below) = p.block(b);
     let r = below.len();
     let step = w + r;
