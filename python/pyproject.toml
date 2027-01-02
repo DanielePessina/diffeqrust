@@ -56,9 +56,12 @@ environment = { PATH = "$HOME/.cargo/bin:$PATH" }
 "../LICENSE" = "diffeqrust/licenses/LICENSE"
 "../licenses" = "diffeqrust/licenses"
 
-# `uvx ruff check python workflows`: names that nobody uses, code in comments, and exceptions that are caught without a word.
+# `uvx ruff check --config python/pyproject.toml python workflows`: names that nobody uses, code in comments, exceptions that are caught without a word, and functions with too many branches.
 [tool.ruff.lint]
-select = ["F401", "F841", "BLE001", "ERA001", "PGH003"]
+select = ["F401", "F841", "RUF059", "BLE001", "ERA001", "PGH003", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
-"diffeqrust/__init__.py" = ["F401"]  # It only hands names on.
+"__init__.py" = ["F401"]  # It only hands names on.

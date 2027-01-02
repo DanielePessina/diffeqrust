@@ -164,11 +164,12 @@ def _number(v, fixed, unknown):
         raise ValueError(f"PEtab: {v!r} is neither in the model nor in the table of parameters") from None
 
 
+def _refuse(what):
+    raise NotImplementedError(f"PEtab: {what} is not supported yet")
+
+
 def _check(files, network):
     """Raises an error for everything in the tables that has a meaning and that the code above would ignore."""
-    def refuse(what):
-        raise NotImplementedError(f"PEtab: {what} is not supported yet")
-
     tables = {"parameter": files.parameter_df, "observable": files.observable_df, "measurement": files.measurement_df}
     for what, table in tables.items():
         if more := [column for column in table if column not in _COLUMNS[what] and not all(map(_empty, table[column]))]:
@@ -176,20 +177,24 @@ def _check(files, network):
     for what, column, known in [("observable", "noiseDistribution", {"normal"}), ("parameter", "initializationPriorType", {"parameterScaleUniform"}), ("parameter", "initializationPriorParameters", ())]:
         for v in tables[what].get(column, ()):
             if not _empty(v) and v not in known:
-                refuse(f"{column} {v!r}")
+                _refuse(f"{column} {v!r}")
     for name in files.parameter_df.index:
         if name in network.names and name not in network.parameters:
-            refuse(f"{name!r}, which the model works out and the table of parameters also gives,")
+            _refuse(f"{name!r}, which the model works out and the table of parameters also gives,")
+    _check_conditions(files, network)
+
+
+def _check_conditions(files, network):
     estimated = files.parameter_df.index[files.parameter_df["estimate"].astype(int) == 1]
     for name in files.condition_df:
         if name == "conditionName":
             continue
         if name not in network.parameters and name not in network.species:
-            refuse(f"{name!r} in the table of conditions, which is no parameter or species of the model,")
+            _refuse(f"{name!r} in the table of conditions, which is no parameter or species of the model,")
         if name in network.species and any(before is not None for before, _ in _conditions(files)):
-            refuse(f"the species {name!r} in the table of conditions, in a problem that begins at rest,")
+            _refuse(f"the species {name!r} in the table of conditions, in a problem that begins at rest,")
         if name in estimated:
-            refuse(f"{name!r}, which is unknown and also in the table of conditions,")
+            _refuse(f"{name!r}, which is unknown and also in the table of conditions,")
         for v in files.condition_df[name]:
             if _empty(v):
-                refuse(f"an empty entry for {name!r} in the table of conditions")
+                _refuse(f"an empty entry for {name!r} in the table of conditions")

@@ -61,6 +61,23 @@ def test_a_grid_keeps_its_loops():
     assert not irregular(values(m.f._trace)) and not is_written(m.f)
 
 
+def test_long_formulas_keep_their_loops():
+    """The Jacobian of a limiter in both directions takes its places from tables too, but works far more with each number than it looks up."""
+    def rhs(t, y, p):
+        h, change = y.reshape(20, 20), 0
+        for turn in (lambda a: a, np.transpose):
+            q = np.pad(turn(h), ((0, 0), (2, 2)), mode="edge")
+            d = q[:, 1:] - q[:, :-1]
+            edge = q[:, 1:-2] + np.maximum(0.0, np.minimum(d[:, :-2], d[:, 1:-1])) / 2
+            flow = p.speed * edge**2 / (1 + edge)
+            change = change + turn(flow[:, 1:] - flow[:, :-1])
+        return -np.ravel(change)
+
+    m = Model(rhs, np.random.default_rng(3).uniform(1, 2, 400), {"speed": 2.0})
+    assert not is_written(m.f.by_y)
+    assert len(m.f.by_y.code._kept[0].code) < 100_000  # Bytes. Written out, it has more for each entry of the matrix.
+
+
 def test_terms_that_come_together_are_added_once():
     """`a - b` is in three equations, once times -2. That is 6 terms, or 2 and 3 with a sum of its own."""
     def rhs(t, y, p):
@@ -80,7 +97,10 @@ def test_more_inputs_than_steps():
     assert not share_sums(read.way.trace(read.equations))
 
 
-def test_functions_conditions_and_numbers():
+def test_functions_conditions_and_numbers(monkeypatch):
+    """Rates with more operations than places to look up would keep their loops, so this asks for written code."""
+    monkeypatch.setattr(functions, "irregular", lambda loops: True)
+    cache.recent.clear()
     random = np.random.default_rng(1)
     i, j, k = (random.integers(0, 300, 3000) for _ in range(3))
     weight = random.choice([1.0, -1.0, 2.5, -0.5], 3000)
