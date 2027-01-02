@@ -1005,3 +1005,13 @@ Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without 
 | What a function reads is looked up in the notes, without a second `Trace` | | for a model where all states act on all, that was a sixth of the time until ready |
 | The loops that show whether loops are any use are kept for the code. A formula that reads a value in many places is worked out once | | both were done again and again |
 | No other form for the table, and no code in Rust for it | | what is left is spread over some fifty lines, none with more than a tenth of the time |
+
+Model and first BDF solve at a tolerance of 1e-6 with both changes of this day, the loops of derivatives and our own work. 2 January 2027, M1 Pro, one thread, the smaller of two runs, old and new in turn:
+
+| | first answer | a later solve |
+|---|---:|---:|
+| Shallow water, a large grid with limiters | 4.13 -> 1.77 s | 678 -> 546 ms |
+| Coagulation, 500 sizes that all act on all | 0.66 -> 0.37 s | 8.5 -> 8.6 ms |
+| A lithium cell | 0.75 -> 0.41 s | 10.1 -> 8.4 ms |
+| Chromatography | 0.47 -> 0.42 s | 215 -> 211 ms |
+| Predators and prey on a grid | 0.30 -> 0.26 s | 96 -> 96 ms |
