@@ -19,6 +19,7 @@ SUMS = ("contract", "reassoc")    # The terms of a sum may be added in any order
 ON_STACK = 512                    # So many stored values go on the stack. To ask for memory takes about 50 ns.
 LONG = 16                         # A sum of more terms than this is written after all others.
 AT_ONCE = 4                       # So many sums take turns in a loop with more terms than that. With LLVM's usual 2, an M1 waits for each addition.
+FEW = 64                          # LLVM writes out all passes of a loop with fewer if it can. With a table of places, that only costs time.
 FUNCTIONS = {name: f"llvm.{name}" for name in ("exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh")}
 
 
@@ -92,10 +93,10 @@ def _usual_offsets(offsets, lengths):
 
 
 class _For:
-    """`with _For(b, n) as i:` is `for i in range(n)`, for n > 0."""
+    """`with _For(b, n) as i:` is `for i in range(n)`, for n > 0. `hint`: what LLVM should do with it, as a name and a number."""
 
-    def __init__(self, b, n, at_once=None):
-        self.b, self.n, self.at_once = b, n, at_once
+    def __init__(self, b, n, hint=None):
+        self.b, self.n, self.hint = b, n, hint
 
     def __enter__(self):
         b, before = self.b, self.b.block
@@ -111,8 +112,8 @@ class _For:
         next = b.add(self.i, I64(1), flags=("nsw",))
         self.i.add_incoming(next, b.block)
         again = b.cbranch(b.icmp_signed("<", next, self.n), self.body, self.after)
-        if self.at_once:
-            hint = b.module.add_metadata(["llvm.loop.interleave.count", I32(self.at_once)])
+        if self.hint:
+            hint = b.module.add_metadata([f"llvm.loop.{self.hint[0]}", I32(self.hint[1])])
             own = b.module.add_metadata([hint, f"loop {len(b.module.metadata)}"])
             own.operands = (own, hint)  # LLVM knows the hints of a loop by this: the first one is the node itself.
             again.set_metadata("llvm.loop", own)
@@ -192,7 +193,7 @@ class _Writer:
             self._sums(loop, all[:, np.argsort(all[0], kind="stable")])
         else:
             places = self._places(loop, all)
-            with _For(b, I64(count)) as i:
+            with _For(b, I64(count), ("unroll.count", 1) if count < FEW else None) as i:
                 self._pass(loop, [place(i) for place in places])
 
     def _inner(self, loop, offsets, steps, starts, lengths):
@@ -229,7 +230,7 @@ class _Writer:
         places = self._places(loop, all[1:])
         with _For(b, I64(len(starts))) as r:
             first, length, before = self._int(begin, r), self._int(lengths, r), b.block
-            with _For(b, length, AT_ONCE if all.shape[1] >= LONG * len(starts) else None) as i:
+            with _For(b, length, ("interleave.count", AT_ONCE) if all.shape[1] >= LONG * len(starts) else None) as i:
                 sum = b.phi(F64)
                 k = b.add(first, i)
                 new, = self._formulas(loop, [place(k) for place in places])

@@ -48,6 +48,7 @@ A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones 
 | Decision | | Why |
 |---|---|---|
 | A grid gets a loop for the cells inside, without tables, and one for those at the edges | | LLVM then sees that the states of a cell are neighbours and reads them together. The interior and boundary clones of Y. Tang et al., The Pochoir stencil compiler, SPAA 2011, are the same idea |
+| A loop with fewer than 64 passes whose places come from a table is not written out pass by pass | | LLVM did so once the loop had fewer tables. That took 6 ms for each event of a model with 200 events, so its first solve took 3.1 and not 1.9 s. No solve got faster |
 | No copy of the grid with a margin around it | | it would be one more pass over the state in each evaluation, and the loops would have to know what a grid is |
 | At the edges, places that are always as far apart share a table | | two thirds of the tables of a grid with two states in a cell |
 | After a good step the new state and the old one change places | | nobody reads the old one again. The copy was 1% of a solve with 8,192 states, and 3% with 1,000 |
