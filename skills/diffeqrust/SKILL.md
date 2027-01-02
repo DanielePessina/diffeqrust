@@ -111,6 +111,7 @@ To see whether a model is stiff, solve it with `BDF()` and `Tsit5()`. If `Tsit5`
 | `jnp.exp(...)`, `torch.exp(...)` | `np.exp(...)` | the equations are always NumPy, also for JAX and PyTorch |
 | a dose as a narrow pulse in `rhs` | `Event(add("gut"))` and a `schedule` | a step can go over a pulse |
 | `-0.1 * y.blood`, if 0.1 will vary | `-p.ke * y.blood` | a number in `rhs` is compiled in, a parameter is not |
+| SciPy's interpolation of measured values | `np.interp(t, p.hours, p.measured)` | the solver stops at each point, and there are derivatives by the values |
 | a loop over the elements of an array | one NumPy formula for the whole array | it compiles to one loop |
 | `A @ y.c` with a sparse `A` | `sparse_dot(A, y.c)` | SciPy's product cannot be traced |
 
@@ -137,7 +138,6 @@ assert many.ok.all() and many.y.blood.shape == (100, 97)
 
 Say so, and do not invent an argument for it:
 
-- `np.interp` or other measured tables in the equations. `Model.from_function` solves such a model, slowly and without derivatives.
 - Constraints of index above 1, such as a pendulum with a rod of fixed length. Write it with the angle.
 - Limits on a state, such as "never below zero". `constraint(a, b)` means that `a` equals `b`.
 - Second derivatives, and solves on a GPU.

@@ -76,6 +76,26 @@ entropy = lambda t, y, p: {"x": -safe_where(y.x > 0, y.x * np.log(y.x), 0.0)}
 assert Model(entropy, {"x": 0.5}, {}).solve([0, 1]).ok
 ```
 
+## Rates from measured values
+
+`np.interp` reads a table, with straight lines between its points. The solver stops at each point:
+
+```python
+logged = Model(
+    lambda t, y, p: {"level": np.interp(t, p.hours, p.measured) - p.k * y.level},
+    start={"level": 0.0},
+    parameters={"hours": np.array([0.0, 6.0, 12.0, 24.0]), "measured": np.array([2.0, 8.0, 3.0, 3.0]), "k": 0.1},
+)
+print(logged.solve([0, 12, 24]).y.level)
+```
+
+```text
+[ 0.         36.81340151 32.05215755]
+```
+
+- As parameters, the table can differ in each solve, and has derivatives by its values. One that never changes can be plain arrays.
+- The points go up. Outside them, the first or the last value holds. For a value that jumps, use `np.where`.
+
 ## Outputs and integrals
 
 What is measured, if it is not a state. A parameter that only `outputs` uses costs nothing in the solve:
@@ -153,14 +173,14 @@ assert spread.solve([0, 50, 100]).y.c.shape == (3, 1000)
 
 - The Jacobian and its sparsity are found for you. Do not pass them.
 - A warning that names a line means that its formula did not become a loop. It still works, but compiles slowly.
-- Compiled models are kept on disk. `diffeqrust.cache.clear()` deletes them, and `DIFFEQRUST_CACHE=off` keeps none.
+- Compiled models stay in memory. `Model(..., compilation_cache="compiled")` also keeps them in that folder for the next session. Delete the folder to remove them.
 - `DIFFEQRUST_THREADS=4`, set before Python starts, limits the cores that `solve_many` uses. One solve runs on one core.
 
 ## Equations that exist already
 
 | You have | Use |
 |---|---|
-| a function that cannot be traced, such as a table | `Model.from_function(f, start=array)` with `f(t, y)`. Slow, no derivatives |
+| a function that cannot be traced, such as compiled code | `Model.from_function(f, start=array)` with `f(t, y)`. Slow, no derivatives |
 | C code | `Model.from_c("model.c", start, parameters)` |
 | SBML or PEtab files | [derivatives.md](derivatives.md#data-and-files) |
 
