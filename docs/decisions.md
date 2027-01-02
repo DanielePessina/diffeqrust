@@ -14,6 +14,29 @@ On an air chemistry model with 66 substances, `Rodas5P` at 1e-9 had an error of 
 | BDF, Radau5 and the ESDIRK methods stay without a test | | Newton's method solves for what is left again in each round, and so corrects it |
 | LU that weighs the rows before it swaps them | *open* | it would remove the cause, at a price for all methods. The correction is enough so far |
 
+## 2 January 2027: BDF in DAEs, one round of Newton's method where that is safe
+
+In a DAE, each step of BDF had at least two rounds. Without that, a food web had 127 rejected steps in place of 8 at 1e-9, and an amplifier 6,016 in place of 465. In all of these, most of the error was in a constraint, and three of four came after a step with one round. L. Petzold and P. Lötstedt (SIAM J. Sci. Stat. Comput. 7 (1986), 720) say why: what Newton's method leaves in a constraint is in the next error estimate too, and a shorter step does not make it smaller.
+
+| Decision | | Why |
+|---|---|---|
+| A step can have one round, if the speed of convergence is known from an earlier step with the same factors and the same `c` | | as in DASSL and IDA |
+| Not if the factors are now twice as old, or more | | the speed is best just after new factors, and gets worse as the Jacobian ages. With the rule of IDA alone, the food web took 870 steps in place of 478, and small DAEs with bent constraints up to 1.9 times as long |
+| After one round, 0.03 of what is usual may be left | | the error estimate takes differences of up to six states before, which make unrelated errors up to 30 times as large. Without this limit, 2,158 steps of the amplifier were rejected at 1e-9, with it 665 |
+| Not: another scale for the equations with a rate than for the constraints, when old factors are used with another `c` | | alone it removed four of five rejected steps of the amplifier, but with the rules above only 3 % of the evaluations |
+| Not: constraints left out of the error estimate | | IDA can do that. But then nothing watches the error of these states |
+
+Evaluations and times before and after, means of three tolerances close together. The errors are alike. 2 January 2027, M1 Pro, one thread, not a quiet machine, so only the evaluations are exact:
+
+| | 1e-6 | 1e-8 | 1e-10 | Time at 1e-10 |
+|---|---:|---:|---:|---:|
+| Power grid, 3,230 states | 736, 511 | 1,427, 945 | 2,957, 1,939 | 251, 182 ms |
+| Lithium cell, 461 | 770, 698 | 1,565, 1,332 | 3,116, 2,347 | 39, 32 ms |
+| Amplifier, 8 | 7,261, 6,991 | 13,957, 13,786 | 27,684, 26,011 | 7.3, 7.3 ms |
+| Food web, 5,000 | 412, 377 | 742, 749 | 1,433, 1,372 | 332, 352 ms |
+
+It loses where constraints are strongly bent: the food web takes 4 to 9 % longer from 1e-8 on, and DAEs of two to five states between 8 % less and 11 % more.
+
 ## 2 January 2027: how exact a linear solve has to be, for Rosenbrock methods
 
 With `y' = -y^2` and `u' = K (y^2 - u (1 + y))`, `Rodas5P` at 1e-12 needed 887 steps for `K = 1e7` and 3,990 for `K = 1e11`, many of them repeated. Now it is 880.

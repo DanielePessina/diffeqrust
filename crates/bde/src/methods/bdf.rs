@@ -50,6 +50,10 @@ pub(crate) const AGE: usize = 30;
 /// The Automatic Control of Numerical Integration, CWI Quarterly 11 (1998), 55.
 pub(crate) const SLOW: f64 = 0.2;
 
+/// In a DAE, a step with one round may leave only this part of what Newton's method may leave. What it leaves is known only from an earlier
+/// step, and the error estimate takes differences of states: of order 6 they make unrelated errors `sqrt(924)`, about 30, times as large.
+const ONE_ROUND: f64 = 0.03;
+
 /// The step size changes only for a gain of this much.
 pub(crate) const WORTH: f64 = 1.5;
 
@@ -408,6 +412,8 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
     let mut new_j = true;
     // How much of the error a round of Newton's method leaves.
     let mut rate = 1.0f64;
+    // In a DAE: the `c` and the age of the factors when that was measured.
+    let (mut c_measured, mut age_measured) = (0.0, 0);
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     r.status = Status::MaxSteps;
@@ -573,10 +579,11 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                 }
                 sens.rate = 1.0;
             }
-            // In a DAE an error that Newton's method leaves in a constraint does not fade when steps get shorter,
-            // so how fast it converges is measured in each step.
-            if cache.linear.is_dae {
-                rate = 0.99;
+            // In a DAE an error that Newton's method leaves in a constraint does not fade when steps get shorter, and the next error estimate
+            // sees it: L. Petzold and P. Lötstedt, SIAM J. Sci. Stat. Comput. 7 (1986), 720. So a rate from an earlier step counts only for the
+            // same `c`, as in IDA of SUNDIALS (`IDANls`), and until the factors are twice as old: the Jacobian changes meanwhile.
+            if cache.linear.is_dae && (c != c_measured || age >= 2 * age_measured) {
+                rate = 1.0;
             }
             // Derivatives need steps that are solved well. With another `c` the old factors are less good, so measure it anew.
             if wanted && c != c_of {
@@ -619,6 +626,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                 for_size!(n, apply::<>(&cache.linear_rhs, &guess, &mut corr, &mut cache.y_new));
                 // How fast do the corrections shrink? Stop if they grow.
                 if round > 0 {
+                    (c_measured, age_measured) = (c, age);
                     rate = if cache.linear.is_dae && round == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
                     if size > SLOW * previous && j_age > 0 {
                         new_j = true;
@@ -628,8 +636,12 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                     }
                 }
                 // Done if the error that is left is small enough.
-                let rest = if cache.linear.is_dae && rate < 1.0 { rate / (1.0 - rate) } else { rate.min(1.0) };
-                if size * rest * error_part(k) <= newton {
+                let first = cache.linear.is_dae && round == 0;
+                // The first test has a rate from before, and 1 says that there is none.
+                let left = if first { rate.min(0.99) } else { rate };
+                let rest = if cache.linear.is_dae && left < 1.0 { left / (1.0 - left) } else { left.min(1.0) };
+                let enough = if first { ONE_ROUND * newton } else { newton };
+                if size * rest * error_part(k) <= enough {
                     converged = true;
                     // After one round, its correction is the whole one.
                     moved = if round == 0 { size } else { rms(&corr[..n], &error_weights[..n]) };

@@ -79,7 +79,7 @@ The error estimate of Rodas5 is exactly zero for a term that depends only on the
 
 - A mass matrix can be singular without an empty row. We find out by solving with it.
 - At the start, and after each event and dose, the state is moved onto the constraints (`crates/bde/src/stepping/start.rs`). What has a derivative keeps its value. If that fails, the status is `Inconsistent`.
-- In BDF, an error that Newton's method leaves in a constraint does not fade with shorter steps, so there the speed of convergence is measured in each step.
+- In BDF, an error that Newton's method leaves in a constraint does not fade with shorter steps, and spoils the error estimate of the next step. So a step has a single round only if the speed of convergence is known from an earlier step with the same factors, when they were at least half as old, and if 0.03 of what is usual is left.
 
 - In ESDIRK that speed is measured in every stage, for the same reason. On the food web, at 40 saved times and tolerances from 1e-3 to 1e-7, its errors were up to 43 times the tolerance, and now up to 15; in the middle 6.8 before and 2.1 now. It takes up to 16% more instructions at the same tolerance, and fewer evaluations at equal error (0.77 times).
 
