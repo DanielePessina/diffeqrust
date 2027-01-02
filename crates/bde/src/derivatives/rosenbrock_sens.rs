@@ -197,7 +197,7 @@ impl RosenbrockSensitivities {
             for ((k, side), rest) in k.chunks_exact(n).zip(self.linear_rhs.chunks_exact(n)).zip(self.rest.chunks_exact_mut(n)) {
                 l.residual(k, side, rest);
             }
-            // Times `c`, this is about the error it causes in the columns.
+            // Times `c`, this is about the error it causes in the columns, or more: see `correct` in rosenbrock.rs.
             if c.abs() * worst(&self.rest, &self.error_weights, n) <= 1e-6 {
                 return true;
             }
@@ -205,6 +205,9 @@ impl RosenbrockSensitivities {
             self.sens.solve(l, &mut self.rest);
             for (k, rest) in k.iter_mut().zip(&self.rest) {
                 *k += rest;
+            }
+            if worst(&self.rest, &self.error_weights, n) <= 1e-6 {
+                return true;
             }
         }
         false

@@ -10,6 +10,9 @@ mod choose;
 mod constraint_tests;
 mod derivatives;
 #[cfg(test)]
+#[path = "tests/fast_state_tests.rs"]
+mod fast_state_tests;
+#[cfg(test)]
 #[path = "tests/late_start_tests.rs"]
 mod late_start_tests;
 mod linear;
