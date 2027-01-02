@@ -2,6 +2,14 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: the slope of a root at 0
+
+| Decision | Why |
+|---|---|
+| In `np.sqrt(np.maximum(x, 0))`, the root of exactly 0 is the number 0, without a slope. It is the same for every power whose base has a choice in it | the chain rule gives infinity times 0 for `x` below 0, so implicit methods failed once a tank was empty. |
+| It is done where the model is read, and not in the derivatives | there are several ways to them, and each would need it |
+| `np.sqrt(x)` alone keeps its infinite slope at 0 | that is its slope |
+
 ## 2 January 2027: events and rates in SBML
 
 The last three problems of the benchmark collection can be read, which makes all 35.

@@ -20,12 +20,25 @@ def _smaller(a, b):
     return se.Piecewise((a, a <= b), (b, True))
 
 
+def _power(a, b):
+    """`a ** b`. The slope of a root is infinite at 0. In `sqrt(maximum(x, 0))` that would be infinity times 0 for every `x` below 0, where nothing
+    changes. So if `a` has a choice in it, its root at 0 is the number 0, which has no slope."""
+    if b.is_Integer or not _has_choice(a):
+        return a ** b
+    apart = [a < 0, 0 < a] if b.is_Number else [a < 0, 0 < a, b <= 0]
+    return a ** b if b.is_Number and not float(b) > 0 else se.Piecewise((a ** b, se.Or(*apart)), (0, True))
+
+
+def _has_choice(f):
+    return isinstance(f, se.Piecewise) or isinstance(f, (se.Add, se.Mul)) and any(map(_has_choice, f.args))
+
+
 # What each NumPy function becomes. SymEngine cannot differentiate its own `Max`, `Min` and `Abs`, but it can a choice.
 _FORMULAS = {
     np.add: lambda a, b: a + b, np.subtract: lambda a, b: a - b, np.multiply: lambda a, b: a * b,
-    np.true_divide: lambda a, b: a / b, np.power: lambda a, b: a ** b, np.float_power: lambda a, b: a ** b,
+    np.true_divide: lambda a, b: a / b, np.power: _power, np.float_power: _power,
     np.negative: lambda a: -a, np.positive: lambda a: a,
-    np.square: lambda a: a ** 2, np.reciprocal: lambda a: 1 / a, np.sqrt: se.sqrt, np.cbrt: lambda a: a ** se.Rational(1, 3),
+    np.square: lambda a: a ** 2, np.reciprocal: lambda a: 1 / a, np.sqrt: lambda a: _power(a, se.Rational(1, 2)), np.cbrt: lambda a: _power(a, se.Rational(1, 3)),
     np.exp: se.exp, np.exp2: lambda a: 2 ** a, np.expm1: lambda a: se.exp(a) - 1,
     np.log: se.log, np.log1p: lambda a: se.log(1 + a), np.log2: lambda a: se.log(a) / se.log(2), np.log10: lambda a: se.log(a) / se.log(10),
     np.sin: se.sin, np.cos: se.cos, np.tan: se.tan, np.arcsin: se.asin, np.arccos: se.acos, np.arctan: se.atan,
