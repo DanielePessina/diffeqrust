@@ -77,15 +77,15 @@ pub struct SolverOptions<'a> {
     /// `Kvaerno3` 0.01, and in Radau5 about 0.03.
     pub newton_tol: Option<f64>,
     /// A factor on the step size that the error estimate allows, in all methods but BDF. None: 0.9, in the ESDIRK methods 0.7.
-    pub safety: Option<f64>,
+    pub safety_factor: Option<f64>,
     /// For how many steps BDF and the ESDIRK methods may keep a Jacobian, if Newton's method goes well with it. 0: each
     /// factorisation gets a new one. None: 50 if it takes more than 10 evaluations, by differences, otherwise 0.
     /// See docs/jacobian-reuse.md.
     pub keep_jacobian: Option<usize>,
     /// An explicit method goes on with this implicit one where the model is stiff; see `methods/auto.rs`.
     pub stiff: Option<Method>,
-    /// `safety` of that method.
-    pub stiff_safety: Option<f64>,
+    /// `safety_factor` of that method.
+    pub stiff_safety_factor: Option<f64>,
     /// Who solves the linear systems, only for BDF.
     pub linear: LinearSolver,
     /// A state saved at the instant of an event or a stop is the one before it, not the one after.
@@ -104,10 +104,10 @@ impl Default for SolverOptions<'_> {
             min_newton_iterations: 1,
             max_newton_iterations: None,
             newton_tol: None,
-            safety: None,
+            safety_factor: None,
             keep_jacobian: None,
             stiff: None,
-            stiff_safety: None,
+            stiff_safety_factor: None,
             linear: LinearSolver::Auto,
             before: false,
         }
@@ -161,7 +161,7 @@ pub(crate) fn valid(o: SolverOptions<'_>, n: usize, y: &[f64], t0: f64, t1: f64)
     let options = floors && o.rtol >= 0.0 && o.h0 >= 0.0 && o.h_max >= 0.0;
     // Of an option that was not given, nothing can be wrong.
     let part = |given: Option<f64>| given.is_none_or(|part| part > 0.0 && part <= 1.0);
-    let parts = part(o.newton_tol) && part(o.safety) && part(o.stiff_safety) && o.max_newton_iterations != Some(0);
+    let parts = part(o.newton_tol) && part(o.safety_factor) && part(o.stiff_safety_factor) && o.max_newton_iterations != Some(0);
     options && parts && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
 }
 

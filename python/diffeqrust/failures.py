@@ -18,7 +18,7 @@ def reasons(model, codes, ends, y, p, wanted, with_columns, with_curves):
         some = failed[begin:begin + together]
         named = _diagnose(model, ends[some], y[some], p[some], wanted, with_columns, with_curves)
         for i, text in zip(some.tolist(), named):
-            errors[i] = _core.reason(codes[i], ends[i], bool(model.balanced) and np.isfinite(y[i, len(model._y):]).all()) + text
+            errors[i] = _core.reason(codes[i], ends[i], bool(model.constrained) and np.isfinite(y[i, len(model._y):]).all()) + text
     return errors
 
 
@@ -60,7 +60,7 @@ def _names_of_states(model):
 
 def _names_of_rates(model):
     own = len(model._states)
-    return [f"the balance of {s}" if s in model.balanced else f"d{s}/dt" for s in model._states] + [f"the rate of {s}" for s in _names_of_states(model)[own:]]
+    return [f"the constraint of {s}" if s in model.constrained else f"d{s}/dt" for s in model._states] + [f"the rate of {s}" for s in _names_of_states(model)[own:]]
 
 
 def _name_bad(bad, values, name):

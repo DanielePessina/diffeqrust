@@ -55,7 +55,7 @@ const MOST_ITERATIONS: usize = 7;
 const FAST: f64 = 0.1;
 const GAIN: f64 = 2.0;
 
-/// `SolverOptions::safety`, if it is not given: the part of the step size that the error estimate allows which is really taken.
+/// `SolverOptions::safety_factor`, if it is not given: the part of the step size that the error estimate allows which is really taken.
 const SAFE: f64 = 0.9;
 
 /// The three stages of a step, one state after another.
@@ -319,7 +319,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
         return SolveReport::new(Status::BadInput, t0);
     }
     let most = o.max_newton_iterations.unwrap_or(MOST_ITERATIONS);
-    let safety = o.safety.unwrap_or(SAFE);
+    let safety_factor = o.safety_factor.unwrap_or(SAFE);
     let mut r = SolveReport::new(Status::Success, t0);
     // Room for the state, and for the stages of the last good step.
     cache.fit(all, 3 * n);
@@ -522,7 +522,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
             }
         }
         // Many iterations are a sign that a larger step would fail.
-        let safe = safety * (2 * most + 1) as f64 / (2 * most + s.iterations) as f64;
+        let safe = safety_factor * (2 * most + 1) as f64 / (2 * most + s.iterations) as f64;
         // Newton's method failed or the error is too large: try again with a shorter step.
         if !(err <= 1.0) {
             r.rejected += 1;
@@ -565,7 +565,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
             scale_atol(step_atol.options(asked), by, &mut inner_atol);
         }
         // Choose the next step size from the error, and from how it changed since the last step.
-        let mut grow = (safe * err.powf(-0.25)).min(safety * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
+        let mut grow = (safe * err.powf(-0.25)).min(safety_factor * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }

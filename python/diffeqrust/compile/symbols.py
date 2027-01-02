@@ -138,7 +138,7 @@ def safe_where(condition, a, b):
         return np.where(condition, a, b)
 
 
-class Balance:
+class Constraint:
     """In place of a rate of change: an equation that always holds. `off` is how far its two sides are from each other."""
     __slots__ = ("off",)
 
@@ -146,14 +146,14 @@ class Balance:
         self.off = off
 
 
-def balance(a, b):
+def constraint(a, b):
     """For a state without a rate of change: the solver finds it so that `a` equals `b` at every time.
 
-    `{"free": balance(y.total, y.free + bound)}`. Both sides may be arrays. The start of such a state is a first guess.
+    `{"free": constraint(y.total, y.free + bound)}`. Both sides may be arrays. The start of such a state is a first guess.
     """
     if notes := _notes(a, b):
-        return notes.balance(a - b)
-    return _each(lambda a, b: Balance(a - b), a, b)
+        return notes.constraint(a - b)
+    return _each(lambda a, b: Constraint(a - b), a, b)
 
 
 class Integrals:

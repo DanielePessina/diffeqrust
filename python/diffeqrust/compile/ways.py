@@ -15,7 +15,7 @@ from .arrays import Recorder, Traced, Value
 from .functions import Function, TracedFunction
 from .loops import Trace, _needed, values, written_size
 from .reading import Reading
-from .symbols import Balance, Integrals, Switches, _integrals, formula, noting, symbols
+from .symbols import Constraint, Integrals, Switches, _integrals, formula, noting, symbols
 
 # ---- The choice, all in one place.
 COMPILE = ("auto", "quick", "optimized")
@@ -93,9 +93,9 @@ class BySymbols:
         flags = self._switches.flags
         return self._switches.functions(), [at_equal for _, _, at_equal in flags]
 
-    def balances(self, values):
-        """Which of these values are a balance, and the values with what has to be zero in place of each balance."""
-        return [isinstance(v, Balance) for v in values], [v.off if isinstance(v, Balance) else v for v in values]
+    def constraints(self, values):
+        """Which of these values are a constraint, and the values with what has to be zero in place of each constraint."""
+        return [isinstance(v, Constraint) for v in values], [v.off if isinstance(v, Constraint) else v for v in values]
 
     def formulas(self, values):
         """The formulas of these values, and which of them are conditions."""
@@ -171,12 +171,12 @@ class ByNotes:
     def switches(self):
         return self
 
-    def balances(self, values):
-        """Which of these values are a balance, and the values with what has to be zero in place of each balance."""
+    def constraints(self, values):
+        """Which of these values are a constraint, and the values with what has to be zero in place of each constraint."""
         there, values = [False] * len(values), list(values)
         traced = [i for i, v in enumerate(values) if isinstance(v, Traced)]
         kinds, offs, _ = self.notes.look(np.array([values[i].rows for i in traced], np.int64))
-        for k in np.flatnonzero(kinds == N.BALANCE).tolist():
+        for k in np.flatnonzero(kinds == N.CONSTRAINT).tolist():
             there[traced[k]], values[traced[k]] = True, self.notes.values(int(offs[k]))
         return there, values
 
@@ -187,8 +187,8 @@ class ByNotes:
             raise TypeError("a model needs numbers")
         # All are looked up at once: a model can have very many equations.
         kinds = self.notes.look(np.array(rows, np.int64))[0].tolist()
-        if N.BALANCE in kinds:
-            raise TypeError("a model needs numbers and symbols, not Balance")
+        if N.CONSTRAINT in kinds:
+            raise TypeError("a model needs numbers and symbols, not Constraint")
         return rows, [kind in N.CONDITIONS for kind in kinds]
 
     def integrals(self, first):
@@ -314,11 +314,11 @@ def _moving(notes):
 
 
 def _check(notes):
-    """Raises an error if a condition or a balance is used as a number, or a number as a condition."""
+    """Raises an error if a condition or a constraint is used as a number, or a number as a condition."""
     op, a, b, c, _ = notes.table()
     kinds = np.append(np.isin(op, N.CONDITIONS), False)
     numbers = (op >= N.NEG) | (op == N.LESS) | (op == N.LESS_EQUAL)
     wrong = numbers & (kinds[a] | kinds[b]) | (op == N.WHERE) & (~kinds[a] | kinds[b] | kinds[c]) | np.isin(op, (N.AND, N.OR, N.NOT, N.FLAG)) & ~kinds[a]
-    balances = np.append(op == N.BALANCE, False)
-    if wrong.any() or (balances[a] | balances[b] | balances[c])[op > N.INPUT].any() or kinds[notes.term].any() or balances[notes.term].any():
-        raise TypeError("a condition or a balance is not a number")
+    constraints = np.append(op == N.CONSTRAINT, False)
+    if wrong.any() or (constraints[a] | constraints[b] | constraints[c])[op > N.INPUT].any() or kinds[notes.term].any() or constraints[notes.term].any():
+        raise TypeError("a condition or a constraint is not a number")

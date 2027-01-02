@@ -2,13 +2,13 @@
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Auto, Dopri5, Event, KenCarp4, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, Rosenbrock23, TRBDF2, Tsit5, add, balance
+from diffeqrust import BDF, Auto, Dopri5, Event, KenCarp4, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, Rosenbrock23, TRBDF2, Tsit5, add, constraint
 
 T = np.linspace(0, 10, 11)
 # `x` is pulled to a slow wave, and not in a linear way.
 PULLED = Model(lambda t, y, p: {"x": -p.rate * (y.x - np.cos(t)) * (1 + y.x**2)}, {"x": 1.0}, {"rate": 50.0}, events={"dose": Event(add("x"))})
 # `z` is `sin(t)`, through a constraint that is not straight.
-BENT = Model(lambda t, y, p: {"x": np.cos(t) * (1 + 3 * p.bend * y.z**2), "z": balance(y.z + p.bend * y.z**3, y.x)}, {"x": 0.0, "z": 0.0}, {"bend": 0.001})
+BENT = Model(lambda t, y, p: {"x": np.cos(t) * (1 + 3 * p.bend * y.z**2), "z": constraint(y.z + p.bend * y.z**3, y.x)}, {"x": 0.0, "z": 0.0}, {"bend": 0.001})
 
 
 def work(model, solver, p=None, **options):
@@ -24,8 +24,8 @@ def test_newtons_method(method):
 
 @pytest.mark.parametrize("method", [Rodas5P, Kvaerno5, Radau5, Tsit5])
 def test_safety(method):
-    assert work(PULLED, method(safety=0.5))["accepted"] > work(PULLED, method())["accepted"]
-    assert work(PULLED, method(safety=0.7 if method is Kvaerno5 else 0.9)) == work(PULLED, method())
+    assert work(PULLED, method(safety_factor=0.5))["accepted"] > work(PULLED, method())["accepted"]
+    assert work(PULLED, method(safety_factor=0.7 if method is Kvaerno5 else 0.9)) == work(PULLED, method())
 
 
 def test_two_iterations_in_each_step():
@@ -42,9 +42,9 @@ def test_first_step(method):
     np.testing.assert_allclose(short.y["x"], exact.y["x"], atol=1e-4)
 
 
-@pytest.mark.parametrize("solver", [BDF(newton_tol=0.001, first_step=1e-5, max_newton_iterations=3, min_newton_iterations=2), Kvaerno3(newton_tol=0.1, safety=0.5),
-                                    Radau5(newton_tol=1e-3, safety=0.5), Rodas5P(safety=0.5, first_step=1e-5), Tsit5(safety=0.5),
-                                    Auto(nonstiff=Tsit5(safety=0.8), stiff=Rodas5P(safety=0.7), first_step=1e-5)])
+@pytest.mark.parametrize("solver", [BDF(newton_tol=0.001, first_step=1e-5, max_newton_iterations=3, min_newton_iterations=2), Kvaerno3(newton_tol=0.1, safety_factor=0.5),
+                                    Radau5(newton_tol=1e-3, safety_factor=0.5), Rodas5P(safety_factor=0.5, first_step=1e-5), Tsit5(safety_factor=0.5),
+                                    Auto(nonstiff=Tsit5(safety_factor=0.8), stiff=Rodas5P(safety_factor=0.7), first_step=1e-5)])
 def test_a_batch_and_derivatives_have_them_too(solver):
     rates = np.array([1.0, 20.0, 40.0, 60.0, 80.0])
     many = PULLED.solve_many(T, {"rate": rates}, solver=solver)
@@ -67,7 +67,7 @@ def test_auto_gives_its_methods_their_own():
     for other in (BDF(newton_tol=1e-4), BDF(min_newton_iterations=2), BDF(max_order=2), BDF(max_newton_iterations=1)):
         r = work(PULLED, Auto(stiff=other), stiff)
         assert r["stiff_from"] == usual["stiff_from"] and r["evals"] != usual["evals"]
-    first, second = (work(PULLED, Auto(**given, stiff=Rodas5P(safety=safety)), stiff) for given, safety in (({}, 0.6), ({"nonstiff": Dopri5(safety=0.6)}, None)))
+    first, second = (work(PULLED, Auto(**given, stiff=Rodas5P(safety_factor=safety_factor)), stiff) for given, safety_factor in (({}, 0.6), ({"nonstiff": Dopri5(safety_factor=0.6)}, None)))
     both = work(PULLED, Auto(stiff=Rodas5P), stiff)
     assert first["stiff_from"] == both["stiff_from"] and first["accepted"] > both["accepted"]
     assert second["stiff_from"] != both["stiff_from"]
@@ -86,7 +86,7 @@ def test_what_auto_has_itself_is_not_for_its_methods():
 
 def test_a_method_refuses_what_it_does_not_have():
     for method, option in ((Tsit5, "newton_tol"), (Rodas5P, "max_newton_iterations"), (Kvaerno5, "min_newton_iterations"), (Radau5, "min_newton_iterations"),
-                           (BDF, "safety"), (Auto, "safety"), (Auto, "newton_tol"), (Rosenbrock23, "newton_tol")):
+                           (BDF, "safety_factor"), (Auto, "safety_factor"), (Auto, "newton_tol"), (Rosenbrock23, "newton_tol")):
         with pytest.raises(TypeError, match=option):
             method(**{option: 1})
 
@@ -96,7 +96,7 @@ def test_a_method_refuses_what_it_does_not_have():
 def test_wrong_values(option, wrong):
     with pytest.raises(ValueError, match=f"BDF: {option}"):
         BDF(**{option: wrong})
-    with pytest.raises(ValueError, match="Tsit5: safety"):
-        Tsit5(safety=1.1)
+    with pytest.raises(ValueError, match="Tsit5: safety_factor"):
+        Tsit5(safety_factor=1.1)
     with pytest.raises(ValueError, match="here 2"):
         BDF(min_newton_iterations=3, max_newton_iterations=2)

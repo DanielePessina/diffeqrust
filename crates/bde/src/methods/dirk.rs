@@ -39,7 +39,7 @@ const STEPS: usize = 30;
 /// The most iterations of Newton's method in a stage, if `SolverOptions::max_newton_iterations` does not say another number.
 const MOST_ITERATIONS: usize = 6;
 
-/// `SolverOptions::safety`, if it is not given: the part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
+/// `SolverOptions::safety_factor`, if it is not given: the part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
 /// `SAFE^q` of the allowed one. With 0.9 the work at equal error is the same, but the error at a given tolerance about twice as large.
 const SAFE: f64 = 0.7;
 
@@ -279,7 +279,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     }
     let newton = o.newton_tol.unwrap_or(if M::order() == 3 { STAGE_AT_ORDER_3 } else { STAGE });
     let most = o.max_newton_iterations.unwrap_or(MOST_ITERATIONS);
-    let safety = o.safety.unwrap_or(SAFE);
+    let safety_factor = o.safety_factor.unwrap_or(SAFE);
     let mut r = SolveReport::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
@@ -543,7 +543,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         if err > 1.0 || err.is_nan() {
             r.rejected += 1;
             rejected = true;
-            h = step * if err.is_finite() { (safety * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            h = step * if err.is_finite() { (safety_factor * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
             trouble = why_failed(false, err.is_finite());
             continue;
         }
@@ -586,7 +586,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         columns.next();
         // Choose the next step size from this error, and from how it changed since the last step.
         let err = err.max(1e-10);
-        let mut grow = (safety * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
+        let mut grow = (safety_factor * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }

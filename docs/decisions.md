@@ -2,6 +2,14 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: `constraint` and `safety_factor`
+
+| Decision | | Why |
+|---|---|---|
+| `balance(a, b)` is now `constraint(a, b)`, and `Model.from_c(balances=...)` is `constraints=` | | a mass or energy balance in chemical engineering often has a rate of change, and this has none. "Constraint" is a usual word for DAEs, and the guide had it already. It always means that both sides are equal |
+| The option `safety` is now `safety_factor`, in Python and in Rust | | the term of the textbooks. It says that the number multiplies the step size |
+| The old names are gone, without a transition | | no version is released yet |
+
 ## 2 January 2027: what changes the steps or the accuracy is an option
 
 Newton's method and the step size had fixed limits. The user decided that what has a real effect on a simulation is an option of the method, with the former number as its default.

@@ -210,8 +210,8 @@ class Recorder(N.Notes):
                 new[at] = self.many(kind, self.flags(a[at]))
         return new[inverse].reshape(np.shape(rows))
 
-    def balance(self, off):
-        return self.values(self.apply(N.BALANCE, off.rows))
+    def constraint(self, off):
+        return self.values(self.apply(N.CONSTRAINT, off.rows))
 
     def sparse_dot(self, matrix, y):
         entries = matrix.tocoo()

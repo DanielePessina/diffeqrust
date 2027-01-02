@@ -10,7 +10,7 @@ A model is stiff if some parts of it change much faster than others, such as a r
 
 ## DAE
 
-A model in which some equations always hold, such as a balance, next to those that say how fast things change. The letters stand for differential-algebraic equation.
+A model in which some equations, called constraints, always hold, next to those that say how fast things change. The letters stand for differential-algebraic equation.
 
 ## Event
 
