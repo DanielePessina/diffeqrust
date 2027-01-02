@@ -17,6 +17,7 @@ CONDITIONS = (LESS, LESS_EQUAL, AND, OR, NOT, FLAG, SAME)  # SAME: a flag at whi
 TIME, STATE, PARAMETER, SWITCH, AMOUNT, ALONG, ALONG_TIME, ALONG_PARAMETER = range(8)
 
 ZERO, ONE = 0, 1    # The rows of the numbers 0 and 1. So arrays that NumPy fills with zeros, as `np.tril` does, are right as they are.
+LINE = 8            # Numbers that the processor loads together.
 ROWS = 5_000_000    # A model with more steps than this is too large to be written out.
 
 
@@ -71,9 +72,12 @@ class Notes:
 
     def many(self, op, *args, value=None):
         """A step on arrays of rows with one shape. Returns the new rows in that shape."""
-        shape, size = args[0].shape, args[0].size
+        size = args[0].size
         if not size:
-            return np.empty(shape, np.int64)
+            return np.empty(args[0].shape, np.int64)
+        axes = _nearest_last(args)
+        args = [a.transpose(axes) for a in args]
+        shape, back = args[0].shape, np.argsort(axes)
         args = [np.array(a).ravel() for a in args]  # Copies, as the user may write into these arrays later.
         key = None
         if op != SUM:
@@ -82,7 +86,7 @@ class Notes:
                 digest.update(np.ascontiguousarray(column))
             key = digest.digest()
             if key in self._known:
-                return self._known[key].reshape(shape).copy()
+                return self._known[key].reshape(shape).transpose(back).copy()
         if self.lines is not None:
             self.lines.append((self.count, _line()))
         self._close()
@@ -93,7 +97,7 @@ class Notes:
         self._grow(size)
         if key:
             self._known[key] = rows
-        return rows.reshape(shape).copy()
+        return rows.reshape(shape).transpose(back).copy()
 
     def _grow(self, size):
         self.count += size
@@ -213,6 +217,22 @@ class Notes:
             return None
         steps = np.searchsorted([first for first, _ in self.lines], rows, side="right") - 1
         return self.lines[np.bincount(np.maximum(steps, 0)).argmax()][1]
+
+
+def _nearest_last(args):
+    """The axes of these arrays of rows, in the order in which a loop goes through them. It is the usual one, unless neighbours along the last axis are far
+    apart, as in `h.T`: then the axis with the nearest ones is last. What is worked out next to each other is also stored so. NumPy's own loops order
+    their axes by distance too (`order="K"` of `np.nditer`)."""
+    axes = list(range(args[0].ndim))
+    if len(axes) < 2:
+        return axes
+    middle = [n // 2 for n in args[0].shape]
+    line = lambda a, k: a[(*middle[:k], slice(None), *middle[k + 1:])]
+    far = [sum(float(np.median(np.abs(np.diff(line(a, k))))) for a in args) if args[0].shape[k] >= LINE else np.inf for k in axes]
+    nearest = int(np.argmin(far))
+    if far[-1] > LINE * len(args) and far[nearest] < far[-1]:
+        axes.append(axes.pop(nearest))
+    return axes
 
 
 _OWN = str(Path(__file__).parents[1])

@@ -48,6 +48,8 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 LLVM then lets a plain loop do two or more passes at once, in the lanes of the processor. A call of the system's `exp` would stop that, so loops of the equations, outputs and events get our own version: see [exp and others in loops](#exp-and-others-in-loops).
 
+Before that, loops with the same passes become one, in the order of memory: see [Fewer loops](#fewer-loops).
+
 Sums that are neighbours, such as those of the convolution above, are added up 32 at a time: see [Neighbouring sums](#neighbouring-sums).
 
 If most passes read at places that follow no rule, as in a network, every pass is written out instead: see [Networks](#networks).
@@ -57,6 +59,28 @@ If most passes read at places that follow no rule, as in a network, every pass i
 The loops of the Jacobian are found when the model is made, so a warning about them comes at once. Its machine code waits for the first method that needs it: explicit methods never do.
 
 Second derivatives, which Rosenbrock methods need, are more steps in the same notes: `along.py` has one rule for each kind of step.
+
+## Fewer loops
+
+Step 2 stores whatever several formulas read. In a grid with a limiter these are many arrays, and a pass of each loop does little more than load and store. So `fusing.py` makes fewer loops of them, in two steps:
+
+```
+for i:  s[i] = a[i] * b[i]             for i:  s    = a[i] * b[i]
+for i:  u[i] = s[i] + c[i]      ->             u[i] = s + c[i]
+for i:  v[i] = s[i] - c[i]                     v[i] = s - c[i]
+```
+
+**1. Loops with the same passes become one.** They have as many passes, and read some number in the same pass. Here these are the loops of `u` and `v`.
+
+**2. A value that only one pass reads is worked out there**, and stays in a register. What several passes read, such as the flux between two cells, is still worked out once and stored. So no step is done twice.
+
+The order of the passes matters too. For `h.T`, the usual order of an array jumps from one row of memory to another, and places that jump in several ways need a table. So the steps on an array go along its nearest neighbours (`_nearest_last` in `notes.py`), as NumPy's own loops do. The results are worked out in the order in which the values that they read are stored.
+
+Two kinds of loops stay as they are: sums, and those that call a function such as `exp`. Storing what `exp` gives costs little beside the call, and in a loop that writes every third number it would be a slower one: see [exp and others in loops](#exp-and-others-in-loops).
+
+Derivatives get the order, but their loops are not made fewer. Code without loops needs neither.
+
+TIMES
 
 ## Neighbouring sums
 

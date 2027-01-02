@@ -739,3 +739,16 @@ Trials on an M1 Pro, one thread.
 | 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
 | Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
 | The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
+
+## 2 January 2027: fewer loops over large arrays
+
+| Decision | | Why |
+|---|---|---|
+| Loops with the same passes become one, and a value that only one pass reads is not stored: `compile/fusing.py` | | loads and stores were most of the work of a grid with limiters. Numbers in [loops.md](loops.md#fewer-loops) |
+| No step is done twice to save a load | | then no rule about costs is needed, and no formula gets slower |
+| A pass keeps such a value under a name, `Loop.own`. It is not put into the formulas that read it | | with `x = g(x, x)` in 30 rounds, one formula would have 2^30 parts. And the arithmetic stays the same |
+| A loop that calls `exp` or another function stays as it is | | joined to one that writes every fourth number, it lost our own `exp` for the system's |
+| A formula keeps its own symbols when it moves | | SymEngine orders a sum by their names. So the results are the same bit for bit, until LLVM makes one instruction of a product and a sum |
+| Sums keep their loops, and derivatives too | *open* | sums of neighbours need a simple form. For derivatives it was not tried |
+| Steps on an array go along its nearest neighbours, if those of the last axis are more than 8 numbers apart | | `h.T` gave loops that took each place from a table. NumPy orders its axes by distance too |
+| The smaller and the larger of two numbers are two formulas | | as one formula, each loop read a mix of values from two others, which then had to be stored |

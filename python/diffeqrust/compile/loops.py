@@ -185,10 +185,11 @@ def _needed(notes, out):
 
 class Loop:
     """`for k: base[target[k]] = formula`, or `+=` with `add`, for each (target, formula) in `statements`. `base` is "out" or "stored".
-    `slots` says for every `k` which number each symbol of the formulas is."""
+    `slots` says for every `k` which number each symbol of the formulas is. `own`: more symbols, which each pass works out first
+    and keeps for itself: (symbol, formula, which symbol of the loop each one in the formula is)."""
 
     def __init__(self, slots, statements, base, add):
-        self.slots, self.statements, self.base, self.add = slots, statements, base, add
+        self.slots, self.statements, self.base, self.add, self.own = slots, statements, base, add, []
 
     def __len__(self):
         return len(self.statements[0][0])
@@ -236,7 +237,9 @@ class View:
             np.maximum.at(last, which, self.stage[terms])
             self.stage[sums] = last + 1
             a, b, c = (side[rest] for side in (trace.a, trace.b, trace.c))
-            keys, inverse = np.unique((op[rest] << 54) + (self.kind(a) << 36) + (np.where(exponent[b], exponent[b], self.kind(b)) << 18) + self.kind(c), return_inverse=True)
+            # The smaller and the larger of two numbers are two formulas: one gives what its condition has on the left, the other what it has on the right.
+            left = (op[rest] == N.WHERE) & (trace.a[a] == b)
+            keys, inverse = np.unique((left.astype(np.int64) << 60) + (op[rest] << 54) + (self.kind(a) << 36) + (np.where(exponent[b], exponent[b], self.kind(b)) << 18) + self.kind(c), return_inverse=True)
             if len(known) + len(keys) > MOST_FORMS:
                 raise NoLoops("hardly any formula occurs twice", trace.origin[rest])
             self.form[rest] = np.array([known.setdefault(k, len(known) + self.FIRST_FORMULA) for k in keys.tolist()], np.int64)[inverse]
@@ -262,6 +265,14 @@ class View:
         # Stored sums and other stored values are apart, as derivatives treat them differently.
         kinds = np.where((kinds == self.STORED) & (self.t.op[rows] == N.SUM), -1, kinds)
         return [np.flatnonzero(kinds == k) for k in np.unique(kinds)]
+
+    def first_read(self, rows):
+        """What the formula of these values reads first, if that is not the same for all of them."""
+        t = self.t
+        while not self.stored[rows[0]] and t.op[rows[0]] > N.SUM:
+            a, b = t.a[rows], t.b[rows]
+            rows = b if b[0] >= 0 and (a == a[0]).all() else a
+        return rows
 
     def formula(self, rows, slots, inside=False):
         """The formula of values that all have the same one. `inside`: how they are worked out, although they are stored."""
@@ -328,7 +339,7 @@ def values(t, written=False):
     needed = np.concatenate([np.empty(0, np.int64), *(rows[stored[rows]] for rows in t.levels[1:])])
     loops = _storing(view, np.sort(needed), np.inf if written else MOST_LOOPS)
     for at in view.groups(t.out):
-        slots = Slots()
+        at, slots = at[np.argsort(view.first_read(t.out[at]), kind="stable")], Slots()  # In the order in which the values that it reads are stored.
         loops.append(Loop(slots, [(at, view.formula(t.out[at], slots))], "out", False))
     return loops
 

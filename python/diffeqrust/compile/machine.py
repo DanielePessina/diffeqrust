@@ -38,7 +38,7 @@ class Machine:
         # What is only added to begins at zero. So does what no loop writes, such as an entry that is always zero.
         if any(loop.add and loop.base == "out" for loop in loops) or all(loop.base == "stored" for loop in loops):
             writer.clear("out", 0, size)
-        written_whole = [stored[loop.statements[0][0]] for loop in loops if loop.base == "stored" and not loop.add]
+        written_whole = [stored[target] for loop in loops if loop.base == "stored" and not loop.add for target, _ in loop.statements]
         if len(rest := np.setdiff1d(stored[stored >= 0], np.concatenate([[], *written_whole]))):
             writer.clear("stored", int(rest[0]), int(rest[-1] - rest[0]) + 1)
         writer.numbers = [self.doubles]
@@ -249,11 +249,13 @@ class _Writer:
         """The values of the formulas. `many`: for 32 sums at once, where the places with a 1 in `moves` are one further for each sum."""
         b, known = many or self.b, {}
         formulas = [se.sympify(f) for _, f in loop.statements]
-        read = set().union(*(f.free_symbols for f in formulas))
+        read = set().union(*(f.free_symbols for f in formulas), *(names.values() for _, _, names in loop.own))
         for k, ((s, (array, _)), place) in enumerate(zip(loop.slots.columns.items(), places)):
             if s in read:
                 known[s] = (many if many and moves[k] else self.b).load(self.b.gep(self.arrays[array], [place]))
                 known[s].set_metadata("noalias", self._written)
+        for s, f, names in loop.own:
+            known[s], = _written_once(b, [se.sympify(f)], {inner: known[outer] for inner, outer in names.items()})
         return _written_once(b, formulas, known)
 
     def _write(self, loop, place, value):
