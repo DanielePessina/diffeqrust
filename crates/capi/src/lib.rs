@@ -124,6 +124,11 @@ fn kept(steps: i64) -> Option<usize> {
     usize::try_from(steps).ok()
 }
 
+/// A number that Python may leave out: then it is 0.
+fn given(number: f64) -> Option<f64> {
+    (number != 0.0).then_some(number)
+}
+
 /// Who solves the linear systems of BDF, as Python gives it: 1 for LU, 2 for GMRES, otherwise the solver decides.
 fn linear_of(which: i32) -> LinearSolver {
     match which {
@@ -148,8 +153,8 @@ fn method_of(name: &[u8]) -> (Method, Option<Method>) {
 /// pattern, and `event` the event functions; `on_event` may change `y`, and ends the solve if it returns 0. It is also
 /// called at each of `stops`, with the number of event functions plus that of the stop, and cannot end the solve there.
 /// `starts` and `rows` are the pattern by columns; empty: every entry. `mass`, `ways` and `stops` are as in `CallbackProblem`.
-/// `atol` and `atols` are as in `atol_of`. `max_order` is for BDF, from 1 to 6. `keep_jacobian` is as in `kept`. `before` is not
-/// 0: a state saved at the instant of an event is the one before it.
+/// `atol` and `atols` are as in `atol_of`. `max_order` is for BDF, from 1 to 6. `keep_jacobian` is as in `kept`. The six
+/// numbers behind it are the options of `SolverOptions` with these names, `first_step` is its `h0`, and 0 stands for one that is not given, but for the least iterations. `before` is not 0: a state saved at the instant of an event is the one before it.
 ///
 /// `linear` is as in `linear_of`, and `library` as in `dense::library`.
 ///
@@ -190,6 +195,12 @@ pub unsafe extern "C" fn bde_solve(
     max_steps: usize,
     max_order: usize,
     keep_jacobian: i64,
+    first_step: f64,
+    min_newton_iterations: usize,
+    max_newton_iterations: usize,
+    newton_tol: f64,
+    safety_factor: f64,
+    stiff_safety_factor: f64,
     before: i32,
     linear: i32,
     library: *const usize,
@@ -239,10 +250,15 @@ pub unsafe extern "C" fn bde_solve(
             max_steps,
             max_order,
             keep_jacobian: kept(keep_jacobian),
+            h0: first_step,
+            min_newton_iterations,
+            max_newton_iterations: (max_newton_iterations > 0).then_some(max_newton_iterations),
+            newton_tol: given(newton_tol),
+            safety_factor: given(safety_factor),
             stiff,
+            stiff_safety_factor: given(stiff_safety_factor),
             linear: linear_of(linear),
             before: before != 0,
-            ..SolverOptions::default()
         };
         let mut saves = SavedStates::at(times);
         let mut cache = SolverCache::new(&model);

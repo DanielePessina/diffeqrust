@@ -28,7 +28,7 @@ class PlainModel(Model):
         self._states, self._parameters, self._usual = positions(self.shape), {}, np.empty((1, 0))
         self._y = list(self._states)  # No integrals.
         self._matters, self._timed = np.empty(0, bool), True  # Maybe.
-        self.outputs, self.balanced, self.delays = None, {}, {}
+        self.outputs, self.constrained, self.delays = None, {}, {}
         self.events = _checked_events(events)
         for name, event in self.events.items():
             if callable(event.delay) or isinstance(event.change, add) and (callable(event.change.amount) or callable(event.change.fraction)):

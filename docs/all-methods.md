@@ -25,7 +25,7 @@ The names are those of Python. In Rust, `BDF` is `Bdf` and `TRBDF2` is `TrBdf2`;
 
 The papers are named in `crates/bde/src/methods/`, at the top of each family's file and next to the coefficients.
 
-All methods have events, saved times, batches and derivatives. `Rosenbrock23` and the explicit methods cannot solve DAEs, which are models with a `balance` or a singular mass matrix.
+All methods have events, saved times, batches and derivatives. `Rosenbrock23` and the explicit methods cannot solve DAEs, which are models with a `constraint` or a singular mass matrix.
 
 ## Options
 
@@ -45,15 +45,37 @@ An option that a method does not have is an error in the line that has it.
 | `atol` | all | `1e-9` | the tolerance close to zero. A number, or a dictionary with some states, such as `{"lower": 1e-6}`, or `"auto"`, which [follows the size of each state](accuracy.md#choose-atol-for-small-states) |
 | `max_step` | all | no limit | the longest step |
 | `max_steps` | all | 100,000 | after so many steps the solve fails |
+| `first_step` | all | the solver decides | the first step, at the start and after each event or dose |
 | `check_gradient` | all | `True` | with `False`, a gradient that goes backwards is faster, but can be wrong: [Without the gradient check](fitting.md#without-the-gradient-check) |
-| `nonstiff` | `Auto` | `Tsit5` | the first method: `Tsit5` or `Dopri5` |
-| `stiff` | `Auto` | `BDF` | the second one: any implicit method, with its usual options |
+| `nonstiff` | `Auto` | `Tsit5` | the first method: `Tsit5` or `Dopri5`, also with options of its own, as in `Tsit5(safety_factor=0.8)` |
+| `stiff` | `Auto` | `BDF` | the second one: any implicit method, also with options of its own, as in `BDF(max_order=6)` |
 | `max_order` | `BDF` | 5 | the highest order, from 1 to 6 |
 | `linear_solver` | `BDF` | the solver decides | `"lu"` or `"gmres"`: [LU or GMRES](gmres.md) |
 | `keep_jacobian` | `BDF` and ESDIRK | the solver decides | for how many steps a Jacobian is kept: [Keeping a Jacobian](jacobian-reuse.md) |
+| `min_newton_iterations` | `BDF` | 1 | each step has at least so many iterations of Newton's method |
+| `max_newton_iterations` | `BDF`, `Radau5` and ESDIRK | 4 in `BDF`, 7 in `Radau5`, 6 in ESDIRK | after so many iterations without success, a step is tried again with a new Jacobian, or shorter. ESDIRK methods count them for each stage |
+| `newton_tol` | `BDF`, `Radau5` and ESDIRK | 0.1, in `Radau5` about 0.03, in `Kvaerno3` 0.01 | the part of the allowed error that Newton's method may leave |
+| `safety_factor` | all except `BDF` and `Auto` | 0.9, in ESDIRK 0.7 | the next step is this part of the longest one that the error estimate allows. Smaller: shorter steps, of which fewer are repeated |
 | `accelerate` | all except explicit | `True` | on a Mac, Apple's Accelerate factors large full blocks. With `False`, results are rounded in the same way on every computer |
 
-`BDF` makes no Jacobian where evaluating the equations is cheaper. Models with a `balance` or a mass matrix, derivatives, and an infinite `atol` always use LU.
+`BDF` makes no Jacobian where evaluating the equations is cheaper. Models with a `constraint` or a mass matrix, derivatives, and an infinite `atol` always use LU.
+
+## Newton's method and the step size
+
+`BDF`, `Radau5` and the ESDIRK methods solve the equations of each step with Newton's method, in iterations that come closer and closer. The defaults suit most models. Change an option if a solve shows one of these signs, and compare `r.stats` and [the error](accuracy.md) before and after:
+
+| Sign | Option |
+|---|---|
+| one step in twenty or more is in `stats["rejected"]`, in a model with a `constraint` | `newton_tol=0.01`, or `BDF(min_newton_iterations=2)`: [Strongly curved constraints](constraints.md#strongly-curved-constraints) |
+| many steps are rejected, with a method that has `safety_factor` | a smaller `safety_factor`, so that fewer steps are repeated |
+| the solve misses something short right after the start or a dose | `first_step`, as long as that |
+| the Jacobian is slow to compute, and there are many in `stats["jacobians"]` | a larger `max_newton_iterations`, which gives an old Jacobian more attempts |
+
+A smaller `newton_tol` makes a step more exact and costs more evaluations. Below about 1e-4 that mostly gains nothing, since the error of the method itself stays, and at tight tolerances rounding can keep Newton's method from getting there, so that the solve fails.
+
+Rosenbrock and explicit methods also follow how the error changes, which makes `safety_factor` stronger there: 0.8 in place of 0.9 gives steps about a third shorter. `BDF` has no `safety_factor`, as it divides the step by another number for each order.
+
+What all methods have, such as `rtol` and `first_step`, belongs to `Auto` itself. Its `first_step` is for the method that begins.
 
 ## Order 6 in BDF
 

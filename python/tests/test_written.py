@@ -53,7 +53,11 @@ def test_a_network_is_written_out_and_gives_the_same_numbers():
 
 
 def test_a_grid_keeps_its_loops():
-    m = Model(lambda t, y, p: (np.roll(y, -1) - np.roll(y, 2)) * np.roll(y, 1) - y + p.force, np.ones(3000), {"force": 8.0})
+    """In two dimensions, as the loops of one need no table either."""
+    def rhs(t, y, p):
+        return p.spread * (np.roll(y, 1, 0) + np.roll(y, -1, 0) + np.roll(y, 1, 1) + np.roll(y, -1, 1) - 4 * y) - y**3
+
+    m = Model(rhs, np.ones((50, 60)), {"spread": 8.0})
     assert not irregular(values(m.f._trace)) and not is_written(m.f)
 
 

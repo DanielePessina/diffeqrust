@@ -98,15 +98,15 @@ A **switch** is a comparison inside `np.where`. The formula may jump there, alth
 
 ### States that follow from an equation
 
-With `balance(a, b)` the model is a DAE, a differential-algebraic equation. The solver keeps `a - b` at zero.
+With `constraint(a, b)` the model is a DAE, a differential-algebraic equation. The solver keeps `a - b` at zero.
 
 - The `start` of such a state is a first guess. The solver finds the value that fits, also after every event. The first saved state is the one that fits.
-- An event changes the other states. If several happen at one instant, the balances are solved after the last one.
+- An event changes the other states. If several happen at one instant, the constraints are solved after the last one.
 - `at_events="before"` gives NaN for these states before an event at the start, as only a guess is known there.
 - A `when` may read them. As always, an event that moves the state *over* zero is no crossing.
 - `np.where` may compare them too. If finding their value turns a switch, the solver finds it again with the new equations. Where each side leads back to the other, no state is possible, and the solve ends with an error that says so.
-- The balances have to determine these states as they are written (index 1). `Rosenbrock23` cannot solve such models.
-- Sensitivities work as elsewhere. The start of such a state is only a guess, so the derivative by it is 0. One case has no derivative: an event that turns a switch just after it, through a balance or because it puts a state exactly on the threshold. If its time moves with a parameter, `sensitivities=` fails and says so. A recorded solve goes on: the time of such a dose in `schedule` gets NaN, and everything else is right.
+- The constraints have to determine these states as they are written (index 1). `Rosenbrock23` cannot solve such models.
+- Sensitivities work as elsewhere. The start of such a state is only a guess, so the derivative by it is 0. One case has no derivative: an event that turns a switch just after it, through a constraint or because it puts a state exactly on the threshold. If its time moves with a parameter, `sensitivities=` fails and says so. A recorded solve goes on: the time of such a dose in `schedule` gets NaN, and everything else is right.
 
 ### Sensitivities
 

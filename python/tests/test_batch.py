@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, Tsit5, add, balance, failures, schedules
+from diffeqrust import BDF, Event, Experiment, Model, Rodas5P, SolveError, Tsit5, add, constraint, failures, schedules
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, end, table
 from test_events import DRUG, GIVEN, drug_by_hand
@@ -197,7 +197,7 @@ def one_by_one(m, t, p, plans, r, **extra):
 def test_failed_solves_and_schedules_of_their_own(monkeypatch, together):
     """Solves that fail in different ways between others that work, with schedules of any length, shared or not, as lists or arrays."""
     monkeypatch.setattr(failures, "MOST_CHECKED", together)
-    m = Model(lambda t, y, p: {"x": np.where(y.x > 2, p.a * y.x**2, p.b * y.x) + np.sqrt(p.c), "z": balance(y.z, 2 * y.x)}, {"x": 1.0, "z": 2.0}, {"a": 0.0, "b": -1.0, "c": 0.0, "late": 0.0}, events={
+    m = Model(lambda t, y, p: {"x": np.where(y.x > 2, p.a * y.x**2, p.b * y.x) + np.sqrt(p.c), "z": constraint(y.z, 2 * y.x)}, {"x": 1.0, "z": 2.0}, {"a": 0.0, "b": -1.0, "c": 0.0, "late": 0.0}, events={
         "dose": Event(add("x"), delay=lambda p: p.late), "half": Event(lambda t, y, p: {"x": y.x / 2}), "low": Event(when=lambda t, y, p: y.x - 0.5)})
     p = {"a": [0.0, 1.0, np.nan, 0.0, np.nan, 1.0, 0.0, 0.0], "b": [-1.0] * 8, "c": [0.0, 0.0, 0.0, -1.0, 0.0, 0.0, np.inf, 0.0], "late": [0.0, 0.5, 0.0, 0.0, 0.25, 0.0, 0.0, 1.0]}
     shared = {"dose": [(1.0, 2.0), (0.5, 1.0), (1.0, 3.0)], "half": [1.0]}

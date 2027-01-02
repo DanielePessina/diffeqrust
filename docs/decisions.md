@@ -2,6 +2,150 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: the timings page has 29 models
+
+| Decision | Why |
+|---|---|
+| 12 more models in `timings.md`: fast swings, steep fronts, grids in three dimensions, a battery, a grid of power lines, many events | the first 17 are those that we worked with, so they say little about a new model |
+| An error is now the geometric mean over the saved times, and was the largest one | the largest error often comes from one moment in which a state changes fast, and then moves the whole comparison |
+| `shallow_water` counts as lost with `Rodas5P` | diffeqrust did not end in 300 s. A model is not left out because we have no time for it |
+
+## 2 January 2027: a row of a linear solve may be nothing
+
+The test of each row, below, made `Rodas5P` up to 40 % slower at 1e-9 in large sparse models. At `akzo` 46 % of the steps failed it, and at `nerve` 80 %, and then every stage was corrected. Nearly all of these rows had only terms close to zero.
+
+| Decision | | Why |
+|---|---|---|
+| A row is also good if it leaves less than 1e-7 of the error allowed in its state, divided by the step size and `gamma` | | then even 100,000 steps that all err in the same direction add up to less than a tenth of the allowed error. The time at 1e-9 went from 104 to 73 ms on `akzo` and from 2.42 to 1.61 s on `nerve` (2 January 2027, M1 Pro, one thread). In the air chemistry model the error stays alike at five of six tolerances. At 1e-8 it is 7.5e-8 and was 8e-9 |
+| Not in a model with a mass matrix | | there a row may have no rate, and the division says nothing |
+| Not the size of the first correction as the test | | in the air chemistry model such errors all point in one direction. With a limit of 1e-5 of the allowed error, its error at 1e-9 was more than 40 times as large |
+| `foodweb` still corrects most steps at 1e-9, which costs a quarter of its time | *open* | its solves really are less exact: they leave up to 5e-10 of the terms, and up to a thousandth of the allowed error |
+
+## 2 January 2027: `constraint` and `safety_factor`
+
+| Decision | | Why |
+|---|---|---|
+| `balance(a, b)` is now `constraint(a, b)`, and `Model.from_c(balances=...)` is `constraints=` | | a mass or energy balance in chemical engineering often has a rate of change, and this has none. "Constraint" is a usual word for DAEs, and the guide had it already. It always means that both sides are equal |
+| The option `safety` is now `safety_factor`, in Python and in Rust | | the term of the textbooks. It says that the number multiplies the step size |
+| The old names are gone, without a transition | | no version is released yet |
+
+## 2 January 2027: what changes the steps or the accuracy is an option
+
+Newton's method and the step size had fixed limits. The user decided that what has a real effect on a simulation is an option of the method, with the former number as its default.
+
+| Decision | | Why |
+|---|---|---|
+| `min_newton_iterations` for `BDF`, 1 by default. It holds for every model | | a single iteration, see "BDF in DAEs" below, saves evaluations in most DAEs, but not in all. With 2, each step measures its own speed of convergence, as DAEs did before |
+| `max_newton_iterations` and `newton_tol` for `BDF`, `Radau5` and the ESDIRK methods | | "iterations" is the word of SUNDIALS, SciPy, Hairer and Wanner, and most of the literature. We called them rounds. SciPy's code calls the same number `newton_tol` |
+| `first_step` for all methods. In Rust it stays `h0` | | the name in SciPy. It also holds after events and doses, where the solver starts afresh |
+| `safety` for all methods but `BDF` | | the usual word. `BDF` divides the step by 1.2, 1.3 or 1.4 for the same, a lower and a higher order, and takes 0.85 after an error, so no single number would be true |
+| The Rosenbrock methods have only `first_step` and `safety` of these, and so have the explicit ones | | they do not use Newton's method. An option that a method does not have is an error, as before |
+| `Auto` takes its methods as classes or as objects: `Auto(stiff=BDF(newton_tol=0.01))`. What all methods have belongs to `Auto`, and is an error in its methods | | else an option could not be given to only one of them, and the two could have different tolerances |
+| Not options: what only decides which way is cheaper, such as LU or GMRES, and guards such as the pause of order 6 | | they change the time and not the result |
+
+## 2 January 2027: how much Newton's method may leave, in `Kvaerno3`
+
+Trials on 16 models, 5 of them DAEs, at 1e-4 to 1e-9. Work is the instructions of the processor at equal error, with a limit of 0.01 of the tolerance over that with 0.1, as the geometric mean.
+
+| `TRBDF2` | `Kvaerno3` | `Kvaerno4` | `Kvaerno5` | `KenCarp4` | `KenCarp5` |
+|---:|---:|---:|---:|---:|---:|
+| 1.07 | 0.79 | 0.99 | 1.13 | 1.12 | 1.11 |
+
+| Decision | | Why |
+|---|---|---|
+| In `Kvaerno3`, `newton_tol` is 0.01 by default, and no longer 0.1 | | 21 % less work at equal error. At the same tolerance it is 6 % more work, and the error is 0.44 times as large. Of 14 models, a power grid and an amplifier need 14 and 6 % more at equal error |
+| | | the coefficients say why. The error estimate belongs to a formula of order 2, and steps are short at that order, so a step makes a far smaller error than it is estimated: with `y' = z y` at 1e-6, 0.002 of the tolerance. The rest in the stages goes into the state 4.5 times, so nearly all of the error was that rest |
+| The other methods keep 0.1 | | there the error of a step is a larger part of the tolerance, at 1e-6 from 0.07 in `Kvaerno5` to 1.6 in `KenCarp5`. `Kvaerno4`, with 0.005, would gain as much as it pays. A stricter limit only makes the error smaller, for more work |
+
+## 2 January 2027: each row of a linear solve is checked, for Rosenbrock methods
+
+On an air chemistry model with 66 substances, `Rodas5P` at 1e-9 had an error of 1e-7, whatever the steps were. One of its states is constant, and large rates read it: a switch for the sun, as an infusion rate would be. Our LU swapped its equation for that of an abundant substance, whose numbers are larger. Rounding in numbers of 1e12 then moved the switch a little in each step. Now the error is 8e-11.
+
+| Decision | | Why |
+|---|---|---|
+| After the first stage, each row has to be solved to a thousandth of `rtol`, next to the sizes of its own terms. If one is not, every stage of the step is corrected once. This replaces the test of the residual below | | one number for all states cannot see it: what is nothing in a large state is much in a small one. The test costs about as much as the old one. This is the componentwise backward error of Arioli, Demmel and Duff (1989) |
+| The limit follows `rtol`, and is not that of rounding | | with 1e-12 for all tolerances, a food web took 30 to 50 % more work for nothing |
+| Of four solves at once, one that fails the test makes its step again alone. It no longer tries a correction first | | rare, and one rule less |
+| BDF, Radau5 and the ESDIRK methods stay without a test | | Newton's method solves for what is left again in each round, and so corrects it |
+| LU that weighs the rows before it swaps them | *open* | it would remove the cause, at a price for all methods. The correction is enough so far |
+
+## 2 January 2027: BDF in DAEs, one round of Newton's method where that is safe
+
+In a DAE, each step of BDF had at least two rounds. Without that, a food web had 127 rejected steps in place of 8 at 1e-9, and an amplifier 6,016 in place of 465. In all of these, most of the error was in a constraint, and three of four came after a step with one round. L. Petzold and P. Lötstedt (SIAM J. Sci. Stat. Comput. 7 (1986), 720) say why: what Newton's method leaves in a constraint is in the next error estimate too, and a shorter step does not make it smaller.
+
+| Decision | | Why |
+|---|---|---|
+| A step can have one round, if the speed of convergence is known from an earlier step with the same factors and the same `c` | | as in DASSL and IDA |
+| Not if the factors are now twice as old, or more | | the speed is best just after new factors, and gets worse as the Jacobian ages. With the rule of IDA alone, the food web took 870 steps in place of 478, and small DAEs with bent constraints up to 1.9 times as long |
+| After one round, 0.03 of what is usual may be left | | the error estimate takes differences of up to six states before, which make unrelated errors up to 30 times as large. Without this limit, 2,158 steps of the amplifier were rejected at 1e-9, with it 665 |
+| Not: another scale for the equations with a rate than for the constraints, when old factors are used with another `c` | | alone it removed four of five rejected steps of the amplifier, but with the rules above only 3 % of the evaluations |
+| Not: constraints left out of the error estimate | | IDA can do that. But then nothing watches the error of these states |
+
+Evaluations and times before and after, means of three tolerances close together. The errors are alike. 2 January 2027, M1 Pro, one thread, not a quiet machine, so only the evaluations are exact:
+
+| | 1e-6 | 1e-8 | 1e-10 | Time at 1e-10 |
+|---|---:|---:|---:|---:|
+| Power grid, 3,230 states | 736, 511 | 1,427, 945 | 2,957, 1,939 | 251, 182 ms |
+| Lithium cell, 461 | 770, 698 | 1,565, 1,332 | 3,116, 2,347 | 39, 32 ms |
+| Amplifier, 8 | 7,261, 6,991 | 13,957, 13,786 | 27,684, 26,011 | 7.3, 7.3 ms |
+| Food web, 5,000 | 412, 377 | 742, 749 | 1,433, 1,372 | 332, 352 ms |
+
+It loses where constraints are strongly bent: the food web takes 4 to 9 % longer from 1e-8 on, and DAEs of two to five states between 8 % less and 11 % more.
+
+## 2 January 2027: how exact a linear solve has to be, for Rosenbrock methods
+
+With `y' = -y^2` and `u' = K (y^2 - u (1 + y))`, `Rodas5P` at 1e-12 needed 887 steps for `K = 1e7` and 3,990 for `K = 1e11`, many of them repeated. Now it is 880.
+
+| Decision | | Why |
+|---|---|---|
+| If the residual of a stage looks too large, the stage is corrected, and the size of the correction decides | | the residual was turned into an error of the state with the step size alone. Rounding in a fast rate then looked like a large error, although the state was right to the last digit, and only a much shorter step passed |
+| The cheap test with the residual stays first | | it costs no solve, and what passes there is good |
+| The same for four solves at once, and for derivatives | | they had the same rule |
+
+## 2 January 2027: what it costs to watch for events
+
+| Decision | | Why |
+|---|---|---|
+| Regula falsi halves the value at one end of a bracket only if the other end moved twice in a row, as M. Dowell and P. Jarratt describe it for the method of Illinois | | it was halved after every look, which spoils a straight line that is already good. An event took about 40 looks at the event functions, and now takes 6 to 9 for smooth ones |
+| Not the factor of N. Anderson and A. Bjorck, BIT 13 (1973), 253 | | 1 to 3 looks fewer, which is hardly seen in a solve |
+| Only the states that event functions read are worked out inside a step, if they are at most about a tenth of all | | nobody reads the others. One state alone takes as long as about ten of a whole state |
+| An event is located right after the search, before the error between the steps is known | | there a state can be worked out alone, in all loops. If the step is then thrown away, that was in vain |
+| The points where the solver looks stay the same | | no event that was found may be missed |
+
+## 2 January 2027: states inside a step of a DAE, with ESDIRK methods
+
+A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones at 1e-10, and once ended with NaN at a saved time. Now Kvaerno5 takes 800, with 20 repeated.
+
+| Decision | | Why |
+|---|---|---|
+| `bind_slope` measures how fast the constraints change over a thousandth of the step, to both sides, and no longer over a millionth ahead | | the difference enlarged rounding a million times, however short the step. So at a tight tolerance no step with a saved time or an event in it was good enough, and steps shrank to nothing there. What the new one leaves out is a millionth of `h^3`, for as many calls |
+| At the start of a solve it only looks forwards, with one call more | | the model may have no value before, as `sqrt(t)` at 0 |
+
+## 2 January 2027: grids, and the steps of explicit methods
+
+| Decision | | Why |
+|---|---|---|
+| A grid gets a loop for the cells inside, without tables, and one for those at the edges | | LLVM then sees that the states of a cell are neighbours and reads them together. The interior and boundary clones of Y. Tang et al., The Pochoir stencil compiler, SPAA 2011, are the same idea |
+| A loop with fewer than 64 passes whose places come from a table is not written out pass by pass | | LLVM did so once the loop had fewer tables. That took 6 ms for each event of a model with 200 events, so its first solve took 3.1 and not 1.9 s. No solve got faster |
+| No copy of the grid with a margin around it | | it would be one more pass over the state in each evaluation, and the loops would have to know what a grid is |
+| At the edges, places that are always as far apart share a table | | two thirds of the tables of a grid with two states in a cell |
+| After a good step the new state and the old one change places | | nobody reads the old one again. The copy was 1% of a solve with 8,192 states, and 3% with 1,000 |
+| The step size still comes from two powers | | one logarithm and one `exp` gain about 1% in models with 2 and 28 states. They change the last digits of each step size |
+
+## 2 January 2027: sums over pairs with weights
+
+Measured on 500 sizes of particles that stick together, where each pair is shared between two sizes. M1 Pro, one thread.
+
+| Decision | | Why |
+|---|---|---|
+| A choice between zeros is 0 in `gradient`, `compile/formulas.py` | | SymEngine's derivative of `max(x, 0)` by another symbol is `0 if x > 0 else 0`. If growth has a limiter, all that this multiplied stayed in the loops over the pairs, and one `J` took 2.7 ms. Now it takes 0.4 |
+| Such choices are found in a walk of our own, which looks at each different part once | | SymEngine's `atoms` goes through a part again wherever it occurs. A limiter model with 32 states and a formula for each value took 19 s to prepare, and now 1.5 |
+| The weights of a loop that follows no rule are kept in the order in which it reads them | | each is read once, so nobody needs a table of their places. `J` takes 0.39 ms in place of 0.44, for 4 more bytes for each weight |
+| Long sums are four that take turns, `AT_ONCE` | | with LLVM's two, each addition waited for the one before. With the row above, one `f` takes 89 us in place of 147. Eight were not faster |
+| Only stored values that are added to begin at zero | | nobody read the zeros under all others |
+| Short sums are still added up before they are written | | added to the matrix one by one, `J` took twice as long |
+| Products are not stored in the order in which the sums read them | | in C, both took the same time |
+
 ## 2 January 2027: large models with few equal formulas
 
 A full Jacobian whose steps read each other took time with about the fifth power of its size: 1.3 s for a beam of 9 parts, and no end for 40.
@@ -383,6 +527,7 @@ Trials on an M1 Pro, 8 threads, median of 10 calls.
 | `solve_many` works out the schedules, the event times and the error texts of all solves together, as arrays, and no longer one solve after another | | 10,000 solves with two doses each take 104 instead of 224 ms. 10,000 that all fail after 20 steps take 27 instead of 280 ms. No result and no text changes |
 | Failed solves are looked at in groups of about a million numbers: `MOST_CHECKED` | | the values of a large Jacobian for 10,000 solves would not fit into memory |
 | A list that is wrong goes the old way, one solve after another | | that way knows which solve is wrong, and explains it |
+
 ## 31 December 2026: compile only what a solve calls
 
 Trials on an M1 Pro, import included, nothing on disk. No public name is new, and all results stay the same to the last bit.
@@ -395,6 +540,7 @@ Trials on an M1 Pro, import included, nothing on disk. No public name is new, an
 | Functions whose values are all numbers, as in most starts, are answered by NumPy: `Numbers`. They get machine code only if the solver calls them, as for an event that sets numbers | | the start of a grid of 128 by 128 took a fifth of a second to compile. With BDF, that model takes 1.07 instead of 1.32 s |
 | A lock for each model, held while something of it is made: `once` in `functions.py` | | threads that began on one model compiled its outputs, its start and their derivatives once each. `cached_property` has no lock since Python 3.12 |
 | A Jacobian without entries does get code | | the solver takes a missing one as "take differences", and then gives no derivatives |
+
 ## 31 December 2026: four systems at once from Python
 
 Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same with and without.
@@ -405,6 +551,7 @@ Trials on an M1 Pro with `solve_many`, `rtol = 1e-6`. The errors are the same wi
 | The results differ from those of `solve` in the rounding | *open* | four at once cannot swap rows. It was so in Rust already |
 | Not if a full block of the LU has more than 100 columns | | a full matrix of 100 states takes as long either way, one of 200 states 1.5 times as long with lanes, and one of 400 twice. `brusselator-32`, with a block of 161, would still gain a quarter |
 | Not with sensitivities or `record=True` | | lanes have no columns and no tape |
+
 ## 31 December 2026: Jacobians backwards on all cores
 
 Trials on an M1 Pro with 8 threads, for diffusion with a conductivity in each cell.
@@ -425,6 +572,7 @@ Trials on an M1 Pro with BDF at 1e-6, for diffusion with a conductivity in each 
 | The times and amounts of doses keep one sensitivity for each number | | the library has no direction for them, and they are few |
 | The absolute tolerance of a direction is that of the parameter in it that changes fastest for its size. It was the sum over all of them. This also holds for `Solution.forward` and `Simulator.forward` | | with the sum, the tolerance grows with the number of parameters: the error was 2.0e-5 for 1,000 of them, and is 3.0e-7 now. That takes up to twice as many steps. A direction of one parameter stays as it was |
 | `FEW` stays 30, for `jvp` and `grad` | | the best limit depends on the model: more than 30 numbers with 4 states, 10 to 20 with 40 states, and about 5 with 300. One other number would only move the loss |
+
 ## 31 December 2026: a Jacobian with few solves uses more cores
 
 Trials on an M1 Pro with `BDF(rtol=1e-6)`.
@@ -615,6 +763,7 @@ Trials on an M1 Pro: two states, four saved times, best of 15,000 solves. The so
 |---|---|---|
 | What is the same in every solve is made once: the default `BDF()`, "no derivatives asked", and empty arrays | | a solve without a `solver` takes 50 instead of 89 us. Checking the default method took 5 of them |
 | Small steps without general NumPy functions: no `tile`, `diff` of a list, or `where` for one row, and plain Python numbers for the statistics of one solve | | each such call takes 0.5 to 5 us, whatever its size. With Tsit5 a solve takes 44 instead of 74 us, with outputs 56 instead of 92. 100,000 saved times take half as long too |
+| `schedules.in_order` fills one table and looks at its times once, for all events together. Columns of derivatives are only looked up if some are asked for | | on 2 January, M1 Pro: a solve of seven states with one dose and one event takes 221 instead of 236 us with BDF and 127 instead of 141 with Tsit5, and one with 14 doses 831 instead of 847. 10,000 schedules take a tenth less. The order and the messages are the same |
 | An array goes to the library by trying the quick way, and not by asking first whether it can | | 0.28 instead of 0.43 us for each of about 13 arrays. Arrays with gaps are refused as before |
 | No separate way for one solve, and no results that are made late | | one solve and many share all code, and nothing has to stay in memory for a result that somebody may read later |
 
@@ -695,3 +844,23 @@ Trials on an M1 Pro, one thread.
 | 32 sums, not 16 | | with 16, each addition waits for the one before: one `f` of 1,000 sizes took 88 us, and 69 with 32. 12, 20 and 24 were slower than one sum at a time, as LLVM splits such vectors badly |
 | Found in the places that the loops read, not in `np.convolve` | | a sum written in another way gains too |
 | The last digits may change | | the terms of a sum were always allowed in any order, `SUMS` in `machine.py` |
+
+## 2 January 2027: fewer loops over large arrays
+
+| Decision | | Why |
+|---|---|---|
+| Loops with the same passes become one, and a value that only one pass reads is not stored: `compile/fusing.py` | | loads and stores were most of the work of a grid with limiters. Numbers in [loops.md](loops.md#fewer-loops) |
+| No step is done twice to save a load | | then no rule about costs is needed, and no formula gets slower |
+| A pass keeps such a value under a name, `Loop.own`. It is not put into the formulas that read it | | with `x = g(x, x)` in 30 rounds, one formula would have 2^30 parts. And the arithmetic stays the same |
+| A loop that calls `exp` or another function stays as it is | | joined to one that writes every fourth number, it lost our own `exp` for the system's |
+| A formula keeps its own symbols when it moves | | SymEngine orders a sum by their names. So the results are the same bit for bit, until LLVM makes one instruction of a product and a sum |
+| Sums keep their loops, and derivatives too | *open* | sums of neighbours need a simple form. For derivatives it was not tried |
+| Steps on an array go along its nearest neighbours, if those of the last axis are more than 8 numbers apart | | `h.T` gave loops that took each place from a table. NumPy orders its axes by distance too |
+| The smaller and the larger of two numbers are two formulas | | as one formula, each loop read a mix of values from two others, which then had to be stored |
+
+## 2 January 2027: work that nobody reads in the implicit methods
+
+| Decision | | Why |
+|---|---|---|
+| `evals` of an ESDIRK method no longer counts one evaluation for each Jacobian that the model gives | | only differences need `f` at the start of them, so it is no longer evaluated. The results are the same bit for bit |
+| A sum over the history of BDF is written once for all orders, with the number of differences as a constant | | the history is read and written once per step instead of once per difference. Products with that constant are what LLVM makes vectors of |

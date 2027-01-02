@@ -5,12 +5,12 @@
 //! be the smallest of the four, and the result of a system would depend on its neighbours. When a system is
 //! done, the next one takes its lane.
 //!
-//! BDF does not fit: its systems need new factors at different steps, and different numbers of Newton rounds.
+//! BDF does not fit: its systems need new factors at different steps, and different numbers of Newton iterations.
 
 use crate::batch::{BatchInput, BatchResult};
 use crate::derivatives::rosenbrock_sens::RosenbrockSensitivities;
 use crate::derivatives::sens::{ForwardSensitivities, StateDerivative};
-use crate::linear::systems::LinearSystem;
+use crate::linear::systems::{LinearSystem, NEGLIGIBLE, part_left};
 use crate::methods::dirk::MOST_STAGES;
 use crate::methods::rosenbrock::{RosenbrockState, SolverCache, refusal, rosenbrock, try_step, weights};
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
@@ -161,11 +161,11 @@ impl LaneArrays {
     /// One attempt in every lane, and what each system makes of it.
     pub(crate) fn step<M: Rosenbrock, P: OdeProblem + Send>(&mut self, lanes: &mut [BatchLane<P>], l: &LinearSystem, o: SolverOptions<'_>) {
         // The stages, the new states and their errors, for all lanes at once.
-        let off = self.stages::<M, P>(lanes, l, o);
+        let exact = self.stages::<M, P>(lanes, l, o);
         let errors = self.estimate::<M>(o);
         // Each system takes its own results.
         for (m, lane) in lanes.iter_mut().enumerate() {
-            lane.receive::<M>(self, m, off[m], errors[m], o);
+            lane.receive::<M>(self, m, exact[m], errors[m], o);
         }
         // Solve for the error inside the step, where that is needed.
         if lanes.iter().any(|lane| lane.look) {
@@ -181,11 +181,11 @@ impl LaneArrays {
 impl<P: OdeProblem + Send> BatchLane<P> {
     /// Takes the results of lane `m` out of `x`. The lanes cannot swap rows, so their factors can be bad; and they
     /// know no mass matrix. In those cases the system makes this attempt again, alone.
-    pub(crate) fn receive<M: Rosenbrock>(&mut self, x: &mut LaneArrays, m: usize, off: f64, error: f64, o: SolverOptions<'_>) {
+    pub(crate) fn receive<M: Rosenbrock>(&mut self, x: &mut LaneArrays, m: usize, exact: bool, error: f64, o: SolverOptions<'_>) {
         // Count the work.
         self.cache.linear.factorisations += 1;
         self.state.report.evals += M::stages() - 1;
-        self.alone = !(off <= 1e-3) || !self.cache.linear.mass_matrix.is_empty();
+        self.alone = !exact || !self.cache.linear.mass_matrix.is_empty();
         // Make the attempt again alone, or copy the results of the lane.
         if self.alone {
             self.error = try_step::<M, P>(&mut self.state, &mut self.problem, &self.y, o, &mut self.cache);
@@ -238,15 +238,15 @@ impl LaneArrays {
         self.factors.factor(&l.symbolic, &self.matrix)
     }
 
-    /// The stages, as `stages` does them for one system. Returns how far off the first linear solve is.
+    /// The stages, as `stages` does them for one system. Returns for each system whether the first stage is solved exactly.
     pub(crate) fn stages<M: Rosenbrock, P: OdeProblem + Send>(
         &mut self,
         lanes: &mut [BatchLane<P>],
         l: &LinearSystem,
         o: SolverOptions<'_>,
-    ) -> [f64; 4] {
+    ) -> [bool; 4] {
         // The factors, and the step size of each lane.
-        let good = self.factor::<M, P>(lanes, l);
+        let mut exact = self.factor::<M, P>(lanes, l);
         let s = M::stages();
         let mut h = [1.0; 4];
         for (h, lane) in h.iter_mut().zip(&*lanes) {
@@ -254,7 +254,6 @@ impl LaneArrays {
         }
         let steps = F64x4::from_array(&h);
         let per_step = F64x4::splat(1.0) / steps;
-        let mut off = [0.0; 4];
         let mut c = [0.0; MOST_STAGES];
         for i in 0..s {
             // f at the state of this stage, system by system.
@@ -282,11 +281,11 @@ impl LaneArrays {
             copy(k, &self.linear_rhs);
             self.factors.solve(&l.symbolic, k);
             if i == 0 {
-                off = self.residual(l, o);
+                let solved = self.solved(l, o, h.map(|h| NEGLIGIBLE / (h * M::gamma()).abs()));
+                exact = std::array::from_fn(|m| exact[m] && solved[m]);
             }
         }
-        // Turn the residuals into errors. Without usable factors, the error is infinite.
-        std::array::from_fn(|m| if good[m] { off[m] * (h[m] * M::gamma()).abs() } else { f64::INFINITY })
+        exact
     }
 }
 
@@ -300,19 +299,31 @@ impl<P: OdeProblem + Send> BatchLane<P> {
 }
 
 impl LaneArrays {
-    /// The size of `b - W k` for the first stage.
-    pub(crate) fn residual(&mut self, l: &LinearSystem, o: SolverOptions<'_>) -> [f64; 4] {
-        copy(&mut self.residual, &self.linear_rhs);
+    /// Whether the first stage is solved, for each system: see `LinearSystem::solved`. Uses `residual`, and `y_new` for the sizes.
+    /// A row may leave `per_c` of the error allowed in its state.
+    pub(crate) fn solved(&mut self, l: &LinearSystem, o: SolverOptions<'_>, per_c: [f64; 4]) -> [bool; 4] {
+        let (rest, sizes) = (&mut self.residual, &mut self.y_new);
+        copy(rest, &self.linear_rhs);
+        for i in 0..self.n {
+            quad(rest, i).abs().store(sizes, 4 * i);
+        }
         // Subtract the matrix times the stage, column by column.
         for j in 0..self.n {
             let kj = quad(&self.k, j);
             for e in l.matrix_pattern.column(j) {
                 let i = l.matrix_pattern.rows[e];
-                let rest = F64x4::fma(-quad(&self.matrix, e), kj, quad(&self.residual, i));
-                rest.store(&mut self.residual, 4 * i);
+                let term = quad(&self.matrix, e) * kj;
+                (quad(rest, i) - term).store(rest, 4 * i);
+                (quad(sizes, i) + term.abs()).store(sizes, 4 * i);
             }
         }
-        lane_norms(&self.residual, &self.y, &self.y, o)
+        let enough = part_left(o.rtol);
+        std::array::from_fn(|m| {
+            (0..self.n).all(|i| {
+                let (left, y) = (rest[4 * i + m].abs(), self.y[4 * i + m].abs());
+                left <= enough * sizes[4 * i + m] || left <= per_c[m] * (o.floor(i) + o.rtol * y)
+            })
+        })
     }
 
     /// Puts the new states in `y_new`, and returns their estimated errors.

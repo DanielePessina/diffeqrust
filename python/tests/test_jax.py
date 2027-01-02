@@ -15,7 +15,7 @@ from diffeqrust import Event, Model, Radau5, add, integral
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, table, tight
 from test_backward import turning
-from test_balance import DRUG as DAE, P as P_DAE, free
+from test_constraints import DRUG as DAE, P as P_DAE, free
 from test_events import DOSES, GIVEN
 from test_outputs import MODEL
 from test_sensitivities import LIFT, LIFTED, TIMES, P, changes, lifted_by_hand
@@ -159,7 +159,7 @@ def test_the_way_back_of_a_failed_solve(way_back):
     assert np.isnan(slopes[1:]).all()
 
 
-def test_the_way_back_with_a_balance(way_back):
+def test_the_way_back_with_a_constraint(way_back):
     f = lambda total, amount: DAE.to_jax().solve([0, 1.5, 4], start={"total": total}, schedule={"dose": [(1.0, amount)]}, **TIGHT).y["free"][-1]
     np.testing.assert_allclose(jax.grad(f, argnums=(0, 1))(8.0, 2.0), jax.jacfwd(f, argnums=(0, 1))(8.0, 2.0), rtol=1e-6)
 
@@ -406,7 +406,7 @@ def test_many_threads_and_a_large_batch():
     np.testing.assert_allclose(big(rates), 50 * np.exp(-np.outer(rates, np.linspace(0, 1, 50))).sum(axis=1), rtol=1e-4)
 
 
-def test_a_state_with_a_balance():
+def test_a_state_with_a_constraint():
     dae = dict(schedule={"dose": [(1.0, 2.0)]}, **TIGHT)
     f = lambda p, y0, plan: DAE.to_jax().solve([0, 1.5, 4], p, start=y0, schedule={"dose": plan}, **TIGHT).y
     p, y0, plan = DAE.parameters, {"total": 8.0, "free": 1.0, "gone": 0.0}, np.array([(1.0, 2.0)])
@@ -443,9 +443,9 @@ def test_methods(calls, method):
         np.testing.assert_array_equal(got[i], in_order(want, i))
 
 
-@pytest.mark.parametrize("balanced", [False, True])
-def test_a_dose_that_turns_a_switch_just_after_it(way_back, balanced):
-    m = turning(balanced)
+@pytest.mark.parametrize("constrained", [False, True])
+def test_a_dose_that_turns_a_switch_just_after_it(way_back, constrained):
+    m = turning(constrained)
     loss = lambda r, at: m.to_jax().solve([0.5, 2.5], {"r": r}, schedule={"put": at}, **TIGHT).y["w"][-1]
     got, by_time = jax.grad(loss, argnums=(0, 1))(1.5, np.array([1.0]))
     np.testing.assert_allclose(got, 1.5, atol=1e-6)
@@ -453,10 +453,10 @@ def test_a_dose_that_turns_a_switch_just_after_it(way_back, balanced):
     np.testing.assert_allclose(jax.grad(loss)(1.5, np.array([1.0])), 1.5, atol=1e-6)
 
 
-@pytest.mark.parametrize("balanced", [False, True])
-def test_the_same_with_sensitivities(balanced):
+@pytest.mark.parametrize("constrained", [False, True])
+def test_the_same_with_sensitivities(constrained):
     """They have no number for the time, so the solve fails and says so."""
-    values = lambda at: (r := turning(balanced).to_jax().solve([0.5, 2.5], schedule={"put": at}, **TIGHT)).y["w"][-1] + jnp.where(r.ok, 0, jnp.nan)
+    values = lambda at: (r := turning(constrained).to_jax().solve([0.5, 2.5], schedule={"put": at}, **TIGHT)).y["w"][-1] + jnp.where(r.ok, 0, jnp.nan)
     assert np.isnan(jax.jacfwd(values)(np.array([1.0]))).all()
 
 

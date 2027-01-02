@@ -126,7 +126,7 @@ fn many_functions_searched_at_once_give_the_events_of_a_plain_search() {
     let (mut crossed, mut dipped, mut nothing, mut shared) = (0, 0, 0, 0);
     for round in 0..400 {
         // Waves of different length, and functions that read one state, two, the time, both, or nothing.
-        let n = 1 + dice.below(30);
+        let n = 1 + dice.below(80);
         let waves: Vec<[f64; 3]> = (0..n).map(|_| [dice.roll(), 8.0 * dice.roll(), 6.0 * dice.roll()]).collect();
         let state = |i: usize, x: f64| waves[i][0] * (waves[i][1] * x + waves[i][2]).sin();
         let inside = |x: f64, out: &mut [f64]| (0..n).for_each(|i| out[i] = state(i, x));
@@ -160,8 +160,15 @@ fn many_functions_searched_at_once_give_the_events_of_a_plain_search() {
         shared += m - s.order.chunk_by(|&i, &j| s.group[i] == s.group[j]).count();
         inside(1.0, &mut y);
         let step = Step { t0: 2.0, t1: 3.0, h: 1.0, y_new: &y, inside };
+        // The same for a model that does not say what its functions read: then every look makes the whole state.
+        let mut whole = s.clone();
+        (whole.reads, whole.watched) = (SparsityPattern::default(), None);
+        (whole.group, whole.order) = ((0..m).collect(), (0..m).collect());
+        whole.look(&mut p, &step, &some);
         s.look(&mut p, &step, &some);
         let found = s.found.clone();
+        assert_eq!(s.first_events(&mut p, &step, &some).to_bits(), whole.first_events(&mut p, &step, &some).to_bits(), "round {round}");
+        assert!(s.found.iter().zip(&whole.found).all(|(a, b)| bits(a) == bits(b)), "round {round}");
         for (i, found) in found.iter().enumerate() {
             let want = plain(&mut s, &mut p, i, &step);
             assert_eq!(bits(found), bits(&want), "round {round}, function {i}");

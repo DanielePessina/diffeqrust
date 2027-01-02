@@ -19,6 +19,9 @@ pub struct LinearSystem {
     /// Values in the order of the model's pattern. `mass_matrix` is empty when it is the identity.
     pub(crate) jac: Vec<f64>,
     pub(crate) mass_matrix: Vec<f64>,
+    /// The entries of `mass_matrix` that are not zero, for `mass_times`: often only a diagonal.
+    pub(crate) mass_pattern: SparsityPattern,
+    pub(crate) mass_entries: Vec<f64>,
     /// The mass matrix is singular, so the problem is a DAE.
     pub(crate) is_dae: bool,
     /// The equations without any derivative in them.
@@ -26,6 +29,9 @@ pub struct LinearSystem {
     pub(crate) matrix: Vec<f64>,
     pub(crate) symbolic: lu::SymbolicLu,
     pub(crate) factors: lu::LuFactors,
+    /// The first solve with these factors was not `solved`, so each one needs a correction. Only the Rosenbrock methods look: the others solve for
+    /// what is left, again and again, and so correct it anyway.
+    pub(crate) inexact: bool,
     /// Does the large blocks of the LU. None: our own code does all.
     pub(crate) library: Option<lu::Library>,
     /// `jac` holds a Jacobian made by differences, which helps to choose the steps for the next one.
@@ -43,6 +49,15 @@ pub struct LinearSystem {
     pub(crate) jacobians: usize,
     pub(crate) factorisations: usize,
 }
+
+/// What a linear solve may leave of the terms of a row. No factors do better than about a hundred roundings.
+pub(crate) fn part_left(rtol: f64) -> f64 {
+    (1e-3 * rtol).max(1e-14)
+}
+
+/// A linear solve may always leave so much, in units of the error allowed in the state: if each of 8 stages of 100,000 steps does, and all in the same
+/// direction, the sum is still below a tenth of that error. Without it, rows whose terms are all next to nothing would fail for no reason.
+pub(crate) const NEGLIGIBLE: f64 = 1e-7;
 
 /// The pattern with the diagonal added, where the old entries went, and where the diagonal is.
 pub(crate) fn with_diagonal(n: usize, p: &SparsityPattern) -> (SparsityPattern, Vec<usize>, Vec<usize>) {
@@ -141,12 +156,15 @@ impl LinearSystem {
             diagonal_in_matrix: diagonal,
             jac: vec![],
             mass_matrix: vec![],
+            mass_pattern: SparsityPattern::default(),
+            mass_entries: vec![],
             is_dae: false,
             is_constraint: vec![],
             matrix: vec![],
             symbolic: plan,
             factors,
             library: None,
+            inexact: false,
             differenced: false,
             complex_factors: None,
             matrix_im: vec![],
@@ -186,6 +204,7 @@ impl LinearSystem {
         if !p.mass_matrix(&mut self.mass_matrix) {
             self.mass_matrix = vec![];
         }
+        self.find_mass_entries();
         // Which equations have no derivative, and is this a DAE?
         self.is_constraint = vec![!self.mass_matrix.is_empty(); self.n];
         for (&m, &r) in self.mass_matrix.iter().zip(&self.jac_pattern.rows) {
@@ -198,6 +217,20 @@ impl LinearSystem {
             self.is_dae = !self.mass_inverts();
         }
         self.factorisations = 0;
+    }
+
+    fn find_mass_entries(&mut self) {
+        (self.mass_pattern, self.mass_entries) = (SparsityPattern::empty(0), vec![]);
+        if self.mass_matrix.is_empty() {
+            return;
+        }
+        for j in 0..self.n {
+            for e in self.jac_pattern.column(j).filter(|&e| self.mass_matrix[e] != 0.0) {
+                self.mass_pattern.rows.push(self.jac_pattern.rows[e]);
+                self.mass_entries.push(self.mass_matrix[e]);
+            }
+            self.mass_pattern.starts.push(self.mass_entries.len());
+        }
     }
 
     /// Whether `M` can be inverted. The size of each equation does not matter.
@@ -216,13 +249,25 @@ impl LinearSystem {
 
     /// Brings `J` to `(t, y)`, where `fy = f(t, y)`. `o` says which size of a state matters.
     pub fn differentiate<P: OdeProblem>(&mut self, p: &mut P, t: f64, y: &[f64], fy: &[f64], o: SolverOptions<'_>) {
-        self.jacobians += 1;
-        // Take the Jacobian of the model, if it gives one.
-        if p.jac(t, y, &mut self.jac) {
-            self.differenced = false;
-            return;
+        if !self.differentiate_by_model(p, t, y) {
+            self.differentiate_by_differences(p, t, y, fy, o);
         }
-        // Otherwise use differences. The first time, find columns that can be done together.
+    }
+
+    /// The same if the model gives its Jacobian, which needs no `f`. False: it does not.
+    pub(crate) fn differentiate_by_model<P: OdeProblem>(&mut self, p: &mut P, t: f64, y: &[f64]) -> bool {
+        let given = p.jac(t, y, &mut self.jac);
+        if given {
+            self.jacobians += 1;
+            self.differenced = false;
+        }
+        given
+    }
+
+    /// The same by differences.
+    pub(crate) fn differentiate_by_differences<P: OdeProblem>(&mut self, p: &mut P, t: f64, y: &[f64], fy: &[f64], o: SolverOptions<'_>) {
+        self.jacobians += 1;
+        // The first time, find columns that can be done together.
         let n = self.n;
         if self.column_groups.is_empty() {
             (self.column_groups, self.group_starts) = colours(n, &self.jac_pattern);
@@ -428,10 +473,35 @@ impl LinearSystem {
             return;
         }
         out.fill(0.0);
-        add_jac_times(&self.jac_pattern, &self.mass_matrix, &x[..self.n], out);
+        add_jac_times(&self.mass_pattern, &self.mass_entries, &x[..self.n], out);
     }
 
-    /// Puts `b - W x` in `out`. The factors have limited pivoting, so this has to be looked at.
+    /// Puts `b - W x` in `out`, and says whether `x` is exact enough for a relative tolerance: in each row, `b - W x` has to be small next to the terms
+    /// of that row. This is the componentwise backward error (M. Arioli, J. W. Demmel and I. S. Duff, SIAM J. Matrix Anal. Appl. 10, 1989, 165-190).
+    ///
+    /// The factors have limited pivoting, so this has to be looked at. One number for all rows would not do: where a row of a large state is the pivot
+    /// of a small one, the small one is what is left between large numbers, and far off while no row looks wrong next to the largest. `sizes` is room for a number for each row.
+    ///
+    /// Without a mass matrix, a row may also leave `negligible(i)`, whatever its terms are.
+    pub fn solved(&self, x: &[f64], b: &[f64], out: &mut [f64], sizes: &mut [f64], rtol: f64, negligible: impl Fn(usize) -> f64) -> bool {
+        let (out, sizes) = (&mut out[..self.n], &mut sizes[..self.n]);
+        for ((r, size), b) in out.iter_mut().zip(&mut *sizes).zip(b) {
+            (*r, *size) = (*b, b.abs());
+        }
+        for (ends, &xj) in self.matrix_pattern.starts.windows(2).zip(x) {
+            let column = ends[0]..ends[1];
+            for (&r, &w) in self.matrix_pattern.rows[column.clone()].iter().zip(&self.matrix[column]) {
+                let term = w * xj;
+                out[r] -= term;
+                sizes[r] += term.abs();
+            }
+        }
+        let enough = part_left(rtol);
+        let plain = self.mass_matrix.is_empty();
+        out.iter().zip(&*sizes).enumerate().all(|(i, (r, size))| r.abs() <= enough * size || plain && r.abs() <= negligible(i))
+    }
+
+    /// Puts `b - W x` in `out`.
     pub fn residual(&self, x: &[f64], b: &[f64], out: &mut [f64]) {
         let out = &mut out[..self.n];
         out.copy_from_slice(&b[..self.n]);

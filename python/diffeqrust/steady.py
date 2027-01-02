@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import _core
-from .solvers import EXPLICIT, Kvaerno5
+from .solvers import EXPLICIT, Kvaerno5, Solver
 from .task import Directions, Task
 
 # The state is at rest if it is the same at these parts of the run, but for its tolerance. They have no common measure, so that an oscillation is not
@@ -117,7 +117,7 @@ def _for_rest(solver):
     """An explicit method would keep its steps short for the whole run. There is no schedule to miss, so `max_step` is not needed."""
     solver = solver.for_all()
     if isinstance(solver, EXPLICIT):
-        return Kvaerno5(**{f.name: getattr(solver, f.name) for f in fields(Kvaerno5) if hasattr(solver, f.name) and f.name != "max_step"})
+        return Kvaerno5(**{f.name: getattr(solver, f.name) for f in fields(Solver) if f.name != "max_step"})
     return replace(solver, max_step=np.inf)
 
 
@@ -138,7 +138,7 @@ def _not_at_rest(model, runs, raw, k):
         return None
     ran = f"by t_max = {runs.t1[k] - runs.t0[k]:g}" if code == 0 else f"in {runs.solver.max_steps} steps, which took it to t = {raw.ends[k] - runs.t0[k]:g}"
     rates = model.plain(raw.ends[k], raw.y_end[k], runs.p[k])[:n]
-    rates[list(model.balanced.values())] = 0.0  # These have none.
+    rates[list(model.constrained.values())] = 0.0  # These have none.
     most = int(np.argmax(np.abs(rates) / np.maximum(allowed, np.finfo(float).tiny)))
     return (f"the steady start did not come to rest {ran}: {list(model._states)[most]!r} still changes the most, at a rate of {rates[most]:.2g}. "
             "A model that oscillates or keeps growing has no state of rest. If it is only slow, give a larger t_max")

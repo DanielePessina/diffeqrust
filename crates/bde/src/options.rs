@@ -62,19 +62,30 @@ impl<'a, T: AsRef<[f64]> + ?Sized> From<&'a T> for Atol<'a> {
 pub struct SolverOptions<'a> {
     pub rtol: f64,
     pub atol: Atol<'a>,
-    /// First step size; 0 picks one automatically.
+    /// First step size, at the start and after each event or stop; 0 picks one automatically.
     pub h0: f64,
     /// Largest step size; 0 means the whole interval.
     pub h_max: f64,
     pub max_steps: usize,
     /// The highest order that BDF may use, from 1 to 6.
     pub max_order: usize,
+    /// The fewest iterations of Newton's method in a step of BDF.
+    pub min_newton_iterations: usize,
+    /// The most iterations of Newton's method, in a step of BDF and Radau5 and in a stage of the ESDIRK methods. None: 4, 7 and 6.
+    pub max_newton_iterations: Option<usize>,
+    /// Newton's method may leave this part of the error that the tolerance allows, in the methods that use it. None: 0.1, in
+    /// `Kvaerno3` 0.01, and in Radau5 about 0.03.
+    pub newton_tol: Option<f64>,
+    /// A factor on the step size that the error estimate allows, in all methods but BDF. None: 0.9, in the ESDIRK methods 0.7.
+    pub safety_factor: Option<f64>,
     /// For how many steps BDF and the ESDIRK methods may keep a Jacobian, if Newton's method goes well with it. 0: each
     /// factorisation gets a new one. None: 50 if it takes more than 10 evaluations, by differences, otherwise 0.
     /// See docs/jacobian-reuse.md.
     pub keep_jacobian: Option<usize>,
     /// An explicit method goes on with this implicit one where the model is stiff; see `methods/auto.rs`.
     pub stiff: Option<Method>,
+    /// `safety_factor` of that method.
+    pub stiff_safety_factor: Option<f64>,
     /// Who solves the linear systems, only for BDF.
     pub linear: LinearSolver,
     /// A state saved at the instant of an event or a stop is the one before it, not the one after.
@@ -90,8 +101,13 @@ impl Default for SolverOptions<'_> {
             h_max: 0.0,
             max_steps: 100_000,
             max_order: 5,
+            min_newton_iterations: 1,
+            max_newton_iterations: None,
+            newton_tol: None,
+            safety_factor: None,
             keep_jacobian: None,
             stiff: None,
+            stiff_safety_factor: None,
             linear: LinearSolver::Auto,
             before: false,
         }
@@ -143,7 +159,10 @@ pub(crate) fn valid(o: SolverOptions<'_>, n: usize, y: &[f64], t0: f64, t1: f64)
         Atol::Auto => o.rtol > 0.0,
     };
     let options = floors && o.rtol >= 0.0 && o.h0 >= 0.0 && o.h_max >= 0.0;
-    options && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
+    // Of an option that was not given, nothing can be wrong.
+    let part = |given: Option<f64>| given.is_none_or(|part| part > 0.0 && part <= 1.0);
+    let parts = part(o.newton_tol) && part(o.safety_factor) && part(o.stiff_safety_factor) && o.max_newton_iterations != Some(0);
+    options && parts && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
 }
 
 impl SolverOptions<'_> {

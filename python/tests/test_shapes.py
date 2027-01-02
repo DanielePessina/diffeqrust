@@ -4,7 +4,7 @@ import pytest
 from scipy import sparse
 from scipy.integrate import solve_ivp
 
-from diffeqrust import BDF, Event, Model, add, balance, sparse_dot
+from diffeqrust import BDF, Event, Model, add, constraint, sparse_dot
 from tables import TIGHT, end, table
 from test_model import full
 
@@ -138,9 +138,9 @@ def test_filling_an_array_and_a_tolerance_for_each_part():
     np.testing.assert_allclose(r.y["sum"], r.y["bins"].sum(axis=1), atol=1e-5)
 
 
-def test_an_array_with_a_balance():
+def test_an_array_with_a_constraint():
     # `fast` is in balance with `slow`, element by element.
-    rhs = lambda t, y, p: {"a": {"slow": -y.a.fast, "fast": balance(y.a.slow, y.a.fast + y.a.fast**3)}}
+    rhs = lambda t, y, p: {"a": {"slow": -y.a.fast, "fast": constraint(y.a.slow, y.a.fast + y.a.fast**3)}}
     first = np.array([0.5, 2.0, 10.0])
     r = Model(rhs, start={"a": {"slow": first, "fast": np.zeros(3)}}).solve([0, 1], **TIGHT)
     slope = lambda t, f: -f / (1 + 3 * f**2)  # The same as an equation for `fast`.

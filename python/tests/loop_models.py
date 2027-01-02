@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from diffeqrust import Event, add, balance
+from diffeqrust import Event, add, constraint
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "examples"))
 import boehm2014
@@ -38,8 +38,8 @@ def amplifier():
         into1, from2 = (p.signal * np.sin(200 * np.pi * t) - y1) / p.source, (p.supply - 2 * y.y2) / p.resistor - (1 - p.gain) * first
         into4, from5 = (p.supply - y4) / p.resistor - p.gain * first, (p.supply - 2 * y.y5) / p.resistor - (1 - p.gain) * second
         into7, from8 = (p.supply - y7) / p.resistor - p.gain * second, -y.y8 / p.resistor
-        return {"over1": into1 / 1e-6, "y2": balance(into1 + from2, 0.0), "y3": (first - y.y3 / p.resistor) / 2e-6, "over3": into4 / 3e-6,
-                "y5": balance(into4 + from5, 0.0), "y6": (second - y.y6 / p.resistor) / 4e-6, "over5": into7 / 5e-6, "y8": balance(into7 + from8, 0.0)}
+        return {"over1": into1 / 1e-6, "y2": constraint(into1 + from2, 0.0), "y3": (first - y.y3 / p.resistor) / 2e-6, "over3": into4 / 3e-6,
+                "y5": constraint(into4 + from5, 0.0), "y6": (second - y.y6 / p.resistor) / 4e-6, "over5": into7 / 5e-6, "y8": constraint(into7 + from8, 0.0)}
 
     start = {"over1": -3.0, "y2": 3.0, "y3": 3.0, "over3": 3.0, "y5": 3.0, "y6": 3.0, "over5": 6.0, "y8": 0.0}
     return rhs, start, {"supply": 6.0, "source": 1000.0, "resistor": 9000.0, "thermal": 0.026, "current": 1e-6, "gain": 0.99, "signal": 0.1}
@@ -145,7 +145,7 @@ def foodweb(side=8):
         prey, predators = y[..., 0], y[..., 1]
         food = p.grow * (1 + p.slope * corner + p.high * waves)
         return np.stack([p.prey_spread * flow(prey) + prey * (food - p.crowd * prey - p.eaten * predators),
-                         balance(p.predator_spread * flow(predators) + predators * (p.eat * prey - food - p.crowd * predators), 0.0)], axis=-1)
+                         constraint(p.predator_spread * flow(predators) + predators * (p.eat * prey - food - p.crowd * predators), 0.0)], axis=-1)
 
     prey = 10 + (16 * x * (1 - x) * z * (1 - z)) ** 2
     return rhs, np.stack([prey, 1e4 * prey], axis=-1), {"crowd": 1.0, "eat": 1e4, "eaten": 0.5e-6, "grow": 1.0, "prey_spread": 1.0, "predator_spread": 0.05, "slope": 50.0, "high": 1000.0}

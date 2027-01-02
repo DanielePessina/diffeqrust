@@ -36,7 +36,7 @@ Products are by differences if an `f` takes less work than a product by `J` with
 
 The costs are counts of operations, each with a time measured on an M1 Pro. The clock has no part in it, so the same solve always gives the same digits. On another processor the choice may be less good.
 
-**Always LU:** models with a `balance` or a mass matrix, derivatives in both directions, a state with an infinite `atol`, and all methods but BDF.
+**Always LU:** models with a `constraint` or a mass matrix, derivatives in both directions, a state with an infinite `atol`, and all methods but BDF.
 
 ## What it gains
 

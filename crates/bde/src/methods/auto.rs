@@ -29,6 +29,7 @@ pub(crate) fn auto<P: OdeProblem>(
 ) -> SolveReport {
     let o = SolverOptions { stiff: None, ..o };
     if save.tape.on || y.len() > cache.linear.n || !cache.linear.mass_matrix.is_empty() {
+        let o = SolverOptions { safety_factor: o.stiff_safety_factor, ..o };
         return SolveReport { stiff_from: Some(t0), ..integrate(stiff, p, y, t0, t1, o, cache, save) };
     }
     let mut watch = StiffnessDetector::new(y.len());
@@ -41,7 +42,8 @@ pub(crate) fn auto<P: OdeProblem>(
     // The times that are left, and the steps.
     let mut rest = SavedStates::at(&save.times[save.states.len() / y.len()..]);
     rest.adaptive_atol = take(&mut save.adaptive_atol);
-    let o = SolverOptions { max_steps: o.max_steps.saturating_sub(first.accepted + first.rejected), h0: 0.0, ..o };
+    let o =
+        SolverOptions { max_steps: o.max_steps.saturating_sub(first.accepted + first.rejected), h0: 0.0, safety_factor: o.stiff_safety_factor, ..o };
     let then = integrate(stiff, p, y, t, t1, o, cache, &mut rest);
     save.states.append(&mut rest.states);
     SolveReport {

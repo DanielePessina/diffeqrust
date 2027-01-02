@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, Radau5, Tsit5, _core, add, balance, simulator
+from diffeqrust import BDF, Event, Experiment, Kvaerno5, Model, Radau5, Tsit5, _core, add, constraint, simulator
 from diffeqrust.shape import inside
 from diffeqrust.solvers import ALL
 from diffeqrust.table import read
@@ -76,9 +76,9 @@ def test_value_and_gradient(gradient, solver):
     np.testing.assert_allclose(slope, by_change(lambda x: loss(sim.values(x))[0], X, 1e-4), rtol=1e-4)
 
 
-def test_a_dose_that_turns_a_switch_through_a_balance():
+def test_a_dose_that_turns_a_switch_through_a_constraint():
     # Its time does not move here, so the way back exists, although `solve(..., record=True)` has none.
-    m = Model(lambda t, y, p: {"a": -p.k * y.a + np.where(y.b > 2, -1.0, 0.0), "b": balance(y.b, p.c * y.a)}, {"a": 1.0, "b": 1.0}, {"k": 0.3, "c": 1.0}, events={"dose": Event(add("a"))})
+    m = Model(lambda t, y, p: {"a": -p.k * y.a + np.where(y.b > 2, -1.0, 0.0), "b": constraint(y.b, p.c * y.a)}, {"a": 1.0, "b": 1.0}, {"k": 0.3, "c": 1.0}, events={"dose": Event(add("a"))})
     e = Experiment([0, 2, 4], schedule={"dose": [(1.0, 3.0)]})
     sums = lambda v: (v.sum(), np.ones(6))
     (_, one), (_, other) = (m.simulator([e], ["k", "c"], gradient=g, **TIGHT).value_and_gradient([0.3, 1.0], sums) for g in ("forward", "backward"))
@@ -201,7 +201,7 @@ def test_auto_gives_the_digits_of_the_way_it_takes():
 @each(ALL)
 @every_model
 def test_auto_always_finds_what_forward_finds(name, method, monkeypatch):
-    # Doses, delays, switches, events by the state, balances: whatever has no way back has to go forward by itself.
+    # Doses, delays, switches, events by the state, constraints: whatever has no way back has to go forward by itself.
     for many in ("MANY", "MANY_BDF", "MANY_EXPLICIT"):
         monkeypatch.setattr(simulator, many, 1)
     skip_what_it_cannot(name, method)

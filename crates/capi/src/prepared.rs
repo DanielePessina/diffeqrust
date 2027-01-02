@@ -11,7 +11,7 @@ use super::handles::Handles;
 use super::matrices::{CompiledMatrix, FunctionDerivatives, SensitivityDirections};
 use super::model::{CompiledModel, CompiledModelState, CompiledProblem, EventSchedule, Jump, ModelDerivatives};
 use super::places::BatchResultBuffers;
-use super::{atol_of, kept, linear_of, method_of, tell};
+use super::{atol_of, given, kept, linear_of, method_of, tell};
 use bde::{BatchInput, BatchResult, Method, SavedStates, SolverCache, SolverOptions, SparsityPattern, Status, integrate};
 use std::mem;
 use std::sync::Arc;
@@ -428,6 +428,12 @@ pub unsafe extern "C" fn bde_model_solve(
     max_steps: usize,
     max_order: usize,
     keep_jacobian: i64,
+    first_step: f64,
+    min_newton_iterations: usize,
+    max_newton_iterations: usize,
+    newton_tol: f64,
+    safety_factor: f64,
+    stiff_safety_factor: f64,
     before: i32,
     linear: i32,
     library: *const usize,
@@ -492,10 +498,15 @@ pub unsafe extern "C" fn bde_model_solve(
             max_steps,
             max_order,
             keep_jacobian: kept(keep_jacobian),
+            h0: first_step,
+            min_newton_iterations,
+            max_newton_iterations: (max_newton_iterations > 0).then_some(max_newton_iterations),
+            newton_tol: given(newton_tol),
+            safety_factor: given(safety_factor),
             stiff,
+            stiff_safety_factor: given(stiff_safety_factor),
             linear: linear_of(linear),
             before: before != 0,
-            ..SolverOptions::default()
         };
         // SAFETY: the caller promises the numbers, and what is at the addresses.
         let library = unsafe { dense::library(slice(library, library_len)) };

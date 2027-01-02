@@ -8,7 +8,7 @@ from .symbols import noting
 class Reading:
     """What `Model` needs to know. All formulas are in the form of `way`, `BySymbols` or `ByNotes` in ways.py.
 
-    `states` has the position of each state by name, and `balanced` those without a rate of change: their equations have to be zero.
+    `states` has the position of each state by name, and `constrained` those without a rate of change: their equations have to be zero.
     Behind the states come what `outputs` integrates, `integrals` of them. `switches` are the comparisons at which the solver stops:
     functions that are above zero where they hold, and `at_equal`, whether they also hold at zero.
     """
@@ -31,8 +31,8 @@ class Reading:
                 if "no supported conversion" in str(e):  # From SciPy.
                     raise TypeError("a sparse matrix cannot multiply symbols: write diffeqrust.sparse_dot(matrix, y) instead of matrix @ y") from e
                 raise
-        balances, equations = way.balances(equations)
-        self.balanced = {name: i for name, i in self.states.items() if balances[i]}
+        constraints, equations = way.constraints(equations)
+        self.constrained = {name: i for name, i in self.states.items() if constraints[i]}
         equations = self._formulas(equations, self.shape, "rhs")
         given, rates, more = None, [], []
         if outputs is not None:
@@ -82,10 +82,10 @@ class Reading:
         elif event.change is not None:
             new = self.shape.join(event.change(t, self.shape.split(y), p, *[amount] * event.amount), what, new)
         new = self._formulas(new, self.shape, what)
-        old = self.way.formulas(before[i] for i in self.balanced.values())[0] if self.balanced else []
-        for (s, i), same in zip(self.balanced.items(), old):
+        old = self.way.formulas(before[i] for i in self.constrained.values())[0] if self.constrained else []
+        for (s, i), same in zip(self.constrained.items(), old):
             if new[i] != same:
-                raise ValueError(f"{what} changes {s!r}, which has a balance: change the states that it follows from")
+                raise ValueError(f"{what} changes {s!r}, which has a constraint: change the states that it follows from")
         return new
 
 

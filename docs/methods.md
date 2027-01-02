@@ -53,13 +53,13 @@ for rate in (1.0, 1000.0):
 
 In a batch, each solve decides for itself. This helps in a fit too, where some parameters make a model stiff and others do not.
 
-You can choose both methods: `Auto(rtol=1e-8, nonstiff=Dopri5, stiff=Rodas5P)`. The tolerances belong to `Auto`, and the methods stand there without brackets.
+You can choose both methods: `Auto(rtol=1e-8, nonstiff=Dopri5, stiff=Rodas5P)`. The tolerances belong to `Auto`. A method with options of its own is an object, as in `Auto(stiff=BDF(max_order=6))`.
 
-Derivatives, and models with a `balance` or a mass matrix, get the stiff method from the start. So `Auto` makes no difference for a gradient.
+Derivatives, and models with a `constraint` or a mass matrix, get the stiff method from the start. So `Auto` makes no difference for a gradient.
 
 ## Models with constraints
 
-If an equation has to hold at every time, written with [`balance`](constraints.md), take `BDF`. All [implicit](glossary.md#implicit) methods except `Rosenbrock23` solve such models too. The explicit ones, `Tsit5`, `Dopri5` and `Bs3`, cannot.
+If an equation has to hold at every time, written with [`constraint`](constraints.md), take `BDF`. All [implicit](glossary.md#implicit) methods except `Rosenbrock23` solve such models too. The explicit ones, `Tsit5`, `Dopri5` and `Bs3`, cannot.
 
 ## What to do next
 

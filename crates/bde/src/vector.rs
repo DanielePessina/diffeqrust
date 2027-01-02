@@ -162,6 +162,7 @@ pub(crate) fn copy(to: &mut [f64], from: &[f64]) {
     to[..from.len()].copy_from_slice(from);
 }
 
+/// Looks at all numbers, also behind one that is not finite: a loop that may stop early does one at a time, and this one several.
 pub(crate) fn all_finite(xs: &[f64]) -> bool {
-    xs.iter().all(|x| x.is_finite())
+    xs.iter().fold(true, |so_far, x| so_far & x.is_finite())
 }

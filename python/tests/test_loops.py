@@ -5,11 +5,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import symengine as se
+from scipy import sparse
 
-from diffeqrust import BDF, Event, Model, Rodas5P, add, balance, cache, integral, safe_where, sparse_dot
-from diffeqrust.compile import ways
+from diffeqrust import BDF, Event, Model, Rodas5P, add, constraint, cache, integral, safe_where, sparse_dot
+from diffeqrust.compile import formulas, ways, written
 from diffeqrust.compile import notes as N
 from diffeqrust.compile.arrays import Recorder
+from diffeqrust.compile.formulas import gradient
 from diffeqrust.compile.functions import TracedFunction
 from diffeqrust.compile.machine import Loaded
 from diffeqrust.compile.reading import Reading
@@ -60,6 +63,45 @@ def same(rhs, start, parameters=None, points=2, tolerance=1e-12, t=0.7, **more):
     return loops
 
 
+def test_choices_in_shared_formulas_are_looked_at_once(monkeypatch):
+    """Each formula has the one before twice. Written out, the last would have 2^40 parts."""
+    looked, usual = [], formulas._without_empty_choices
+    monkeypatch.setattr(formulas, "_without_empty_choices", lambda f, done: (looked.append(f), usual(f, done))[1])
+    a, x = se.symbols("a x")
+    work = []
+    for depth in (20, 40):
+        f = x
+        for _ in range(depth):
+            f = se.sin(f) + a * se.Piecewise((f, 0 < f), (0, True))
+        looked.clear()
+        gradient(f, [a, x])
+        work.append(len(looked))
+    assert 0 < work[1] < 3 * work[0] < 6000
+
+
+def test_pairs_with_weights(small, monkeypatch):
+    """Particles on a grid of sizes that stick together: two make one, shared between the two nearest sizes (fixed pivots, S. Kumar and D. Ramkrishna, Chemical
+    Engineering Science 51 (1996), 1311). `f` has long sums over pairs that follow no rule, and df/dy many short ones."""
+    monkeypatch.setattr(written, "MOST", 0)  # As for more sizes, where the passes are too many to write out.
+    volume = (np.arange(60) + 0.5) ** 3
+    i, j = np.triu_indices(60)
+    low = np.searchsorted(volume, volume[i] + volume[j], side="right") - 1
+    i, j, low = (a[low < 59] for a in (i, j, low))
+    up = (volume[i] + volume[j] - volume[low]) / (volume[low + 1] - volume[low])
+    joins = sparse.csr_array((np.r_[1 - up, up], (np.r_[low, low + 1], np.tile(np.arange(len(i)), 2))), (60, len(i)))
+    same(lambda t, n, p: p.k * (sparse_dot(joins, n[i] * n[j]) - n * n.sum()), np.linspace(0.1, 1, 60), {"k": 0.5})
+
+
+def test_a_choice_by_what_is_not_in_it():
+    """SymEngine's derivative of `max(x, 0)` by another symbol is a choice between 0 and 0."""
+    a, b, x = se.symbols("a b x")
+    above = se.Piecewise((x, 0 < x), (0, True))
+    inside = se.Piecewise((above * b, a < 1), (0, True))
+    assert gradient(a * b * above**2, [a, b]) == [b * above**2, a * above**2]
+    assert gradient(a + inside, [a]) == [1]
+    assert gradient(a * above**b, [a]) == [above**b]
+
+
 @pytest.mark.parametrize("model", loop_models.ALL, ids=lambda f: f.__name__)
 def test_models(either, model):
     rhs, start, parameters, *more = model()
@@ -102,7 +144,6 @@ def _written(a, b):
 
 
 def _banded():
-    from scipy import sparse
     return sparse.diags_array([1.0, -2.0, 1.0], offsets=[-1, 0, 1], shape=(3, 3))
 
 
@@ -142,11 +183,11 @@ CELLS = 30
 
 
 def everything(compile):
-    """A tissue of cells with a switch, doses, a state that follows by a balance, an output with an integral, and an event."""
+    """A tissue of cells with a switch, doses, a state that follows by a constraint, an output with an integral, and an event."""
     def rhs(t, y, p):
         flow = p.spread * (np.roll(y.drug, 1) + np.roll(y.drug, -1) - 2 * y.drug)
         lost = p.lost * y.drug * np.where(t > 2, 2.0, 1.0) / (1 + y.bound)
-        return {"drug": flow - lost + np.where(y.gut > 0.3, 0.1, 0.0) * y.gut, "gut": -p.lost * y.gut, "bound": balance(y.bound, p.binds * y.drug.sum() * y.drug)}
+        return {"drug": flow - lost + np.where(y.gut > 0.3, 0.1, 0.0) * y.gut, "gut": -p.lost * y.gut, "bound": constraint(y.bound, p.binds * y.drug.sum() * y.drug)}
 
     events = {"dose": Event(add("gut")), "wash": Event(lambda t, y, p: {"drug": y.drug * p.stays}, when=lambda t, y, p: y.gut - 0.2)}
     outputs = lambda t, y, p: {"mean": y.drug.mean(), "area": integral(y.drug.sum())}
@@ -245,7 +286,7 @@ def test_steps_are_looked_up_in_any_order():
 
 
 def test_one_wrong_result_among_many_is_found():
-    """A condition or a balance where a number has to be, with loops, where no formula is looked at alone."""
+    """A condition or a constraint where a number has to be, with loops, where no formula is looked at alone."""
     n = 50
     ok, zero = (lambda t, y, p: -p.k * y.x), lambda t, y, p: y.x[3] - p.k
     change = lambda t, y, p: {"x": 2 * y.x}
@@ -261,24 +302,24 @@ def test_one_wrong_result_among_many_is_found():
             return {"x": out}
         return rhs
 
-    flag, held = (lambda y: y.x[2] > 0.5), lambda y: balance(y.x[2], 1.0)
+    flag, held = (lambda y: y.x[2] > 0.5), lambda y: constraint(y.x[2], 1.0)
     for at in (0, 17, n - 1):
         with pytest.raises(TypeError, match=rf"rhs returned a condition for 'x\[{at}\]': write np.where"):
             read(put(at, flag))
-        assert read(put(at, held)).balanced == {f"x[{at}]": at}
+        assert read(put(at, held)).constrained == {f"x[{at}]": at}
         with pytest.raises(TypeError, match=rf"event 'e' returned a condition for 'x\[{at}\]'"):
             read(events={"e": Event(put(at, flag), when=zero)})
-        with pytest.raises(TypeError, match="not Balance"):
+        with pytest.raises(TypeError, match="not Constraint"):
             read(events={"e": Event(put(at, held), when=zero)})
-        with pytest.raises(ValueError, match=rf"event 'e' changes 'x\[{at}\]', which has a balance"):
+        with pytest.raises(ValueError, match=rf"event 'e' changes 'x\[{at}\]', which has a constraint"):
             read(put(at, held), events={"e": Event(put(at, lambda y: y.x[at] + 1), when=zero)})
         with pytest.raises(TypeError, match=rf"outputs returned a condition for 'x\[{at}\]'"):
             read(outputs=put(at, flag))
-        with pytest.raises(TypeError, match="not Balance"):
+        with pytest.raises(TypeError, match="not Constraint"):
             read(outputs=put(at, held))
     with pytest.raises(TypeError, match="`when` of event 'late' has to cross zero: write y.x - p.limit"):
         read(events={"soon": Event(change, when=zero), "late": Event(change, when=lambda t, y, p: flag(y))})
-    with pytest.raises(TypeError, match="not Balance"):
+    with pytest.raises(TypeError, match="not Constraint"):
         read(events={"e": Event(change, when=lambda t, y, p: held(y))})
     with pytest.raises(TypeError):
         read(put(3, lambda y: "text"))

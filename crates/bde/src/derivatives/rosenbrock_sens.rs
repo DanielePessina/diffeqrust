@@ -144,7 +144,7 @@ impl RosenbrockSensitivities {
     ) -> Option<f64> {
         let (n, size, stages) = (self.sens.n, self.zero.len(), M::stages());
         self.sens.allowed(&y[n..], o, &mut self.error_weights);
-        let mut refine = false;
+        let mut refine = cache.linear.inexact;
         // All columns at the first stage, then at the next one.
         let own = stages * n;
         for i in 0..stages {
@@ -175,7 +175,7 @@ impl RosenbrockSensitivities {
                 add_jac_times(&self.hessian_products.pattern, &self.hessian_products.values, &y[n..][column], side);
                 add_column(&self.hessian_products.param_pattern, &self.hessian_products.param_values, j, side);
             }
-            // Solve. Check the first stage, and improve all if it was not exact.
+            // Solve. Check the first stage, and improve all if it was not exact, or if the state needed it.
             let k = &mut cache.k[stage];
             copy(k, &self.linear_rhs);
             self.sens.solve(&mut cache.linear, k);
@@ -197,14 +197,17 @@ impl RosenbrockSensitivities {
             for ((k, side), rest) in k.chunks_exact(n).zip(self.linear_rhs.chunks_exact(n)).zip(self.rest.chunks_exact_mut(n)) {
                 l.residual(k, side, rest);
             }
-            // Times `c`, this is about the error it causes in the columns.
-            if c.abs() * worst(&self.rest, &self.error_weights, n) <= 1e-6 {
+            // Times `c`, this is about the error it causes in the columns, if the factors are good.
+            if !l.inexact && c.abs() * worst(&self.rest, &self.error_weights, n) <= 1e-6 {
                 return true;
             }
             *refine = true;
             self.sens.solve(l, &mut self.rest);
             for (k, rest) in k.iter_mut().zip(&self.rest) {
                 *k += rest;
+            }
+            if worst(&self.rest, &self.error_weights, n) <= 1e-6 {
+                return true;
             }
         }
         false

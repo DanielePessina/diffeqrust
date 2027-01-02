@@ -107,14 +107,14 @@ A **DAE** is a system in which some states have no rate of change. They follow f
 
 ```python
 import numpy as np
-from diffeqrust import Model, balance
+from diffeqrust import Model, constraint
 
 def rhs(t, y, p):
     bound = p.sites * y.free / (p.kd + y.free)
     return {
         "total": -p.k2 * y.free,  # only the free part leaves
         # total = free + bound, at every time
-        "free": balance(y.total, y.free + bound),
+        "free": constraint(y.total, y.free + bound),
     }
 
 model = Model(
@@ -127,12 +127,12 @@ r = model.solve(np.linspace(0, 20, 41))
 print("free at the start:", r.y.free[0])
 bound = 5.0 * r.y.free / (0.1 + r.y.free)
 gap = np.abs(r.y.total - r.y.free - bound).max()
-print(f"largest gap in the balance: {gap:.1e}")
+print(f"largest gap in the constraint: {gap:.1e}")
 ```
 
 ```text
 free at the start: 5.09622372447984
-largest gap in the balance: 7.1e-07
+largest gap in the constraint: 7.1e-07
 ```
 
 - The start of `free` is only a first guess. The solver finds the value that fits, and the first saved state has it.

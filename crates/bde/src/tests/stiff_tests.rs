@@ -2,7 +2,6 @@
 //! solve; and if a solve has to give up, it says why.
 
 use super::*;
-use crate::methods::dirk::dirk_with;
 use crate::methods::dirk_tableaus::Dirk;
 use crate::methods::radau::{RadauStages, collocation, factor_both};
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
@@ -60,7 +59,8 @@ fn rosenbrock_steps<M: Rosenbrock, P: OdeProblem>(mut p: P, steps: usize, y: &mu
 /// The same. Newton's method goes on until 1e-15, so that only the error of the method is left.
 fn dirk_steps<M: Dirk, P: OdeProblem>(mut p: P, steps: usize, y: &mut [f64], saves: &mut SavedStates) -> SolveReport {
     let mut cache = SolverCache::new(&p);
-    dirk_with::<M, P>(1e-45, &mut p, y, 0.0, 1.0, equal_steps(steps), &mut cache, saves)
+    let o = SolverOptions { newton_tol: Some(1e-45), ..equal_steps(steps) };
+    dirk::<M, P>(&mut p, y, 0.0, 1.0, o, &mut cache, saves)
 }
 
 fn equal_steps(steps: usize) -> SolverOptions<'static> {
@@ -122,7 +122,7 @@ fn radau_error(steps: usize, exact: &[f64]) -> (f64, f64) {
         cache.linear.differentiate(&mut p, t, &y, &cache.f, SolverOptions::default());
         assert!(factor_both(&mut cache.linear, h));
         s.guess(&cache.zero, &[], 1.0);
-        assert!(s.newton(&mut cache, &mut p, t, h, &y, 1e-13));
+        assert!(s.newton(&mut cache, &mut p, t, h, &y, 1e-13, 7));
         while next < 24 && next as f64 / 23.0 <= t + h + 1e-12 {
             collocation(&mut z, &y, &s.z, (next as f64 / 23.0 - t) / h);
             most = most.max(furthest(&z, &exact[3 * next..3 * next + 3]));
@@ -681,4 +681,94 @@ fn a_solve_that_has_to_give_up_says_why() {
             assert!(r.status == Status::StepTooSmall && (r.t - t0 - 1.0).abs() < 1e-3, "{method:?} {t0} {:?} {}", r.status, r.t);
         }
     }
+}
+
+/// `y' = -50 (y - cos t) (1 + y^2)`: stiff, and not linear.
+#[derive(Clone)]
+struct Pulled;
+
+impl OdeProblem for Pulled {
+    fn n_states(&self) -> usize {
+        1
+    }
+    fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+        out[0] = -50.0 * (y[0] - t.cos()) * (1.0 + y[0] * y[0]);
+    }
+}
+
+fn solve_pulled(method: Method, o: SolverOptions<'_>) -> (SolveReport, f64) {
+    let (mut y, mut cache) = ([1.0], SolverCache::new(&Pulled));
+    let r = integrate(method, &mut Pulled, &mut y, 0.0, 5.0, o, &mut cache, &mut SavedStates::none());
+    (r, y[0])
+}
+
+/// Van der Pol: `y'' = speed (1 - y^2) y' - y`.
+struct VanDerPol {
+    speed: f64,
+}
+
+impl OdeProblem for VanDerPol {
+    fn n_states(&self) -> usize {
+        2
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out[0] = y[1];
+        out[1] = self.speed * (1.0 - y[0] * y[0]) * y[1] - y[0];
+    }
+}
+
+#[test]
+fn what_newtons_method_leaves_is_not_most_of_the_error_of_kvaerno3() {
+    let solve = |speed, method, o: SolverOptions<'_>| {
+        let mut p = VanDerPol { speed };
+        let (mut y, mut cache) = ([1.0, 0.0], SolverCache::new(&p));
+        integrate(method, &mut p, &mut y, 0.0, 10.0, o, &mut cache, &mut SavedStates::none());
+        y[0]
+    };
+    for speed in [1.0, 5.0] {
+        let exact = solve(speed, Method::Rodas5P, tolerance(1e-12));
+        // The errors at the end, in units of the tolerance, as a geometric mean.
+        let error = |newton_tol| {
+            let tolerances = [1e-5, 3e-6, 1e-6, 3e-7, 1e-7, 3e-8, 1e-8];
+            let errors = tolerances.map(|tol| (solve(speed, Method::Kvaerno3, SolverOptions { newton_tol, ..tolerance(tol) }) - exact).abs() / tol);
+            errors.iter().map(|e| e.ln() / errors.len() as f64).sum::<f64>().exp()
+        };
+        let (usual, more) = (error(None), error(Some(0.1)));
+        assert!(usual < 0.4 * more, "{usual} and {more}");
+    }
+}
+
+#[test]
+fn the_options_of_newtons_method_and_of_the_step_size_do_what_they_say() {
+    let usual = SolverOptions::default();
+    for method in [Method::Bdf, Method::TrBdf2, Method::Kvaerno3, Method::Kvaerno5, Method::KenCarp4, Method::Radau5] {
+        let (r, y) = solve_pulled(method, usual);
+        let tight = solve_pulled(method, SolverOptions { newton_tol: Some(1e-4), ..usual }).0;
+        assert!(tight.evals as f64 / tight.accepted as f64 > r.evals as f64 / r.accepted as f64, "{method:?}");
+        let few = solve_pulled(method, SolverOptions { max_newton_iterations: Some(2), ..usual });
+        assert!(few.0.status == Status::Success && (few.1 - y).abs() < 1e-4, "{method:?}");
+        for wrong in [f64::NAN, 0.0, -1.0, 2.0] {
+            assert_eq!(solve_pulled(method, SolverOptions { newton_tol: Some(wrong), ..usual }).0.status, Status::BadInput);
+        }
+        assert_eq!(solve_pulled(method, SolverOptions { max_newton_iterations: Some(0), ..usual }).0.status, Status::BadInput);
+    }
+    for method in [Method::Rodas5P, Method::Kvaerno5, Method::Radau5, Method::Tsit5] {
+        let steps = |safety_factor| solve_pulled(method, SolverOptions { safety_factor, ..usual }).0;
+        assert!(steps(Some(0.5)).accepted > steps(None).accepted, "{method:?}");
+        assert_eq!(steps(Some(if method == Method::Kvaerno5 { 0.7 } else { 0.9 })).evals, steps(None).evals, "{method:?}");
+        assert_eq!(steps(Some(f64::NAN)).status, Status::BadInput);
+    }
+}
+
+#[test]
+fn auto_gives_each_method_its_own_safety() {
+    let solve = |o| {
+        let mut p = VanDerPol { speed: 1000.0 };
+        let mut cache = SolverCache::new(&p);
+        integrate(Method::Tsit5, &mut p, &mut [1.5, 0.0], 0.0, 100.0, o, &mut cache, &mut SavedStates::none())
+    };
+    let usual = SolverOptions { stiff: Some(Method::Rodas5P), ..SolverOptions::default() };
+    let (both, second) = (solve(usual), solve(SolverOptions { stiff_safety_factor: Some(0.5), ..usual }));
+    assert!(both.stiff_from.is_some() && second.stiff_from == both.stiff_from);
+    assert!(second.accepted > both.accepted);
 }

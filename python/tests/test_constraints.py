@@ -1,11 +1,11 @@
-"""`balance`: states that follow from an equation, against the same models written without them."""
+"""`constraint`: states that follow from an equation, against the same models written without them."""
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from diffeqrust import Event, Model, Rosenbrock23, SolveError, Tsit5, add, balance, safe_where
+from diffeqrust import Event, Model, Rosenbrock23, SolveError, Tsit5, add, constraint, safe_where
 from diffeqrust.solvers import STIFF
 from tables import TIGHT, by_p, each, end, table, tight
 from test_model import complex_step, full
@@ -16,7 +16,7 @@ METHODS = [m for m in STIFF if m is not Rosenbrock23]
 # A drug that binds its target so fast that both are always in balance. Of all the drug, only `free` leaves the body.
 def binding(t, y, p):
     infusion = np.where(t < p.stop, p.rate, 0.0)
-    return {"total": infusion - p.ke * y.free, "free": balance(y.total, y.free + p.target * y.free / (p.kd + y.free)), "gone": p.ke * y.free}
+    return {"total": infusion - p.ke * y.free, "free": constraint(y.total, y.free + p.target * y.free / (p.kd + y.free)), "gone": p.ke * y.free}
 
 
 GIVEN = {"ke": 0.4, "target": 5.0, "kd": 0.1, "rate": 2.0, "stop": 3.0}
@@ -27,7 +27,7 @@ DRUG = Model(binding, {"total": 8.0, "free": 1.0, "gone": 0.0}, GIVEN, events={"
 
 
 def free(total, ke, target, kd, *_):
-    """The balance is a quadratic equation in `free`."""
+    """The constraint is a quadratic equation in `free`."""
     b = total - target - kd
     return (b + np.sqrt(b * b + 4 * kd * total)) / 2
 
@@ -79,7 +79,7 @@ def test_start_is_a_guess():
 @each(METHODS)
 @pytest.mark.parametrize("at_events", ["after", "before"])
 def test_batch_equals_single_solves(method, at_events):
-    p = np.tile(P, (70, 1))  # From 64 on, some methods solve four at once if there is no `balance`.
+    p = np.tile(P, (70, 1))  # From 64 on, some methods solve four at once if there is no `constraint`.
     p[:, 0] += np.linspace(0, 0.2, 70)
     plans = [PLAN if i % 2 else [(1.0, 3.0)] for i in range(70)]
     r = DRUG.solve_many(T, p, schedule=[{"dose": plan} for plan in plans], solver=method(), at_events=at_events)
@@ -113,7 +113,7 @@ def test_robertson(method):
     """H. H. Robertson's chemistry, with the last equation replaced by `a + b + c = 1`."""
     def reactions(t, y, p):
         slow, back = 0.04 * y.a, 1e4 * y.b * y.c
-        return {"a": back - slow, "b": slow - back - 3e7 * y.b**2, "c": balance(y.a + y.b + y.c, 1)}
+        return {"a": back - slow, "b": slow - back - 3e7 * y.b**2, "c": constraint(y.a + y.b + y.c, 1)}
 
     r = Model(reactions, {"a": 1.0, "b": 0.0, "c": 0.0}).solve([0, 40, 4e3], solver=method(rtol=1e-8, atol=1e-12))
     rates = lambda t, y: [1e4 * y[1] * y[2] - 0.04 * y[0], 0.04 * y[0] - 1e4 * y[1] * y[2] - 3e7 * y[1]**2, 3e7 * y[1]**2]
@@ -121,7 +121,7 @@ def test_robertson(method):
     np.testing.assert_allclose(table(r), exact, rtol=2e-5, atol=1e-12)
 
 
-# The drug with every kind of event, and the same without `balance`: there, `free` is a formula.
+# The drug with every kind of event, and the same without `constraint`: there, `free` is a formula.
 MORE = {**GIVEN, "lag": 0.5, "first": 8.0, "low": 1.0, "guess": 1.0}
 
 
@@ -158,8 +158,8 @@ READS_AT_START = {"mix": [0.0]}
 
 
 @pytest.mark.parametrize("at_events", ["after", "before"])
-@pytest.mark.parametrize("plan", [MIXED, AT_START, READS_AT_START], ids=["later", "a dose at the start", "one that reads the balance"])
-def test_sensitivities_against_the_model_without_a_balance(plan, at_events):
+@pytest.mark.parametrize("plan", [MIXED, AT_START, READS_AT_START], ids=["later", "a dose at the start", "one that reads the constraint"])
+def test_sensitivities_against_the_model_without_a_constraint(plan, at_events):
     times = [0, 1, 2, 3, 3.7, 5, 12, 30]
     dae, ode = (m.solve(times, schedule=plan, sensitivities=True, at_events=at_events, **TIGHT) for m in BOTH)
     assert dae.event_times.low.size > 3
@@ -177,7 +177,7 @@ def test_sensitivities_in_a_batch_and_of_arrays():
     for i, ke in enumerate(kes):
         one = BOTH[0].solve([0, 2, 9], {"ke": ke}, schedule=MIXED, sensitivities=True)
         np.testing.assert_array_equal(by_p(many)[i], by_p(one))
-    m = Model(lambda t, y, p: {"slow": -p.k * y.fast, "fast": balance(2 * y.fast, y.slow * p.s)}, {"slow": np.array([1.0, 2.0]), "fast": np.zeros(2)}, {"k": np.array([1.0, 0.5]), "s": 1.0})
+    m = Model(lambda t, y, p: {"slow": -p.k * y.fast, "fast": constraint(2 * y.fast, y.slow * p.s)}, {"slow": np.array([1.0, 2.0]), "fast": np.zeros(2)}, {"k": np.array([1.0, 0.5]), "s": 1.0})
     r = m.solve([0, 1], sensitivities=True, **TIGHT)
     decay = np.exp(-np.array([1.0, 0.5]) / 2)
     np.testing.assert_allclose(r.sensitivities.y.fast.k[1], np.diag(-0.25 * decay * [1.0, 2.0]), atol=1e-7)
@@ -186,9 +186,9 @@ def test_sensitivities_in_a_batch_and_of_arrays():
 
 def test_derivatives_that_are_not_there_are_explained():
     late = lambda **more: Event(lambda t, y, p: {"x": 2.0}, **more)
-    rhs = lambda t, y, p: {"x": 0.0, "z": balance(y.z, y.x**2), "on": np.where(y.z > 3, 1.0, 0.0)}
+    rhs = lambda t, y, p: {"x": 0.0, "z": constraint(y.z, y.x**2), "on": np.where(y.z > 3, 1.0, 0.0)}
     m = Model(rhs, {"x": 1.0, "z": 1.0, "on": 0.0}, {"lag": 0.5, "k": 1.0}, events={"set": late(delay=lambda p: p.lag)})
-    with pytest.raises(SolveError, match="event whose time depends .* turned a switch through a state with a `balance`.*at t = 1.5"):
+    with pytest.raises(SolveError, match="event whose time depends .* turned a switch through a state with a `constraint`.*at t = 1.5"):
         m.solve([0, 3], schedule={"set": [1.0]}, sensitivities=["lag"])
     assert m.solve([0, 3], schedule={"set": [1.0]}, sensitivities=["k"]).ok  # Its time does not depend on `k`.
 
@@ -197,7 +197,7 @@ def follower(limit, more=0.0):
     """`z = x^2`, and `more` where `z > limit`. `on` is how long that was so. `x` stays as it is but for jumps."""
     def rhs(t, y, p):
         above = np.where(y.z > limit, 1.0, 0.0)
-        return {"x": p.speed * y.x, "z": balance(y.z, y.x**2 + more * above), "on": above}
+        return {"x": p.speed * y.x, "z": constraint(y.z, y.x**2 + more * above), "on": above}
 
     return Model(rhs, {"x": 1.0, "z": 1.0, "on": 0.0}, {"speed": 1.0}, events={"set": Event(lambda t, y, p, amount: {"x": amount}, amount=True)})
 
@@ -213,7 +213,7 @@ def test_a_jump_turns_a_switch_through_such_a_state(method):
     batch = follower(3).solve_many([0, 3], [[0.0]] * 3, schedule=[{"set": [(1, 2.0)]}, {}, {"set": [(2, 3.0)]}], solver=method())
     np.testing.assert_allclose(end(batch), [[2, 4, 2], [1, 1, 0], [3, 9, 1]], atol=1e-6)
     # Off leads to 4, and on to 1.
-    with pytest.raises(SolveError, match="every balance holds was found.*t = 1"):
+    with pytest.raises(SolveError, match="every constraint holds was found.*t = 1"):
         solve(follower(3, -3.0), (1, 2.0))
 
 
@@ -233,9 +233,9 @@ def test_such_a_state_crosses_a_switch(method):
     np.testing.assert_allclose(r.y["on"][-1], np.log(4 / 3), atol=1e-6)
 
 
-def test_a_balance_of_arrays():
-    # Every element has its own balance, and one side can be a number.
-    m = Model(lambda t, y, p: {"slow": -y.fast, "fast": balance(2 * y.fast, y.slow), "zero": balance(y.zero, 0)}, {"slow": np.array([1.0, 2.0]), "fast": np.zeros(2), "zero": np.ones(2)})
+def test_a_constraint_of_arrays():
+    # Every element has its own constraint, and one side can be a number.
+    m = Model(lambda t, y, p: {"slow": -y.fast, "fast": constraint(2 * y.fast, y.slow), "zero": constraint(y.zero, 0)}, {"slow": np.array([1.0, 2.0]), "fast": np.zeros(2), "zero": np.ones(2)})
     r = m.solve([0, 1], **TIGHT)
     np.testing.assert_allclose(r.y.fast[1], np.exp(-0.5) * np.array([0.5, 1.0]), atol=1e-7)
     np.testing.assert_allclose(r.y.zero, 0, atol=1e-12)
@@ -243,19 +243,19 @@ def test_a_balance_of_arrays():
 
 def test_mistakes_are_explained():
     make = lambda rhs, **more: Model(rhs, {"x": 0.0, "z": 0.0}, **more)
-    fits = make(lambda t, y, p: {"x": -y.x, "z": balance(y.z, y.x)})
+    fits = make(lambda t, y, p: {"x": -y.x, "z": constraint(y.z, y.x)})
     for call, message in [
-        (lambda: make(lambda t, y, p: {"x": -y.x, "z": balance(y.x, 1)}), "balance of 'z' has no state"),
-        (lambda: make(lambda t, y, p: {"x": balance(y.x, y.z), "z": balance(y.x, y.x**2 - y.z)}, events={"j": Event(lambda t, y, p: {"x": 1.0})}), "event 'j' changes 'x'"),
-        (lambda: make(lambda t, y, p: {"x": balance(y.x, 0), "z": balance(y.x, 1)}), "no balance has 'z', so nothing says"),
+        (lambda: make(lambda t, y, p: {"x": -y.x, "z": constraint(y.x, 1)}), "constraint of 'z' has no state"),
+        (lambda: make(lambda t, y, p: {"x": constraint(y.x, y.z), "z": constraint(y.x, y.x**2 - y.z)}, events={"j": Event(lambda t, y, p: {"x": 1.0})}), "event 'j' changes 'x'"),
+        (lambda: make(lambda t, y, p: {"x": constraint(y.x, 0), "z": constraint(y.x, 1)}), "no constraint has 'z', so nothing says"),
         (lambda: fits.solve([0, 1], solver=Rosenbrock23()), "Rosenbrock23 cannot"), (lambda: fits.solve([0, 1], solver=Tsit5()), "Tsit5 cannot"),
-        (lambda: Model(lambda t, y, p: {"x": -y.x}, {"x": 1.0}, outputs=lambda t, y, p: {"seen": balance(y.x, 1)}), "not Balance"),
+        (lambda: Model(lambda t, y, p: {"x": -y.x}, {"x": 1.0}, outputs=lambda t, y, p: {"seen": constraint(y.x, 1)}), "not Constraint"),
     ]:
         with pytest.raises((ValueError, TypeError), match=message):
             call()
-    make(lambda t, y, p: {"x": safe_where(y.z > 1, 1.0, y.z), "z": balance(y.z, y.x)}).solve([0, 1], start=[0.5, 0.5])
+    make(lambda t, y, p: {"x": safe_where(y.z > 1, 1.0, y.z), "z": constraint(y.z, y.x)}).solve([0, 1], start=[0.5, 0.5])
     # No number has the square -1.
-    with pytest.raises(SolveError, match="every balance holds was found"):
-        make(lambda t, y, p: {"x": -y.x, "z": balance(y.z**2, -1)}).solve([0, 1], start=[1, 1])
-    with pytest.raises(SolveError, match="the balance of z is nan"):
-        make(lambda t, y, p: {"x": -y.x, "z": balance(np.log(y.z), y.x)}).solve([0, 1], start=[1, -1])
+    with pytest.raises(SolveError, match="every constraint holds was found"):
+        make(lambda t, y, p: {"x": -y.x, "z": constraint(y.z**2, -1)}).solve([0, 1], start=[1, 1])
+    with pytest.raises(SolveError, match="the constraint of z is nan"):
+        make(lambda t, y, p: {"x": -y.x, "z": constraint(np.log(y.z), y.x)}).solve([0, 1], start=[1, -1])

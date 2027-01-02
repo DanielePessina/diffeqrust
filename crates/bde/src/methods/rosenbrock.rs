@@ -4,7 +4,7 @@
 use crate::choose::Method;
 use crate::derivatives::rosenbrock_sens::RosenbrockSensitivities;
 use crate::linear::gmres::GmresCache;
-use crate::linear::systems::LinearSystem;
+use crate::linear::systems::{LinearSystem, NEGLIGIBLE};
 use crate::methods::dirk::MOST_STAGES;
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
@@ -80,9 +80,8 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
     let n = y.len();
     let s = M::stages();
     let mut c = [0.0; MOST_STAGES];
-    let size = (h * M::gamma()).abs();
-    let mut refine = false;
     let plain = cache.linear.mass_matrix.is_empty();
+    let autonomous = p.autonomous();
     for i in 0..s {
         // f at the state of this stage, which comes from the earlier ones.
         if i > 0 {
@@ -106,7 +105,7 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
             }
         }
         let d = h * M::d(i);
-        if d != 0.0 {
+        if d != 0.0 && !autonomous {
             for (b, ft) in cache.linear_rhs.iter_mut().zip(&cache.time_derivative) {
                 *b = d.mul_add(*ft, *b);
             }
@@ -115,26 +114,34 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
         let k = &mut cache.k[i * n..(i + 1) * n];
         copy(k, &cache.linear_rhs);
         cache.linear.solve(k);
-        // Check how exact the solution is, and improve it if needed.
-        if i == 0 || refine {
-            // Divided by `c` of `c M - J`, a residual is about the error it causes in the state.
-            cache.linear.residual(k, &cache.linear_rhs, &mut cache.residual);
-            let off = size * scaled_norm(&cache.residual, y, y, o);
-            if !(off <= 1e-3) {
-                refine = true;
-                cache.linear.solve(&mut cache.residual);
-                for (k, r) in k.iter_mut().zip(&cache.residual) {
-                    *k += r;
-                }
-                // Still not good: give up.
-                cache.linear.residual(k, &cache.linear_rhs, &mut cache.residual);
-                if !(size * scaled_norm(&cache.residual, y, y, o) <= 1e-2) {
-                    return false;
-                }
-            }
+        // The first stage tells whether the factors are good.
+        if i == 0 {
+            // Divided by `c` of `c M - J`, what is left is about the error in the state.
+            let per_c = NEGLIGIBLE / (h * M::gamma()).abs();
+            let negligible = |i: usize| per_c * (o.floor(i) + o.rtol * y[i].abs());
+            cache.linear.inexact = !cache.linear.solved(k, &cache.linear_rhs, &mut cache.residual, &mut cache.y_new, o.rtol, negligible);
+        }
+        if cache.linear.inexact && !correct(cache, i * n, y, o) {
+            return false;
         }
     }
     true
+}
+
+/// Corrects the stage at `at` in `k` by iterative refinement (N. J. Higham, Accuracy and Stability of Numerical Algorithms, 2nd ed., 2002, chapter 12).
+/// The size of a correction tells how far off the stage was before it. False if it is still large the second time.
+#[cold]
+#[inline(never)]
+fn correct(cache: &mut SolverCache, at: usize, y: &[f64], o: SolverOptions<'_>) -> bool {
+    let k = &mut cache.k[at..at + y.len()];
+    [1e-3, 1e-2].into_iter().any(|enough| {
+        cache.linear.residual(k, &cache.linear_rhs, &mut cache.residual);
+        cache.linear.solve(&mut cache.residual);
+        for (k, r) in k.iter_mut().zip(&cache.residual) {
+            *k += r;
+        }
+        scaled_norm(&cache.residual, y, y, o) <= enough
+    })
 }
 
 /// The weight of each stage in the state at `x` in 0..1 of a step, and the derivatives of the weights by `x`.
@@ -284,7 +291,7 @@ impl RosenbrockState {
             t: t0,
             clock: StepClock::new(t0),
             h: 0.0,
-            control: StepSizeController::new(M::embedded_order()),
+            control: StepSizeController::new(M::embedded_order(), o),
             have_f: false,
             have_j: false,
             f0: vec![0.0; n],

@@ -23,17 +23,23 @@ use std::mem::take;
 /// Room for one number for each stage: no method here has more.
 pub(crate) const MOST_STAGES: usize = 20;
 
-/// Newton's method may leave this part of the allowed error in a stage.
+/// Newton's method may leave this part of the allowed error in a stage, if `SolverOptions::newton_tol` does not say another.
 const STAGE: f64 = 0.1;
+
+/// The same for the method of order 3, `Kvaerno3`. Its error estimate belongs to a formula of order 2, and its steps are short. So a step that the
+/// estimate allows makes a far smaller error itself: with `y' = z y` at 1e-6, 0.002 of the tolerance. Most of the error was then the rest in the stages,
+/// which the table of the method takes 4.5 times. In the other methods both are of a more similar size.
+const STAGE_AT_ORDER_3: f64 = 0.01;
 
 /// A factorisation is used while `h` is this close to its own, and for this many steps.
 const NEAR: f64 = 0.3;
 
 const STEPS: usize = 30;
 
-const MOST_ROUNDS: usize = 6;
+/// The most iterations of Newton's method in a stage, if `SolverOptions::max_newton_iterations` does not say another number.
+const MOST_ITERATIONS: usize = 6;
 
-/// The part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
+/// `SolverOptions::safety_factor`, if it is not given: the part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
 /// `SAFE^q` of the allowed one. With 0.9 the work at equal error is the same, but the error at a given tolerance about twice as large.
 const SAFE: f64 = 0.7;
 
@@ -42,7 +48,7 @@ const WORTH_FACTORS: f64 = 1.2;
 
 /// Solves the stages of one step from `t`, starting with the slope in the first part of `k`. Leaves the new
 /// state in `cache.y_new`, and adds the calls of `f` to `evals`. False if Newton's method does not converge.
-/// `relax` makes up for factors that belong to another step size, and `rate` is how much one round of
+/// `relax` makes up for factors that belong to another step size, and `rate` is how much one iteration of
 /// Newton's method leaves of the error; it is kept from stage to stage.
 fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     cache: &mut SolverCache,
@@ -53,6 +59,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     error_weights: &[f64],
     relax: f64,
     newton: f64,
+    most: usize,
     rate: &mut f64,
     evals: &mut usize,
 ) -> bool {
@@ -83,7 +90,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
         // Newton's method: correct the stage until the corrections are small.
         let mut previous = 0.0;
         let mut converged = false;
-        for round in 0..MOST_ROUNDS {
+        for iteration in 0..most {
             p.rhs(t + M::at(i) * h, &cache.y_new[..n], &mut cache.f);
             *evals += 1;
             // How much the equation of the stage is missed by.
@@ -112,7 +119,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
                 k[x] += by * b[x];
             }
             // How fast do the corrections shrink? Give up if they grow.
-            if round > 0 {
+            if iteration > 0 {
                 *rate = (0.3 * *rate).max(size / previous);
                 if size > 2.0 * previous {
                     return false;
@@ -132,40 +139,57 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     true
 }
 
+/// How far `bind_slope` looks, as a part of the step. What a difference over the part `x` leaves out falls with `x^2`, and rounding grows with `1 / x`,
+/// however short the step is: over a millionth, it is a million times that of `f`, and no step would be good enough at a tight tolerance.
+const ASIDE: f64 = 1e-3;
+
 /// The slope of state `from` in `k`, made better for use between steps, goes to state `to`. The equations
 /// without a derivative hold all the time, so along the slope `df/dt + J k = 0`; a slope that comes from
 /// stages is only good to `h^2` there, and this makes it `h^3`. The other equations get a little worse, so the
-/// next step must not start from it. The slope belongs to `t` and the state in `cache.y_new`, and `dt` is a small time.
+/// next step must not start from it. The slope belongs to `t` and the state in `cache.y_new`, and `h` is the step.
+///
+/// At the `start` of a solve, it only looks forwards, as the model may not have a value before. Returns the calls of `f`.
 ///
 /// With `only`, the other equations are left alone: then the states without a rate are the only ones that this moves.
-fn bind_slope<P: OdeProblem>(cache: &mut SolverCache, p: &mut P, t: f64, from: usize, to: usize, dt: f64, only: bool) {
+fn bind_slope<P: OdeProblem>(cache: &mut SolverCache, p: &mut P, t: f64, from: usize, to: usize, h: f64, start: bool, only: bool) -> usize {
     let n = cache.linear.n;
+    let d = ASIDE * h;
     // A step can be too short to see the time move in it. Then see over a longer time how the time changes the constraints, with the state left alone.
-    let seen = (t + dt) - t;
-    let long = dt.signum() * 1e-8 * t.abs();
-    let apart = seen.abs() < 1e-15 * t.abs() && !p.autonomous();
-    let d = if apart || seen == 0.0 { dt } else { seen };
-    // A state a little further along the slope.
-    for i in 0..n {
-        cache.residual[i] = cache.y_new[i] + d * cache.k[from * n + i];
-    }
-    // How much the constraints change on the way there.
-    p.rhs(t, &cache.y_new[..n], &mut cache.f);
-    p.rhs(t + d, &cache.residual, &mut cache.time_derivative);
-    for i in 0..n {
-        cache.linear_rhs[i] = if cache.linear.is_constraint[i] { (cache.time_derivative[i] - cache.f[i]) / d } else { 0.0 };
+    let apart = ((t + d) - t).abs() < 1e-15 * t.abs();
+    // The time after the part `x` of `d`, and how far that is from `t` after rounding.
+    let moved = |x: f64| if apart { (t, x * d) } else { (t + x * d, (t + x * d) - t) };
+    // Points and weights of a difference that is exact for a parabola.
+    let (one, two) = (moved(1.0).1, moved(2.0).1);
+    let back = moved(-1.0).1;
+    let ahead = [(0.0, -(one + two) / (one * two)), (1.0, two / (one * (two - one))), (2.0, -one / (two * (two - one)))];
+    let around = [(-1.0, -1.0 / (one - back)), (1.0, 1.0 / (one - back))];
+    let points: &[(f64, f64)] = if start { &ahead } else { &around };
+    // How fast the constraints change along the slope.
+    cache.linear_rhs.fill(0.0);
+    let mut add = |cache: &mut SolverCache, t: f64, far: f64, weight: f64| {
+        for i in 0..n {
+            cache.residual[i] = cache.y_new[i] + far * cache.k[from * n + i];
+        }
+        p.rhs(t, &cache.residual, &mut cache.f);
+        for i in (0..n).filter(|&i| cache.linear.is_constraint[i]) {
+            cache.linear_rhs[i] += weight * cache.f[i];
+        }
+    };
+    for &(x, weight) in points {
+        let (t, far) = moved(x);
+        add(cache, t, far, weight);
     }
     if apart {
-        p.rhs(t + long, &cache.y_new[..n], &mut cache.time_derivative);
-        for i in (0..n).filter(|&i| cache.linear.is_constraint[i]) {
-            cache.linear_rhs[i] += (cache.time_derivative[i] - cache.f[i]) / ((t + long) - t);
-        }
+        let later = t + d.signum() * 1e-8 * t.abs();
+        add(cache, t, 0.0, -1.0 / (later - t));
+        add(cache, later, 0.0, 1.0 / (later - t));
     }
     // Correct the slope for that.
     cache.linear.solve(&mut cache.linear_rhs);
     for i in 0..n {
         cache.k[to * n + i] = cache.k[from * n + i] + if only && !cache.linear.is_constraint[i] { 0.0 } else { cache.linear_rhs[i] };
     }
+    points.len() + if apart { 2 } else { 0 }
 }
 
 /// The state at `x` in 0..1 of a step is the cubic through both states with both slopes, and a term that uses the other stages, with the
@@ -231,29 +255,14 @@ pub fn dirk<M: Dirk, P: OdeProblem>(
     cache: &mut SolverCache,
     save: &mut SavedStates,
 ) -> SolveReport {
-    dirk_with::<M, P>(STAGE, p, y, t0, t1, o, cache, save)
-}
-
-/// The tests set `newton` themselves, to see the error of the method alone.
-pub(crate) fn dirk_with<M: Dirk, P: OdeProblem>(
-    newton: f64,
-    p: &mut P,
-    y: &mut [f64],
-    t0: f64,
-    t1: f64,
-    o: SolverOptions<'_>,
-    cache: &mut SolverCache,
-    save: &mut SavedStates,
-) -> SolveReport {
     if o.atol == Atol::Auto {
-        dirk_steps::<M, P, AdaptiveAtol>(newton, p, y, t0, t1, o, cache, save)
+        dirk_steps::<M, P, AdaptiveAtol>(p, y, t0, t1, o, cache, save)
     } else {
-        dirk_steps::<M, P, FixedAtol>(newton, p, y, t0, t1, o, cache, save)
+        dirk_steps::<M, P, FixedAtol>(p, y, t0, t1, o, cache, save)
     }
 }
 
 fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
-    newton: f64,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
@@ -268,6 +277,9 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     if !valid(o, n, y, t0, t1) {
         return SolveReport::new(Status::BadInput, t0);
     }
+    let newton = o.newton_tol.unwrap_or(if M::order() == 3 { STAGE_AT_ORDER_3 } else { STAGE });
+    let most = o.max_newton_iterations.unwrap_or(MOST_ITERATIONS);
+    let safety_factor = o.safety_factor.unwrap_or(SAFE);
     let mut r = SolveReport::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
@@ -321,7 +333,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;
     let mut new_j = true;
-    // How much of the error a round of Newton's method leaves.
+    // How much of the error an iteration of Newton's method leaves.
     let mut rate = 1.0f64;
     r.status = Status::MaxSteps;
     let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
@@ -358,8 +370,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                 // A better slope for states inside the first step.
                 if bind {
                     copy(&mut cache.y_new[..n], &y[..n]);
-                    bind_slope(cache, p, t, 0, s, 1e-6 * dir * h.min(left), wanted);
-                    r.evals += 2;
+                    r.evals += bind_slope(cache, p, t, 0, s, dir * h.min(left), true, wanted);
                 }
             }
             if wanted && track.spoiled(&mut save.tape, t) {
@@ -424,9 +435,12 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
             if !have || (signed / h_of - 1.0).abs() > NEAR || age >= STEPS {
                 // First a new Jacobian, if it is time for one.
                 if !have_j && (new_j || j_age >= keep) {
-                    p.rhs(t, &y[..n], &mut cache.f);
-                    r.evals += 1;
-                    cache.linear.differentiate(p, t, &y[..n], &cache.f, o);
+                    // Only differences need `f` here.
+                    if !cache.linear.differentiate_by_model(p, t, &y[..n]) {
+                        p.rhs(t, &y[..n], &mut cache.f);
+                        r.evals += 1;
+                        cache.linear.differentiate_by_differences(p, t, &y[..n], &cache.f, o);
+                    }
                     have_j = true;
                     new_j = false;
                     j_age = 0;
@@ -439,6 +453,9 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                         continue;
                     }
                     singular = true;
+                    // `why_failed` asks whether the model is finite here.
+                    p.rhs(t, &y[..n], &mut cache.f);
+                    r.evals += 1;
                     break;
                 }
                 h_of = signed;
@@ -453,7 +470,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
             }
             // All stages; `relax` makes up for factors of another step size.
             let relax = 2.0 * signed / (h_of + signed);
-            converged = for_size!(n, solve_stages::<M, P>(cache, p, t, signed, y, &error_weights, relax, newton, &mut rate, &mut r.evals));
+            converged = for_size!(n, solve_stages::<M, P>(cache, p, t, signed, y, &error_weights, relax, newton, most, &mut rate, &mut r.evals));
             // With the right `J` and the right step size, only a smaller step can help.
             if converged || (have_j && h_of == signed) {
                 break;
@@ -484,8 +501,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         // Where the step ends. States inside it may need a better slope there.
         let t_new = if last { goal } else { clock.after(signed) };
         if bind && err <= 1.0 {
-            bind_slope(cache, p, t_new, s - 1, s + 1, 1e-6 * signed, wanted);
-            r.evals += 2;
+            r.evals += bind_slope(cache, p, t_new, s - 1, s + 1, signed, false, wanted);
         }
         // Where a state inside the step is needed, that has to be good enough too.
         let now = Step {
@@ -527,7 +543,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         if err > 1.0 || err.is_nan() {
             r.rejected += 1;
             rejected = true;
-            h = step * if err.is_finite() { (SAFE * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            h = step * if err.is_finite() { (safety_factor * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
             trouble = why_failed(false, err.is_finite());
             continue;
         }
@@ -570,7 +586,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         columns.next();
         // Choose the next step size from this error, and from how it changed since the last step.
         let err = err.max(1e-10);
-        let mut grow = (SAFE * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
+        let mut grow = (safety_factor * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }

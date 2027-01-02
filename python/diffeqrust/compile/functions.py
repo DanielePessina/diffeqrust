@@ -9,6 +9,7 @@ import symengine as se
 from .. import cache
 from . import notes as N
 from .formulas import Derivatives, Numbers, code
+from .fusing import fused
 from .loops import Slopes, values, written_out
 from .machine import Loaded, Machine
 from .together import share_sums
@@ -123,7 +124,7 @@ def _values(trace, size):
     """The code for the results of a trace: loops, or every pass written out if it reads here and there, as in a network."""
     loops = values(trace)
     if not irregular(loops):
-        return Machine(trace, loops, size, inline=True)
+        return Machine(trace, fused(loops, len(trace.op)), size, inline=True)
     trace = copy(trace)
     share_sums(trace)
     loops = values(trace, written=True)
