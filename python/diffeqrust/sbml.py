@@ -38,13 +38,15 @@ class Network:
         self._sizes = {c.getId(): c.getSize() for c in sbml.getListOfCompartments()}
         self._rules = {r.getVariable(): _formula(r) for r in sbml.getListOfRules()}
         self._starts = {a.getSymbol(): _formula(a) for a in sbml.getListOfInitialAssignments()}
+        # These parameters are worked out at the start and then stay as they are.
+        self._worked_out = [p.getId() for p in sbml.getListOfParameters() if p.getId() in self._starts]
         states = [s for s in sbml.getListOfSpecies() if s.getId() not in self._rules]
         # How much one unit of a species is as an amount.
         self._units = {s.getId(): 1.0 if s.getHasOnlySubstanceUnits() else self._sizes[s.getCompartment()] for s in states}
         self._given = {s.getId(): self._first(s) for s in states if s.getId() not in self._starts}
         still = {s.getId() for s in sbml.getListOfSpecies() if s.getBoundaryCondition() or s.getConstant()}
         self._reactions = [(_formula(r.getKineticLaw()), _changes(r, still)) for r in sbml.getListOfReactions()]
-        self.parameters = {p.getId(): p.getValue() for p in sbml.getListOfParameters() if p.getId() not in self._rules}
+        self.parameters = {p.getId(): p.getValue() for p in sbml.getListOfParameters() if p.getId() not in {*self._rules, *self._worked_out}}
         self.species = list(self._units)
         for species in given_starts:
             name = start_parameter(species)
@@ -52,7 +54,7 @@ class Network:
                 raise ValueError(f"the model has a parameter {name!r} already, which would be the start of {species!r}")
             self._starts[species] = sp.Symbol(name)
             self.parameters[name] = self._given.pop(species, np.nan)
-        self.names = {*self.parameters, *self._units, *self._sizes, *self._rules}  # What a formula may use.
+        self.names = {*self.parameters, *self._units, *self._sizes, *self._rules, *self._worked_out}  # What a formula may use.
 
     def _first(self, species):
         """The value at the start, which the file has as an amount or as a concentration."""
@@ -65,7 +67,9 @@ class Network:
 
     def values(self, t, y, p, more=()):
         """The value of every name in the network, and of the parameters in `more`. The time also has the name "time"."""
-        known = {"time": t, **self._sizes, **{name: p[name] for name in [*self.parameters, *more]}, **{name: y[name] for name in self._units}}
+        first = self._at_start(p)
+        known = {"time": t, **self._sizes, **{name: p[name] for name in [*self.parameters, *more]}, **{name: y[name] for name in self._units},
+                 **{name: first[name] for name in self._worked_out}}
         return Values(known, self._rules, t)
 
     def _rhs(self, t, y, p):
@@ -78,9 +82,13 @@ class Network:
                 amounts[species] = amounts[species] + count * speed
         return {species: amount / self._units[species] for species, amount in amounts.items()}
 
-    def _start(self, p):
+    def _at_start(self, p):
+        """The value of every name at the start."""
         known = {**self._sizes, **{name: p[name] for name in self.parameters}, **self._given}
-        values = Values(known, {**self._rules, **self._starts}, 0.0)
+        return Values(known, {**self._rules, **self._starts}, 0.0)
+
+    def _start(self, p):
+        values = self._at_start(p)
         return {species: values[species] for species in self._units}
 
 
@@ -168,8 +176,6 @@ def _check(sbml):
     for s in sbml.getListOfSpecies():
         refuse(s.isSetConversionFactor(), "a conversion factor", s)
         refuse(s.getId() not in started | ruled and not s.isSetInitialConcentration() and not s.isSetInitialAmount(), "a species without an initial value", s)
-    for p in sbml.getListOfParameters():
-        refuse(p.getId() in started, "an initial assignment for a parameter", p)
     known = {p.getId() for p in sbml.getListOfParameters()} | {s.getId() for s in sbml.getListOfSpecies()}
     for a in sbml.getListOfInitialAssignments():
         refuse(a.getSymbol() not in known, f"an initial assignment for {a.getSymbol()!r}", a)

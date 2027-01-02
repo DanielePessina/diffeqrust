@@ -227,7 +227,7 @@ def test_the_first_wrong_schedule_is_explained():
 
 def test_events_with_a_condition_and_a_stop():
     saw = Model(lambda t, y, p: {"x": p.v}, {"x": 0.0}, {"v": 1.0}, events={
-        "reset": Event(lambda t, y, p: {"x": 0.0}, when=lambda t, y, p: y.x - 1, way="up"),
+        "reset": Event(lambda t, y, p: {"x": 0.0}, when=lambda t, y, p: y.x - 1, direction="up"),
         "late": Event(lambda t, y, p: {}, when=lambda t, y, p: t * p.v - 3.5, stop=True)})
     r = saw.solve_many([0, 1, 5], {"v": [0.5, 1.0, 2.0]}, **TIGHT)
     assert r.stopped.tolist() == [False, True, True] and r.ok.all()

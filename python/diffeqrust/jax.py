@@ -26,7 +26,7 @@ from .plain import PlainModel
 from .schedules import takes_amount
 from .shape import Arranged, full, known_to_jax
 from .solvers import checked
-from .steady import Steady, with_runs_to_rest
+from .steady import Steady, until_rest, with_runs_to_rest
 from .task import Directions, Task
 
 # With more moving numbers than this, `jvp` solves for one direction, and `grad` goes back through the steps. JAX has to solve once more for
@@ -296,7 +296,8 @@ class _Host:
     def _task(self, p, y0, schedules):
         count = len(p)
         task = Task.of(np.tile(self.t, (count, 1)), np.full(count, self.t0), p, y0, np.tile(self.named, (count, 1)), schedules, self.solver, self.before)
-        return task if self.t_max is None else with_runs_to_rest(task, self.t_max, self.model.shape.size)
+        task = task if self.t_max is None else with_runs_to_rest(task, self.t_max, self.model.shape.size)
+        return until_rest(self.model, task)
 
     def _solved(self, p, y0, plans, wanted):
         """The states, the outputs, and whether each solve worked. And the sensitivities of the first two. NaN for the solves that cannot be tried.

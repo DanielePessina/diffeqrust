@@ -11,6 +11,18 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | Pyright checks the package at its level "basic", on GitHub, but not yet `compile/` | | it found a check for models from C that nothing called any more, and so an error that named derivatives these models do not have. Its level "strict" wants about 2,000 more types, most of them on functions of our own |
 | The outputs of a model always have a `Shape`, which is empty without any | | callers asked each time whether there was one |
 
+## 2 January 2027: the state at rest as the last time
+
+It is for PEtab, where three more problems of the benchmark collection can be read, which makes 31 of 35.
+
+| Decision | Why |
+|---|---|
+| Infinity as the last time means the state at rest, in `solve`, `solve_many` and `Experiment` | PEtab writes it like that, and it needs no new name |
+| The solve runs 1,000,000 past its last other time and its last event. A second run from there shows whether anything still changes | it is the length and the check of `steady`. The second run begins at rest, so it takes few steps, and the solve keeps its own times and its way back |
+| An explicit method is an error, and `steady` leaves its run to `Kvaerno5` | there it is a run of its own. Here it would be another method in the middle of a solve |
+| An `integral` is an error | it grows for ever, or nobody knows when it stops |
+| An SBML parameter with an `initialAssignment` is worked out in the equations and is not in `model.parameters` | it follows from others, so a value given for it would be a second truth |
+
 ## 2 January 2027: limits for long functions, and one loop for all methods
 
 | Decision | | Why |
@@ -52,6 +64,12 @@ Logarithms of measurements, priors and steady starts, which 11 of the 35 problem
 | A pair of a condition to rest in and one to measure in is an `Experiment`, with `start=steady(...)` | that is what PEtab means by it, and runs to rest that are alike are shared |
 | A column that PEtab does not define gives a warning. It was an error | the format allows more columns, and five problems have some. A misspelt name still shows |
 | Another `initializationPrior` than the bounds is an error | `Problem` has no place for it, and no problem of the collection has one |
+
+## 2 January 2027: `direction` of an event
+
+| Decision | | Why |
+|---|---|---|
+| `Event(way=...)` is now `Event(direction=...)`. The values stay `"up"`, `"down"` and `"both"` | | the word that SciPy has for the same, and it says what it means. The old name is gone, as no version is released yet |
 
 ## 2 January 2027: the timings page has 29 models
 
@@ -915,6 +933,19 @@ Trials on an M1 Pro, one thread.
 |---|---|---|
 | `evals` of an ESDIRK method no longer counts one evaluation for each Jacobian that the model gives | | only differences need `f` at the start of them, so it is no longer evaluated. The results are the same bit for bit |
 | A sum over the history of BDF is written once for all orders, with the number of differences as a constant | | the history is read and written once per step instead of once per difference. Products with that constant are what LLVM makes vectors of |
+
+## 2 January 2027: one function for all events
+
+Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without the import. Steps, events and results are the same to the last bit, and later solves take as long as before.
+
+| Decision | | Why |
+|---|---|---|
+| The changes of all events are compiled together: `Changes` in `compile/functions.py` | | LLVM took 1 to 7 ms for each event alone. 200 neurons are ready and solved in 377 instead of 2,561 ms, 100 thermostats in 163 instead of 519. |
+| Their derivatives are compiled together too, when sensitivities first need them, and zeros and ones are copied | | each event has four. The neurons with two parameters call LLVM 10 instead of 1,008 times. Import and two solves take 23.0 instead of 83.4 billion instructions, and without sensitivities 7.4 instead of 26.0 |
+| Only states that an event changes have code, and the others are copied | | a neuron that fires changes 22 of 400 states. The copies were most of the code |
+| One function with the number of the event in its data, and not one function for each | | the solver in Rust stays as it is, and a call of any function of a model still has the same form |
+| An event with more than 2,000 steps keeps a function of its own | | loops suit it better. It is the limit that was there for small models, `SMALL` |
+| The code of a function is made when it is first asked for, also in small models | | large models did so already, and a model that is only read needs none |
 
 ## 2 January 2027: which form long formulas get
 

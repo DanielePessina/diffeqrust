@@ -1,5 +1,6 @@
 """`Model`: a Python function, prepared once and solved many times."""
 import threading
+from dataclasses import replace
 from functools import cached_property
 from os import PathLike
 from typing import Any, Callable, Literal, NamedTuple, Sequence
@@ -11,7 +12,7 @@ from . import _core, failures, schedules
 from .compile import ways
 from .columns import NO_COLUMNS, Columns, random_signs
 from .events import Event
-from .compile.functions import places_of
+from .compile.functions import changes, places_of
 from .handle import Handle
 from .compile.reading import positions
 from .shape import Arranged, Parts, Shape, inside
@@ -19,7 +20,7 @@ from .simulator import Experiment, Simulator
 from .past import Past, Recorded
 from .solution import Sensitivities, Solution
 from .solvers import EXPLICIT, ONLY_ODES, ROSENBROCK, Auto, Solver, checked
-from .steady import Steady, Through, run_from_rest, with_runs_to_rest
+from .steady import Steady, Through, check_rest, run_from_rest, until_rest, with_runs_to_rest
 from .compile.symbols import Constraint, symbols
 from .task import Directions, Task
 
@@ -106,7 +107,7 @@ class Model:
         moving = [i for i in range(len(self._y)) if i not in constrained]
         self.f = way.function(self, read.equations, diagonal=moving if self.constrained else (), often=True)
         self.start = way.function(self, read.start)
-        self.changes = {name: way.function(self, rows) for name, rows in read.changes.items()}
+        self.changes = changes(self, way, read.changes)
         self.delays = {name: way.function(self, rows) for name, rows in read.delays.items()}
         self.outputs = None if read.outputs is None else way.function(self, read.outputs)
         if self.constrained:
@@ -178,6 +179,7 @@ class Model:
 
         parameters     Values that differ from the usual ones, by name. Or all of them in one row.
         start          The same for the first state. Or `steady(...)`: it is then the state at rest.
+        t              The times to save. Infinity as the last one is for the state at rest: see docs/steady-starts.md.
         t0             When it starts, if that is not `t[0]`. The times may also go backwards.
         schedule       For each event without `when`, a list of `(time, amount)`, or of times if it takes no amount. One at
                        the start is part of it. One at the last time or later is not given, so that the next solve can give
@@ -231,13 +233,14 @@ class Model:
         task = Task(rows(at), np.full(len(p), t0), p, y0, rows(named), planned, checked(solver), at_events == "before", np.full(len(p), at.size), at[-1:].repeat(len(p)))
         if resting:
             task = with_runs_to_rest(task, start.t_max, self.shape.size)
+        task = until_rest(self, task)
         wanted = self._columns(sensitivities, len(p))
         if record and wanted.count:
             raise ValueError("ask for `sensitivities` or for `record`, not both: `backward` and `forward` of the result give derivatives too")
         raw = self._run(task, self._everything(task) if record else wanted, record)
         if not many and raw.errors[0]:
             raise _core.SolveError(raw.errors[0])
-        return self._solution(raw, task, wanted, many)
+        return replace(self._solution(raw, task, wanted, many), t=at)
 
     def _inputs_of_all(self, many, parameters, shape, start, schedule):
         """What differs between the solves, with a row for each: the parameters, the given start and which of its numbers it names,
@@ -259,8 +262,11 @@ class Model:
         return p, y0, named, schedules.read(self.events, plans)
 
     def _run(self, task, wanted, record=False):
-        """The solves, and before them the runs to rest, if there are any. See `_run_once`."""
-        return self._run_once(task, wanted, record) if task.rest is None else run_from_rest(self, task, wanted, record)
+        """The solves, and before them the runs to rest, if there are any. Those to infinity have to end at rest. See `_run_once`."""
+        raw = self._run_once(task, wanted, record) if task.rest is None else run_from_rest(self, task, wanted, record)
+        if task.at_rest is not None:
+            check_rest(self, task, raw)
+        return raw
 
     def _run_once(self, task, wanted, record=False):
         """The solves themselves. Returns a `_Raw`. With `record`, `wanted` is what the way back is for."""

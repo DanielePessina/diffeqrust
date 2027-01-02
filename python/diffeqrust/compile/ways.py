@@ -13,7 +13,7 @@ from . import notes as N
 from .along import along, by_each
 from .arrays import Recorder, Traced, Value
 from .functions import Function, TracedFunction
-from .loops import Trace, _needed, values, written_size
+from .loops import Trace, _needed, values, written_out, written_sizes
 from .reading import Reading
 from .symbols import Constraint, Integrals, Switches, _integrals, formula, noting, symbols
 
@@ -107,6 +107,10 @@ class BySymbols:
 
     def function(self, model, formulas, diagonal=(), often=False):
         return Function(model, formulas, diagonal=diagonal, often=often)
+
+    def changed(self, model, states):
+        """For each of these new states, the formulas of the values that are not the old ones, by place."""
+        return [{i: f for i, (f, old) in enumerate(zip(new, model._y)) if f != old} for new in states]
 
     def reads(self, formulas, letter):
         """Which of the inputs with this letter the formulas read."""
@@ -229,7 +233,7 @@ class ByNotes:
     def size(self, equations):
         """How many steps these equations have if each is written out."""
         _check(self.notes)
-        return written_size(self.trace(equations))
+        return written_sizes(self.trace(equations)).sum()
 
     def look_for_loops(self, equations):
         """Finds out whether loops are any use for these equations."""
@@ -247,6 +251,21 @@ class ByNotes:
 
     def function(self, model, rows, diagonal=(), often=False):
         return TracedFunction(model, self, rows, diagonal)
+
+    def changed(self, model, states):
+        """As that of `BySymbols`. None for a state with more than `SMALL` steps, which loops may suit better."""
+        if not states:
+            return []
+        rows = np.array(states, np.int64)
+        op, a, _, _, kind = self.notes.table()
+        new = (op[rows] != N.INPUT) | (kind[rows] != N.STATE) | (a[rows] != np.arange(rows.shape[1]))
+        which, _ = np.nonzero(new)
+        small = np.bincount(which, written_sizes(self.trace(rows[new].tolist())), len(rows)) <= SMALL
+        which, places = np.nonzero(new & small[:, None])
+        found = [{} if own else None for own in small.tolist()]
+        for k, i, f in zip(which.tolist(), places.tolist(), written_out(self.trace(rows[which, places].tolist()), model._inputs)):
+            found[k][i] = f
+        return found
 
     def along(self, trace):
         return along(self.notes, trace, {N.STATE: N.ALONG, N.TIME: N.ALONG_TIME}, self.where)

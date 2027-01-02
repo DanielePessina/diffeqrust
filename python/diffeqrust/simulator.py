@@ -9,7 +9,7 @@ from numpy.typing import ArrayLike
 from . import schedules
 from .shape import Arranged, full, inside
 from .solvers import BDF, EXPLICIT, Radau5, checked
-from .steady import Steady
+from .steady import Steady, until_rest
 from .task import Directions, Rest, Task
 
 # For a Jacobian with few solves, each is made several times, with a part of the columns, so that more cores have work. There are at most `JOBS` solves
@@ -30,7 +30,7 @@ NO_WAY_BACK = 2, 11, 12, 13
 class Experiment:
     """One solve of a fit.
 
-    t           The times of its measurements.
+    t           The times of its measurements. Infinity as the last one: at rest.
     schedule    As in `Model.solve`, such as its doses.
     parameters  What differs from the usual values: numbers, or the name of an unknown number, which only some experiments may share:
                 `{"weight": 70.0, "ke": "ke_human"}`.
@@ -91,6 +91,7 @@ class Simulator:
         at, t0 = _all_times(experiments)
         self._task = Task.of(at, t0, self._fixed[:, :len(model._parameters)], np.concatenate([y0 for y0, _ in starts]), np.stack([named for _, named in starts]),
                              schedules.read(model.events, [e.schedule or {} for e in experiments]), checked(solver), rest=self._rest)
+        self._task = until_rest(model, self._task)
         solver = self._task.solver.for_all()  # For derivatives.
         self._many = MANY_EXPLICIT if isinstance(solver, EXPLICIT) else MANY_BDF if isinstance(solver, BDF) else MANY
         self._back_solver = _tighter(solver, model.shape) if isinstance(solver, TIGHTER_FOR) else solver
