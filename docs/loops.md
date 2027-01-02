@@ -105,6 +105,31 @@ The rule looks at the places, not at the model: more than half of all passes are
 | Tsit5 | 15.6 ms, 4.3e-10 | 3.4 ms, 4.3e-10 | | |
 | BDF | 8.2 ms, 9.3e-9 | 5.1 ms, 9.3e-9 | 7.0 s, 1.8e-7 | 6.0 s, 2.1e-7 |
 
+## Each step once
+
+A tridiagonal system in the equations, as for the forces in a chain of rods, is solved by one sweep up and one down. Each step reads the one before:
+
+```
+m[i] = d[i] - s[i] / m[i - 1] * s[i]
+r[i] = y[i] - s[i] / m[i - 1] * r[i - 1]
+```
+
+No two of these can be in one loop. And a formula for each state would repeat all steps before it, again and again: an elastic beam of 40 parts has 1,663 steps, but 11.5 million if each formula is written out. Its Jacobian is full, and its formulas are far longer still.
+
+Such a model gets code without loops from the notes, in which each step is there once. Its derivatives are more steps in the same notes (`by_each` in `along.py`), by the chain rule from the inputs to the results: each step gets its derivative by each state that it depends on, from those of the steps that it reads. So the Jacobian has at most a few steps for each step of the equations and each state. For the beam these are about 100,000, and not what SymEngine would write. `written.py` makes the code, as for networks.
+
+2 January 2027, M1 Pro, one thread, nothing saved on disk. The elastic beam of Hairer and Wanner (Solving Ordinary Differential Equations II, section IV.10), until it is ready for an implicit method:
+
+| Parts | States | A formula for each value | Each step once |
+|---:|---:|---:|---:|
+| 5 | 11 | 0.11 s | 0.07 s |
+| 7 | 15 | 0.44 s | 0.09 s |
+| 9 | 19 | 1.34 s | 0.12 s |
+| 20 | 41 | | 0.26 s |
+| 40 | 81 | not in 900 s | 0.74 s |
+
+If loops can do the equations but not a derivative, because it passes a limit, only that derivative is made like this.
+
 ## `exp` and others in loops
 
 `exp`, `log`, `sin`, `cos` and `tanh` of the system take one number at a time. `arithmetic.py` has each of them as a few products and sums, without a branch, which LLVM writes into the loop. Their sources are named there. What they give, against the system's functions of macOS, with at least 10 million arguments for each function:
@@ -137,10 +162,10 @@ The choice is in one place, `read` in `ways.py`. A *step* is a product, an `exp`
 |---|---|
 | Up to 2,000 steps | a formula for each value: `f` compiled with care, the others only translated. Ready soon, and fast to run |
 | More, and at least 8 passes for each loop | loops, written out if they read here and there: [Networks](#networks) |
-| More, but hardly any formula occurs twice | a formula for each value: as for small models up to 5,000 steps, `"quick"` above |
+| More, but hardly any formula occurs twice | [each step once](#each-step-once) |
 | Something that loops cannot do | a formula for each value: as for small models if it is small, otherwise `"quick"` |
 
-From 200 states on, a model without loops gives a warning. It says why, and names the line of the model. If one of the limits below was passed, the warning comes for small models too. `compile="quick"` and `"optimized"` never use loops.
+From 200 states on, a model without loops gives a warning. It says why, and names the line of the model. If a limit was passed and only formulas are left, the warning comes for small models too. `compile="quick"` and `"optimized"` never use loops.
 
 Nothing in the code knows a kind of model, such as a grid or a network. It knows steps, sums, and columns of numbers. A grid gives plain `for` loops because the neighbour of cell `i` is number `i + 1` in the column, and a convolution gives runs because `np.convolve` is written as its sum of products. The names of NumPy functions are the only list, in `arrays.py`.
 
@@ -151,14 +176,13 @@ All of these still work, except the last two rows, which no way can do:
 | What the user writes | What happens |
 |---|---|
 | `np.linalg.norm(y[:3])`, `np.einsum("i,i,i->i", a, b, c)`, `A @ y` with a three-dimensional `A`: a function or form that `arrays.py` does not have | a formula for each value |
-| `for i in range(1, n): f.append(0.5 * f[-1] + y[i])` with many rounds: each step needs the one before, so each is a loop of its own. The limits are 300 loops, and 1,000 formulas in the derivatives | a formula for each value. If each round reads the one before twice, as `f * np.cos(f)`, about 14 are too many |
+| `for i in range(1, n): f.append(0.5 * f[-1] + y[i])` with many rounds: each step needs the one before, so each is a loop of its own. The limits are 300 loops, and 1,000 formulas in the derivatives | [each step once](#each-step-once) |
 | `A @ B` of two matrices of the state with more than 170 rows, `np.cumsum(y)` of more than 3,000 numbers: every product or term has a row, and 5 million is the limit | a formula for each value, which at this size is slow |
-| 300 states with 300 different equations | a formula for each value: there is nothing to repeat |
+| 300 states with 300 different equations | [each step once](#each-step-once): there is nothing to repeat |
 | `if y[0] > 1:`, `math.exp(y[0])`, `max(y)`, `np.max(y)`, `np.sort(y)`, `np.sign(y)`, `np.clip(y, 0, 1)` | an error, as before, which names `np.where` and `np.maximum` where they help |
 | `np.linalg.solve(A, y)`, `np.interp(t, times, values)`, functions of SciPy | an error, as before |
 
-If only a derivative passes a limit, only that function is made in the other way.
 
 ## Checks
 
-`python/tests/test_arithmetic.py` compares `exp` and others in loops with the system's functions, and works out their polynomials again. `python/tests/test_neighbours.py` compares convolutions of many forms with NumPy, and checks that every term is added once. `python/tests/test_written.py` has networks and what is special about them. `python/tests/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/tests/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.
+`python/tests/test_arithmetic.py` compares `exp` and others in loops with the system's functions, and works out their polynomials again. `python/tests/test_neighbours.py` compares convolutions of many forms with NumPy, and checks that every term is added once. `python/tests/test_written.py` has networks and what is special about them, and `python/tests/test_long_formulas.py` models whose steps read the one before. `python/tests/test_loops.py` compares equations and all derivatives of 15 models of the comparison with those of the other way, to 1e-12, and does the same for about 45 NumPy functions and for random models. `python/tests/test_loops_unseen.py` has two models that nobody had in mind when this was written. `LOOPS=1 pytest` runs all other tests of the package with loops, also for the smallest models.

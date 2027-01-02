@@ -114,6 +114,11 @@ def _add_products(terms, matrix, by):
         terms[row].append(slope * by[column])
 
 
+def _each_once(trace):
+    """The code for the results of a trace without loops, with every step written once."""
+    return Machine(trace, values(trace, written=True), len(trace.out), Written)
+
+
 def _values(trace, size):
     """The code for the results of a trace: loops, or every pass written out if it reads here and there, as in a network."""
     loops = values(trace)
@@ -125,8 +130,9 @@ def _values(trace, size):
     return Machine(trace, loops, size, Written) if short(loops) else Machine(trace, values(trace), size, inline=True)
 
 
-class LoopFunction(Function):
-    """The same from the steps in the notes: `out` has the rows of its values. What cannot be done with loops is done with formulas."""
+class TracedFunction(Function):
+    """The same from the steps in the notes: `out` has the rows of its values. Its code has loops, or every step written once. What that cannot do is done
+    with formulas."""
 
     def __init__(self, model, way, out, diagonal=(), more=()):
         self.pattern, self._model, self._way, self._out, self._diagonal, self._more = None, model, way, out, diagonal, more
@@ -149,31 +155,45 @@ class LoopFunction(Function):
     def _compiled(self):
         try:
             key = self._key("values")
-            return cache.remembered(key, lambda: Loaded(cache.kept(key, lambda: _values(self._trace, len(self._out)))))
+            return cache.remembered(key, lambda: Loaded(cache.kept(key, self._machine)))
         except NoLoops as why:
             self._way.warn(why)
             return code([*self._model._inputs, *self._more], self.formulas, 0)
 
+    def _machine(self):
+        if self._way.loops:
+            try:
+                return _values(self._trace, len(self._out))
+            except NoLoops as why:
+                self._way.warn(why, slow=False)
+        return _each_once(self._trace)
+
     def _key(self, *what):
-        return cache.key_of_loops(self._trace, what)
+        return cache.key_of_steps(self._trace, [self._way.loops, *what])
 
     def _slopes(self, first, count, always=(), dense=False):
         """A function that makes the code of derivatives by `count` inputs, the first of which is at `first`, and their pattern. The loops are found now, so
-        that the user hears at once if there are none."""
+        that the user hears at once if there are none. `dense`: by one input, with a value for every result."""
         key = self._key("slopes", first, count, list(always), dense)
         if known := cache.recall(key):
             return lambda: known, known.pattern
         if found := cache.find(key):
             return lambda: cache.remembered(key, lambda: Loaded(*found)), found[1]
         begin = time.perf_counter()
-        slopes = Slopes(self._trace, first, count, always, dense)
+        make, pattern = self._found_slopes(first, count, always, dense)
         took = time.perf_counter() - begin
+        return lambda: cache.remembered(key, lambda: Loaded(*cache.kept(key, lambda: (make(), pattern), took))), pattern
 
-        def make():
-            written = Written if irregular(slopes.loops) and short(slopes.loops) else None
-            return Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1]), written), slopes.pattern
-
-        return lambda: cache.remembered(key, lambda: Loaded(*cache.kept(key, make, took))), slopes.pattern
+    def _found_slopes(self, first, count, always, dense):
+        if self._way.loops:
+            try:
+                slopes = Slopes(self._trace, first, count, always, dense)
+                written = Written if irregular(slopes.loops) and short(slopes.loops) else None
+                return lambda: Machine(self._trace, slopes.loops, len(self._out) if dense else len(slopes.pattern[1]), written), slopes.pattern
+            except NoLoops as why:
+                self._way.warn(why, slow=False)
+        trace, pattern = self._way.slopes(self._trace, first, count, range(len(self._out)) if dense else [i * (len(self._out) + 1) for i in always])
+        return lambda: _each_once(trace), pattern
 
     def _each_by(self, symbol):
         try:
@@ -181,7 +201,7 @@ class LoopFunction(Function):
         except NoLoops as why:
             self._way.warn(why)
             return super()._each_by(symbol)
-        return LoopSlopes(self, code, None, lambda: Function._each_by(self, symbol))
+        return TracedDerivatives(self, code, None, lambda: Function._each_by(self, symbol))
 
     def _matrix(self, by, always=()):
         if not by:
@@ -191,13 +211,13 @@ class LoopFunction(Function):
         except NoLoops as why:
             self._way.warn(why)
             return super()._matrix(by, always)
-        return LoopSlopes(self, code, pattern, lambda: Function._matrix(self, by, always))
+        return TracedDerivatives(self, code, pattern, lambda: Function._matrix(self, by, always))
 
     def along(self):
         try:
             k, _ = symbols(len(self._model._y), "k")
             tau, _ = symbols(1, "tau")
-            return LoopFunction(self._model, self._way, self._way.along(self._trace), more=[*k, *tau])
+            return TracedFunction(self._model, self._way, self._way.along(self._trace), more=[*k, *tau])
         except NoLoops as why:
             self._way.warn(why)
             return super().along()
@@ -206,14 +226,14 @@ class LoopFunction(Function):
         try:
             k, _ = symbols(len(self._model._y), "k")
             v, _ = symbols(len(self._model._p), "v")
-            return LoopFunction(self._model, self._way, self._way.moved(self._trace), more=[*k, *v])
+            return TracedFunction(self._model, self._way, self._way.moved(self._trace), more=[*k, *v])
         except NoLoops as why:
             self._way.warn(why)
             return super().moved()
 
 
-class LoopSlopes(Function):
-    """Derivatives of a `LoopFunction`. `compiled()` makes their code, when it is first asked for. So are their formulas: `usual()` makes the function
+class TracedDerivatives(Function):
+    """Derivatives of a `TracedFunction`. `compiled()` makes their code, when it is first asked for. So are their formulas: `usual()` makes the function
     without loops."""
 
     def __init__(self, function, compiled, pattern, usual):

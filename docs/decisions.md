@@ -2,6 +2,19 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: large models with few equal formulas
+
+A full Jacobian whose steps read each other took time with about the fifth power of its size: 1.3 s for a beam of 9 parts, and no end for 40.
+
+| Decision | | Why |
+|---|---|---|
+| A large model without equal formulas gets code from the notes, with each step once, and its Jacobian is made there by the chain rule | | the notes grow with the steps of the model. A formula for each value repeats what the formulas share, and its derivatives repeat it again |
+| This is also the way for a derivative that loops cannot do | | before, it was done with formulas, which for such models is the slowest way |
+| Small models, up to 2,000 steps written out, keep a formula for each value | | with the care that LLVM takes for them, their `f` is a little faster |
+| LLVM only translates this code | | the next level made the Jacobian of 40 parts up to twice as fast, but took 1.8 s in place of 0.6 |
+| Up to 512 stored values are on the stack | | to ask for memory took 50 ns in each call, a third of the `f` of a small model |
+| `ByNotes`, `TracedFunction`, `TracedDerivatives` in place of `ByLoops`, `LoopFunction`, `LoopSlopes` | | they no longer always have loops |
+
 ## 2 January 2027: steps shorter than the rounding of the time
 
 `y' = -k (y - 1)` from 100 with `k = 1e8` worked from `t = 0`, and failed from `t = 14,400` at its first step.

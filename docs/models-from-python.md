@@ -27,7 +27,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 | `symbols.py`, `formulas.py` | a formula for each value: what NumPy sees instead of numbers; derivatives and machine code |
 | `machine.py` | machine code, for formulas and for loops |
 | `notes.py`, `arrays.py`, `loops.py`, `along.py` | loops: [loops.md](loops.md) |
-| `together.py`, `written.py` | the same without loops, for networks: [loops.md](loops.md#networks) |
+| `together.py`, `written.py` | the same without loops, for [networks](loops.md#networks) and for models with [few equal formulas](loops.md#each-step-once) |
 | `functions.py` | the functions of a model with their derivatives, made in either way |
 | `arithmetic.py`, `neighbours.py` | `exp` and others inside loops; neighbouring sums together: [loops.md](loops.md) |
 

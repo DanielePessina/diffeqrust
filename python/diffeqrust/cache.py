@@ -108,8 +108,8 @@ def kept(key, compile, took=0.0):
     return found
 
 
-def key_of_loops(trace, what):
-    """The key of the loops for the steps in `trace`. `what`: the values or which derivatives."""
+def key_of_steps(trace, what):
+    """The key of the code for the steps in `trace`. `what`: the values or which derivatives, and with loops or not."""
     h = hashlib.sha256(json.dumps([FORM, machine(), _makers(), what]).encode())
     for column in (trace.op, trace.a, trace.b, trace.c, trace.value, trace.out, trace.first, trace.term):
         h.update(f"{column.dtype} {column.shape}".encode())
@@ -120,7 +120,7 @@ def key_of_loops(trace, what):
 @lru_cache
 def _makers():
     """What turns steps and formulas into code: our own files, and LLVM. With another one of these, the code is another too."""
-    ours = [hashlib.sha256((Path(__file__).parent / "compile" / name).read_bytes()).hexdigest() for name in ("notes.py", "loops.py", "formulas.py", "functions.py", "machine.py", "arithmetic.py", "neighbours.py", "together.py", "written.py")]
+    ours = [hashlib.sha256((Path(__file__).parent / "compile" / name).read_bytes()).hexdigest() for name in ("notes.py", "along.py", "loops.py", "formulas.py", "functions.py", "machine.py", "arithmetic.py", "neighbours.py", "together.py", "written.py")]
     return [version("llvmlite"), *ours]
 
 
