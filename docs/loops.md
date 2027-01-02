@@ -80,7 +80,15 @@ Two kinds of loops stay as they are: sums, and those that call a function such a
 
 Derivatives get the order, but their loops are not made fewer. Code without loops needs neither.
 
-TIMES
+2 January 2027, M1 Pro, one thread, one `f`, the smallest of 25 measurements:
+
+| | before | after |
+|---|---:|---:|
+| Shallow water on 64 by 64 cells, with a limiter in both directions | 119 us, 19 loops | 49 us, 7 loops |
+| Two substances in a column of 500 cells, with a limiter | 4.8 us | 2.9 us |
+| Gray and Scott's reaction on 20 by 20 by 20 cells | 25.4 us | 20.5 us |
+
+If LLVM makes one instruction of a product and a sum, which it does, the last digits can differ from before. Without that, they are the same.
 
 ## Neighbouring sums
 

@@ -35,8 +35,23 @@ def start():
     return np.random.default_rng(2).uniform(1, 2, 2 * SIDE**2)
 
 
-def test_the_same_numbers_and_derivatives(small):
-    same(waves, start(), {"g": 9.8})
+def test_the_same_numbers_as_numpy():
+    p = Model(waves, start(), {"g": 9.8})
+    given = type("Given", (), {"g": 9.8})
+    np.testing.assert_allclose(np.ravel(p.f(0.0, start(), [9.8])), waves(0.0, start(), given), rtol=1e-11)
+
+
+def test_the_same_derivatives(small):
+    """A simpler model, as the formulas of `waves` take long to differentiate one by one."""
+    def rhs(t, y, p):
+        h, change = y.reshape(12, 12), 0
+        for turn in (lambda a: a, np.transpose):
+            d = turn(h)[:, 1:] - turn(h)[:, :-1]
+            flow = turn(h)[:, 1:-1] * p.g + np.maximum(0.0, np.minimum(d[:, :-1], d[:, 1:]))
+            change = change + turn(np.pad(flow[:, 1:] - flow[:, :-1], ((0, 0), (1, 2))))
+        return -np.ravel(change) - y
+
+    same(rhs, np.random.default_rng(3).uniform(1, 2, 144), {"g": 2.0})
 
 
 def test_only_stores_are_left_out(monkeypatch):
