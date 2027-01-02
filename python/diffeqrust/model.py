@@ -99,7 +99,7 @@ class Model:
         self.conditions = way.function(self, read.switches + read.whens)
         # With a constraint, the solver needs a 1 for each state that has a rate, in the pattern of df/dy.
         constrained = set(self.constrained.values())
-        moving = [i for i in range(len(self._y)) if i not in balanced]
+        moving = [i for i in range(len(self._y)) if i not in constrained]
         self.f = way.function(self, read.equations, diagonal=moving if self.constrained else (), often=True)
         self.start = way.function(self, read.start)
         self.changes = {name: way.function(self, rows) for name, rows in read.changes.items()}

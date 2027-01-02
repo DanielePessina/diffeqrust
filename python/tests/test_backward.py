@@ -12,7 +12,7 @@ from diffeqrust import BDF, Event, Kvaerno3, Kvaerno5, Model, Radau5, Rodas5P, S
 from diffeqrust.shape import flat
 from diffeqrust.solvers import ALL, EXPLICIT, ONLY_ODES
 from tables import TIGHT, by_p, each, from_matrices, moved_inputs, table, tight
-from test_constraint import AT_START, BOTH, MIXED, READS_AT_START
+from test_constraints import AT_START, BOTH, MIXED, READS_AT_START
 from test_events import DOSES, GIVEN
 from test_model import BOEHM
 from test_outputs import MODEL

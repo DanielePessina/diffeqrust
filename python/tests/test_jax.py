@@ -15,7 +15,7 @@ from diffeqrust import Event, Model, Radau5, add, integral
 from diffeqrust.solvers import ALL
 from tables import TIGHT, each, table, tight
 from test_backward import turning
-from test_constraint import DRUG as DAE, P as P_DAE, free
+from test_constraints import DRUG as DAE, P as P_DAE, free
 from test_events import DOSES, GIVEN
 from test_outputs import MODEL
 from test_sensitivities import LIFT, LIFTED, TIMES, P, changes, lifted_by_hand
