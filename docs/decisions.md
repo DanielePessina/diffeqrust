@@ -2,6 +2,14 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: limits for long functions, and one loop for all methods
+
+| Decision | | Why |
+|---|---|---|
+| Ruff refuses functions with more than 15 branches, and runs on GitHub | | every function is below that now, and a new one should be too |
+| The same in Clippy, for length and complexity | *open* | six functions are above its usual limits, four of them the loops of the methods |
+| Each family of methods keeps its own loop | | a trial put the explicit methods on a loop that all families could share. The steps and errors were the same, but 256 small models with doses took 3.3% more instructions with `Tsit5`, 3.4% with `Dopri5` and 5.1% with `Bs3`. It had 204 more lines with one family, and would save about 300 with all five |
+
 ## 2 January 2027: rules for species, and functions in SBML
 
 Four more problems of the benchmark collection can be read, which makes 28 of 35.

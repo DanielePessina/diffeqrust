@@ -34,7 +34,7 @@ def free(total, ke, target, kd, *_):
 
 def by_scipy(times, doses, p):
     """The same as an ODE, in pieces between the doses and the end of the infusion. States after a dose."""
-    ke, target, kd, rate, stop = p
+    ke, _, _, rate, stop = p
     y, out = np.array([8.0, 0.0]), {}
     marks = sorted({0.0, *times, stop, *(t for t, _ in doses)})
     for a, b in zip(marks, marks[1:] + [marks[-1]]):
