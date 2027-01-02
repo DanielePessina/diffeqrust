@@ -3,6 +3,8 @@
 Only a part of SBML is known here. Everything else raises an error that names it. libSBML reads the file and sbmlmath turns
 its formulas into those of SymPy. Both, and SymPy, come with `pip install diffeqrust[petab]`.
 """
+from functools import reduce
+
 import numpy as np
 try:
     import sympy as sp
@@ -16,24 +18,31 @@ _KNOWN = {"compartment", "species", "parameter", "initialAssignment", "assignmen
           "kineticLaw", "unitDefinition", "unit"}
 _FUNCTIONS = {sp.exp: np.exp, sp.log: np.log, sp.sin: np.sin, sp.cos: np.cos, sp.tan: np.tan}
 _COMPARISONS = {sp.LessThan: np.less_equal, sp.StrictLessThan: np.less, sp.GreaterThan: np.greater_equal, sp.StrictGreaterThan: np.greater}
+_SEVERAL = {sp.Add: np.add, sp.Mul: np.multiply, sp.And: np.logical_and, sp.Or: np.logical_or}
 
 
 class Network:
     """A reaction network from SBML. `model()` makes its `Model`.
 
-    Each species is a state. It is what the name of the species means in the formulas of the file: its concentration, or its amount if it has
-    `hasOnlySubstanceUnits`. The species in `given_starts` begin with the value of a parameter, which has the name of `start_parameter(species)`.
+    Each species is a state, unless a rule gives it. A state is what the name of the species means in the formulas of the file: its
+    concentration, or its amount if it has `hasOnlySubstanceUnits`. Reactions do not change a species with `boundaryCondition`.
+    The species in `given_starts` begin with the value of a parameter, which has the name of `start_parameter(species)`.
     """
 
     def __init__(self, sbml, given_starts=()):
+        document = sbml.getSBMLDocument()
+        if sbml.getNumFunctionDefinitions() and not document.expandFunctionDefinitions():
+            raise ValueError("SBML: the functions of the model cannot be put in place of their names")
         _check(sbml)
         self._sizes = {c.getId(): c.getSize() for c in sbml.getListOfCompartments()}
         self._rules = {r.getVariable(): _formula(r) for r in sbml.getListOfRules()}
         self._starts = {a.getSymbol(): _formula(a) for a in sbml.getListOfInitialAssignments()}
+        states = [s for s in sbml.getListOfSpecies() if s.getId() not in self._rules]
         # How much one unit of a species is as an amount.
-        self._units = {s.getId(): 1.0 if s.getHasOnlySubstanceUnits() else self._sizes[s.getCompartment()] for s in sbml.getListOfSpecies()}
-        self._given = {s.getId(): self._first(s) for s in sbml.getListOfSpecies() if s.getId() not in self._starts}
-        self._reactions = [(_formula(r.getKineticLaw()), _changes(r)) for r in sbml.getListOfReactions()]
+        self._units = {s.getId(): 1.0 if s.getHasOnlySubstanceUnits() else self._sizes[s.getCompartment()] for s in states}
+        self._given = {s.getId(): self._first(s) for s in states if s.getId() not in self._starts}
+        still = {s.getId() for s in sbml.getListOfSpecies() if s.getBoundaryCondition() or s.getConstant()}
+        self._reactions = [(_formula(r.getKineticLaw()), _changes(r, still)) for r in sbml.getListOfReactions()]
         self.parameters = {p.getId(): p.getValue() for p in sbml.getListOfParameters() if p.getId() not in self._rules}
         self.species = list(self._units)
         for species in given_starts:
@@ -109,11 +118,8 @@ def translate(e, values):
     if isinstance(e, sp.Pow):
         base, exponent = (translate(a, values) for a in e.args)
         return base ** exponent
-    if isinstance(e, (sp.Add, sp.Mul)):
-        first, *rest = (translate(a, values) for a in e.args)
-        for a in rest:
-            first = first + a if isinstance(e, sp.Add) else first * a
-        return first
+    if type(e) in _SEVERAL:
+        return reduce(_SEVERAL[type(e)], (translate(a, values) for a in e.args))
     if type(e) in _FUNCTIONS:
         return _FUNCTIONS[type(e)](translate(e.args[0], values))
     raise NotImplementedError(f"{type(e).__name__} in a formula is not supported yet: {e}")
@@ -136,10 +142,10 @@ def _formula(element):
     return sbml_math_to_sympy(element, ignore_units=True)
 
 
-def _changes(reaction):
-    """The species that a reaction uses up or makes, with how many of each."""
+def _changes(reaction, still):
+    """The species that a reaction uses up or makes, with how many of each. Those in `still` stay as they are."""
     whole = lambda v: int(v) if float(v).is_integer() else v
-    return [(r.getSpecies(), way * whole(r.getStoichiometry())) for way, all in ((-1, reaction.getListOfReactants()), (1, reaction.getListOfProducts())) for r in all]
+    return [(r.getSpecies(), way * whole(r.getStoichiometry())) for way, all in ((-1, reaction.getListOfReactants()), (1, reaction.getListOfProducts())) for r in all if r.getSpecies() not in still]
 
 
 def _check(sbml):
@@ -159,10 +165,8 @@ def _check(sbml):
     ruled = {r.getVariable() for r in sbml.getListOfRules()}
     started = {a.getSymbol() for a in sbml.getListOfInitialAssignments()}
     for s in sbml.getListOfSpecies():
-        refuse(s.getBoundaryCondition() or s.getConstant(), "a species that reactions do not change", s)
         refuse(s.isSetConversionFactor(), "a conversion factor", s)
-        refuse(s.getId() in ruled, "a rule for a species", s)
-        refuse(s.getId() not in started and not s.isSetInitialConcentration() and not s.isSetInitialAmount(), "a species without an initial value", s)
+        refuse(s.getId() not in started | ruled and not s.isSetInitialConcentration() and not s.isSetInitialAmount(), "a species without an initial value", s)
     for p in sbml.getListOfParameters():
         refuse(p.getId() in started, "an initial assignment for a parameter", p)
     known = {p.getId() for p in sbml.getListOfParameters()} | {s.getId() for s in sbml.getListOfSpecies()}

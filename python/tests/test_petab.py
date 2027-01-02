@@ -59,16 +59,17 @@ def test_a_pulse_in_fujita_ends_at_its_instant(problems):
 HEAD = '<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4"><model id="m">'
 TIME = '<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time"> t </csymbol>'
 MATH = '<math xmlns="http://www.w3.org/1998/Math/MathML">'
-FUNCTIONS = f'<listOfFunctionDefinitions><functionDefinition id="double">{MATH}<lambda><bvar><ci>a</ci></bvar><ci>a</ci></lambda></math></functionDefinition></listOfFunctionDefinitions>'
+# double(a) = 2 a
+FUNCTIONS = f'<listOfFunctionDefinitions><functionDefinition id="double">{MATH}<lambda><bvar><ci>a</ci></bvar><apply><times/><cn>2</cn><ci>a</ci></apply></lambda></math></functionDefinition></listOfFunctionDefinitions>'
 
 
 def network(rate=f"<piecewise><piece><ci>k</ci><apply><leq/>{TIME}<ci>stop</ci></apply></piece><otherwise><cn>0</cn></otherwise></piecewise>",
-            volume=2, species='initialConcentration="1"', functions="", rules="", after=""):
+            volume=2, species='initialConcentration="1"', functions="", rules="", after="", product="x"):
     """x is made at the given rate, from nothing."""
     text = f'''{HEAD}{functions}<listOfCompartments><compartment id="v" size="{volume}"/></listOfCompartments>
         <listOfSpecies><species id="x" compartment="v" {species}/></listOfSpecies>
         <listOfParameters><parameter id="k" value="3"/><parameter id="stop" value="2.3"/><parameter id="r" value="0" constant="false"/></listOfParameters>
-        {rules}<listOfReactions><reaction id="make" reversible="false"><listOfProducts><speciesReference species="x"/></listOfProducts>
+        {rules}<listOfReactions><reaction id="make" reversible="false"><listOfProducts><speciesReference species="{product}"/></listOfProducts>
         <kineticLaw>{MATH}{rate}</math></kineticLaw></reaction></listOfReactions>{after}</model></sbml>'''
     document = libsbml.readSBMLFromString(text)
     assert document.getNumErrors(libsbml.LIBSBML_SEV_ERROR) == 0, document.getErrorLog().toString()
@@ -107,14 +108,42 @@ def test_functions_and_pi(name, value):
     np.testing.assert_allclose(network(rate=rate).model().f(0.0, [1.0], {"k": 3.0, "stop": 0.0}), [np.pi * value / 2], rtol=1e-14)
 
 
+def test_functions_of_the_file():
+    rate = "<apply><ci>double</ci><apply><ci>double</ci><ci>k</ci></apply></apply>"
+    np.testing.assert_allclose(network(rate=rate, functions=FUNCTIONS).model().f(0.0, [1.0], {"k": 3.0, "stop": 0.0}), [4 * 3 / 2], rtol=1e-14)
+
+
+def test_a_species_that_reactions_do_not_change():
+    r = network(species='initialConcentration="1" boundaryCondition="true"').model().solve([0, 5])
+    assert r.y["x"].tolist() == [1.0, 1.0]
+
+
+def test_a_species_from_a_rule():
+    # x = k + time is no state, and the observable and the rate of `other` read it.
+    rule = f'<listOfRules><assignmentRule variable="x">{MATH}<apply><plus/><ci>k</ci>{TIME}</apply></math></assignmentRule></listOfRules>'
+    found = network(rate="<ci>x</ci>", rules=rule, species='boundaryCondition="true"/><species id="other" compartment="v" initialConcentration="0"', product="other")
+    model = found.model(outputs=lambda t, y, p: {"seen": found.values(t, y, p)["x"]})
+    r = model.solve([0, 2], solver=BDF(rtol=1e-10, atol=1e-12))
+    assert list(model._states) == ["other"]
+    np.testing.assert_allclose(r.outputs["seen"], [3, 5], rtol=1e-14)
+    np.testing.assert_allclose(r.y["other"][-1], (3 * 2 + 2**2 / 2) / 2, rtol=1e-8)
+
+
+def test_and_or_in_a_piecewise():
+    # On from 1 to 2 and from 4 on.
+    from_to = f"<apply><and/><apply><gt/>{TIME}<cn>1</cn></apply><apply><leq/>{TIME}<cn>2</cn></apply></apply>"
+    rate = f"<piecewise><piece><ci>k</ci><apply><or/>{from_to}<apply><gt/>{TIME}<cn>4</cn></apply></apply></piece><otherwise><cn>0</cn></otherwise></piecewise>"
+    r = network(rate=rate).model().solve([0, 1.5, 3, 5], solver=BDF(rtol=1e-6, atol=1e-6))
+    np.testing.assert_allclose(r.y["x"], [1, 1 + 3 * 0.5 / 2, 1 + 3 / 2, 1 + 3], rtol=1e-12)
+
+
 def test_what_is_not_supported_is_named():
     rule = lambda kind, attribute="": f"<listOfRules><{kind} {attribute}>{MATH}<cn>1</cn></math></{kind}></listOfRules>"
     event = f"<listOfEvents><event><trigger>{MATH}<apply><gt/>{TIME}<cn>1</cn></apply></math></trigger><listOfEventAssignments><eventAssignment variable=\"r\">{MATH}<cn>1</cn></math></eventAssignment></listOfEventAssignments></event></listOfEvents>"
     for change, message in [
         (dict(after=event), "event"),
         (dict(rules=rule("rateRule", 'variable="r"')), "rateRule"),
-        (dict(functions=FUNCTIONS), "functionDefinition"),
-        (dict(species='initialConcentration="1" boundaryCondition="true"'), "reactions do not change.*'x'"),
+        (dict(species=''), "without an initial value.*'x'"),
         (dict(rate="<apply><arcsinh/><ci>k</ci></apply>"), "asinh"),
         (dict(rate=f"<piecewise><piece><ci>k</ci><apply><leq/>{TIME}<ci>stop</ci></apply></piece></piecewise>"), "without `otherwise`"),
     ]:

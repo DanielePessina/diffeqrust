@@ -196,7 +196,7 @@ The misfit is yours to write, and the problem has what it needs:
 
 `workflows/fit_petab.py` in the repository is a complete fit with all of this. What `petab.read` does not support raises an error that names it.
 
-**A model in SBML.** Each species is a state: its concentration, or its amount if the file counts it as an amount (`hasOnlySubstanceUnits`):
+**A model in SBML.** Each species is a state: its concentration, or its amount if the file counts it as an amount (`hasOnlySubstanceUnits`). A species that a rule of the file gives follows from the others, and is no state:
 
 ```python
 import libsbml
