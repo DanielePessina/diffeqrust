@@ -25,6 +25,7 @@ class PlainModel(Model):
             raise TypeError("the start of Model.from_function is an array, as `f` gets and returns arrays")
         self._start = np.array(start, dtype=np.float64)
         self.shape, self._p_shape = Shape(self._start), Shape({}, "parameter")
+        self._o_shape = Shape({}, "output")
         self._states, self._parameters, self._usual = positions(self.shape), {}, np.empty((1, 0))
         self._y = list(self._states)  # No integrals.
         self._matters, self._timed = np.empty(0, bool), True  # Maybe.
@@ -41,7 +42,7 @@ class PlainModel(Model):
             raise ValueError("with the address of a Jacobian, the pattern has to cover the mass matrix")
 
     def plain(self, t, y, p=None):
-        return np.ravel(self._f(t, self._state(y).reshape(self.shape.shape)))
+        return np.ravel(self._f(t, self._state(y).reshape(self._start.shape)))
 
     @property
     def _without_rates(self):
@@ -78,10 +79,11 @@ class PlainModel(Model):
     def _one_solve(self, at, t0, first, plan, solver, before):
         """One call of the library. Returns its code, where it ended, the state there, the saved states, the counters, and
         the number and time of each event."""
-        n, shape = first.size, self.shape.shape
+        n, shape = first.size, self._start.shape
         raised, happened = [], []
         names, y = list(self.events.values()), first.copy()
         caused = [(i, e) for i, e in enumerate(names) if e.when is not None]
+        conditions = [e.when for e in names if e.when is not None]
         stops, which, amounts = plan
         see = lambda u: np.reshape(u, shape)
 
@@ -114,7 +116,7 @@ class PlainModel(Model):
 
         call_f = _fill(self._f, see, lambda v: np.reshape(v, n), raised)
         call_jacobian = _fill(self._jacobian, see, lambda v: _entries(v, n, self._rows.size, self._place), raised) if self._jacobian else 0
-        call_when = _fill(lambda t, u: [e.when(t, u) for _, e in caused], see, lambda v: np.array(v, dtype=np.float64), raised)
+        call_when = _fill(lambda t, u: [when(t, u) for when in conditions], see, lambda v: np.array(v, dtype=np.float64), raised)
         call_answer = _ANSWER(answer)
         states, end, counters = np.full(at.size * n, np.nan), np.empty(1), np.zeros(_core.PLACES, np.uint64)
         a, method = _core.arrays, solver.code.encode()
@@ -156,8 +158,10 @@ def _matrices(pattern, mass, n):
     `pattern` are in it, and the values of `mass` in it."""
     none = np.array([], np.uint64)
     if pattern is None:
-        dense = None if mass is None else np.array(mass.toarray() if hasattr(mass, "toarray") else mass, dtype=np.float64)
-        return none, none, none, np.empty(0) if mass is None else dense.reshape(n, n).T.ravel()
+        if mass is None:
+            return none, none, none, np.empty(0)
+        dense = np.array(mass.toarray() if hasattr(mass, "toarray") else mass, dtype=np.float64)
+        return none, none, none, dense.reshape(n, n).T.ravel()
     from scipy import sparse
 
     def entries(matrix):

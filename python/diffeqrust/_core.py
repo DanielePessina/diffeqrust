@@ -170,7 +170,7 @@ def options(solver, tolerances, before):
         getattr(stiff, "max_order", 5), -1 if keep is None else keep,
         solver.first_step or 0.0, getattr(stiff, "min_newton_iterations", 1), getattr(stiff, "max_newton_iterations", None) or 0,
         getattr(stiff, "newton_tol", None) or 0.0, getattr(first, "safety_factor", None) or 0.0, getattr(stiff, "safety_factor", None) or 0.0,
-        before, _LINEAR.get(getattr(stiff, "linear_solver", None), 0), *arrays(dense(stiff)),
+        before, _LINEAR.get(getattr(stiff, "linear_solver", "auto"), 0), *arrays(dense(stiff)),
     )
 
 

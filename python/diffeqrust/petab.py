@@ -5,7 +5,8 @@ raises an error that names it. The files for figures are not read.
 """
 import warnings
 from dataclasses import dataclass
-from typing import NamedTuple
+from os import PathLike
+from typing import Any, NamedTuple
 
 import numpy as np
 try:
@@ -63,9 +64,9 @@ class Problem:
     measurements: list
 
 
-def read(path, *, compilation_cache=None):
+def read(path: str | PathLike, *, compilation_cache: str | PathLike | None = None):
     """The problem in the YAML file `path`. `compilation_cache`: a folder for the compiled code, as in `Model`."""
-    files = petab.Problem.from_yaml(str(path))
+    files: Any = petab.Problem.from_yaml(str(path))
     if petab.lint_problem(files):
         raise ValueError(f"{path} is not a valid PEtab problem: the log of `petab` says why")
     sbml = files.model.sbml_model
@@ -115,7 +116,7 @@ def _experiments(files, network, conditions, fixed, unknown, measurements):
 def _with_observables(files, network, compilation_cache):
     """The model with what is measured as `outputs`. And for each observable the parameters that the equations do not have.
     They have no usual value: each measurement says what they are."""
-    formulas = {name: (sympify_petab(row["observableFormula"]), sympify_petab(row["noiseFormula"])) for name, row in files.observable_df.iterrows()}
+    formulas: dict[str, tuple[Any, Any]] = {name: (sympify_petab(row["observableFormula"]), sympify_petab(row["noiseFormula"])) for name, row in files.observable_df.iterrows()}
     own = {name: sorted({s.name for f in both for s in f.free_symbols} - network.names - {"time"}) for name, both in formulas.items()}
 
     def outputs(t, y, p):

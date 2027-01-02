@@ -58,11 +58,14 @@ class _Code:
 class _Function:
     """As `model.Function`, with derivatives that are C functions too."""
 
+    by_y: "_Function"
+    by_p: "_Function"
+    _diagonal: list[int]
     formulas = ()
     work = 0.0  # Not known.
 
     def __init__(self, model, code, pattern=None, **derivatives):
-        self._model, self.code, self.pattern, self._diagonal = model, code, pattern, ()
+        self._model, self.code, self.pattern, self._diagonal = model, code, pattern, []
         self.__dict__.update(derivatives)
 
     def __call__(self, t, y, p, amount=0.0):
@@ -104,10 +107,6 @@ class CModel(Model):
     @cached_property
     def _curve(self):
         raise AttributeError("a model from C has no second derivatives")
-
-    def _diagnose(self, t, y, p, wanted, with_columns=True, with_curves=False):
-        """Names the equations that are not finite."""
-        return ["".join(f"\n  d{name}/dt is {v}" for name, v in zip(self._states, self.f(*one)) if not np.isfinite(v)) for one in zip(t, y[:, :len(self._y)], p)]
 
 
 def _pattern(matrix, size, what, always=()):

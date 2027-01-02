@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, Tsit5, add, c_model
+from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, SolveError, Tsit5, add, c_model
 
 RHS = """
 #include <math.h>
@@ -83,6 +83,13 @@ def test_a_constraint(tmp_path):
     (tmp_path / "m.c").write_text("void rhs(double t, const double *y, const double *p, double *dy) { dy[0] = -p[0] * y[0]; dy[1] = y[0] + y[1] - 1; }")
     r = Model.from_c(tmp_path / "m.c", {"a": 1.0, "b": 0.0}, {"k": 1.0}, constraints=["b"]).solve([0.0, 1.0])
     np.testing.assert_allclose(r.y.b[-1], 1 - np.exp(-1), rtol=1e-5)
+
+
+def test_a_failure_does_not_blame_derivatives_that_are_not_there(tmp_path):
+    (tmp_path / "m.c").write_text("#include <math.h>\nvoid rhs(double t, const double *y, const double *p, double *dy) { dy[0] = sqrt(0.5 - t); }")
+    with pytest.raises(SolveError) as error:
+        Model.from_c(tmp_path / "m.c", {"a": 1.0}).solve([0.0, 1.0])
+    assert "derivative of" not in str(error.value)
 
 
 def test_what_it_refuses(write, tmp_path):
