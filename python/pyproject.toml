@@ -71,3 +71,4 @@ max-complexity = 15
 include = ["diffeqrust"]
 exclude = ["diffeqrust/compile"]
 typeCheckingMode = "basic"
+pythonPlatform = "Linux"  # As on GitHub, so that a Mac finds the same.

@@ -133,7 +133,7 @@ def arrays(*all):
     return [x for a in all for x in (a, a.size)]
 
 
-def _accelerate():
+def _accelerate() -> list[int | None] | None:
     """The addresses of `dgetrf`, `dtrsm` and `dgemm` in Apple's library for full matrices, which every Mac has. None elsewhere."""
     if sys.platform != "darwin":
         return None
