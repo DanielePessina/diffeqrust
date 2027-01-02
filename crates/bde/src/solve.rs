@@ -232,7 +232,7 @@ fn solve_steps<M: Tableau, A: StepAtol>(
     }
     h = h.min(h_max);
 
-    let mut control = StepSizeController::new(M::embedded_order());
+    let mut control = StepSizeController::new(M::embedded_order(), o);
     // Why the last attempt failed.
     let mut trouble = Status::StepTooSmall;
     let mut t = t0;

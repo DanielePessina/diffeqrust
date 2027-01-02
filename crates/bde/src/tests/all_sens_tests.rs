@@ -2,9 +2,6 @@
 
 use super::*;
 use crate::choose::{Method, integrate};
-use crate::methods::bdf::bdf_with;
-use crate::methods::dirk::dirk_with;
-use crate::methods::dirk_tableaus::{KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5, TrBdf2};
 use crate::options::{SolveReport, SolverOptions, Status};
 use crate::stepping::track::SavedStates;
 use crate::test_models::*;
@@ -20,17 +17,7 @@ fn solve_tight<P: OdeProblem>(
     cache: &mut SolverCache,
     save: &mut SavedStates,
 ) -> SolveReport {
-    match method {
-        Method::Bdf => bdf_with(newton, p, y, 0.0, t1, o, cache, save),
-        Method::TrBdf2 => dirk_with::<TrBdf2, P>(newton, p, y, 0.0, t1, o, cache, save),
-        Method::Kvaerno3 => dirk_with::<Kvaerno3, P>(newton, p, y, 0.0, t1, o, cache, save),
-        Method::Kvaerno4 => dirk_with::<Kvaerno4, P>(newton, p, y, 0.0, t1, o, cache, save),
-        Method::Kvaerno5 => dirk_with::<Kvaerno5, P>(newton, p, y, 0.0, t1, o, cache, save),
-        Method::KenCarp4 => dirk_with::<KenCarp4, P>(newton, p, y, 0.0, t1, o, cache, save),
-        Method::KenCarp5 => dirk_with::<KenCarp5, P>(newton, p, y, 0.0, t1, o, cache, save),
-        Method::Radau5 => crate::methods::radau::radau_with(Some(newton), p, y, 0.0, t1, o, cache, save),
-        _ => integrate(method, p, y, 0.0, t1, o, cache, save),
-    }
+    integrate(method, p, y, 0.0, t1, SolverOptions { newton_tol: Some(newton), ..o }, cache, save)
 }
 
 /// For a model that is linear in `parts`: its start, then its parameters. Then each saved state is the sum of its derivatives times

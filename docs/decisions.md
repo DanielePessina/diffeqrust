@@ -2,6 +2,34 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: what changes the steps or the accuracy is an option
+
+Newton's method and the step size had fixed limits. The user decided that what has a real effect on a simulation is an option of the method, with the former number as its default.
+
+| Decision | | Why |
+|---|---|---|
+| `min_newton_iterations` for `BDF`, 1 by default. It holds for every model | | a single iteration, see "BDF in DAEs" below, saves evaluations in most DAEs, but not in all. With 2, each step measures its own speed of convergence, as DAEs did before |
+| `max_newton_iterations` and `newton_tol` for `BDF`, `Radau5` and the ESDIRK methods | | "iterations" is the word of SUNDIALS, SciPy, Hairer and Wanner, and most of the literature. We called them rounds. SciPy's code calls the same number `newton_tol` |
+| `first_step` for all methods. In Rust it stays `h0` | | the name in SciPy. It also holds after events and doses, where the solver starts afresh |
+| `safety` for all methods but `BDF` | | the usual word. `BDF` divides the step by 1.2, 1.3 or 1.4 for the same, a lower and a higher order, and takes 0.85 after an error, so no single number would be true |
+| The Rosenbrock methods have only `first_step` and `safety` of these, and so have the explicit ones | | they do not use Newton's method. An option that a method does not have is an error, as before |
+| `Auto` takes its methods as classes or as objects: `Auto(stiff=BDF(newton_tol=0.01))`. What all methods have belongs to `Auto`, and is an error in its methods | | else an option could not be given to only one of them, and the two could have different tolerances |
+| Not options: what only decides which way is cheaper, such as LU or GMRES, and guards such as the pause of order 6 | | they change the time and not the result |
+
+## 2 January 2027: how much Newton's method may leave, in `Kvaerno3`
+
+Trials on 16 models, 5 of them DAEs, at 1e-4 to 1e-9. Work is the instructions of the processor at equal error, with a limit of 0.01 of the tolerance over that with 0.1, as the geometric mean.
+
+| `TRBDF2` | `Kvaerno3` | `Kvaerno4` | `Kvaerno5` | `KenCarp4` | `KenCarp5` |
+|---:|---:|---:|---:|---:|---:|
+| 1.07 | 0.79 | 0.99 | 1.13 | 1.12 | 1.11 |
+
+| Decision | | Why |
+|---|---|---|
+| In `Kvaerno3`, `newton_tol` is 0.01 by default, and no longer 0.1 | | 21 % less work at equal error. At the same tolerance it is 6 % more work, and the error is 0.44 times as large. Of 14 models, a power grid and an amplifier need 14 and 6 % more at equal error |
+| | | the coefficients say why. The error estimate belongs to a formula of order 2, and steps are short at that order, so a step makes a far smaller error than it is estimated: with `y' = z y` at 1e-6, 0.002 of the tolerance. The rest in the stages goes into the state 4.5 times, so nearly all of the error was that rest |
+| The other methods keep 0.1 | | there the error of a step is a larger part of the tolerance, at 1e-6 from 0.07 in `Kvaerno5` to 1.6 in `KenCarp5`. `Kvaerno4`, with 0.005, would gain as much as it pays. A stricter limit only makes the error smaller, for more work |
+
 ## 2 January 2027: each row of a linear solve is checked, for Rosenbrock methods
 
 On an air chemistry model with 66 substances, `Rodas5P` at 1e-9 had an error of 1e-7, whatever the steps were. One of its states is constant, and large rates read it: a switch for the sun, as an infusion rate would be. Our LU swapped its equation for that of an abundant substance, whose numbers are larger. Rounding in numbers of 1e12 then moved the switch a little in each step. Now the error is 8e-11.
@@ -13,6 +41,29 @@ On an air chemistry model with 66 substances, `Rodas5P` at 1e-9 had an error of 
 | Of four solves at once, one that fails the test makes its step again alone. It no longer tries a correction first | | rare, and one rule less |
 | BDF, Radau5 and the ESDIRK methods stay without a test | | Newton's method solves for what is left again in each round, and so corrects it |
 | LU that weighs the rows before it swaps them | *open* | it would remove the cause, at a price for all methods. The correction is enough so far |
+
+## 2 January 2027: BDF in DAEs, one round of Newton's method where that is safe
+
+In a DAE, each step of BDF had at least two rounds. Without that, a food web had 127 rejected steps in place of 8 at 1e-9, and an amplifier 6,016 in place of 465. In all of these, most of the error was in a constraint, and three of four came after a step with one round. L. Petzold and P. Lötstedt (SIAM J. Sci. Stat. Comput. 7 (1986), 720) say why: what Newton's method leaves in a constraint is in the next error estimate too, and a shorter step does not make it smaller.
+
+| Decision | | Why |
+|---|---|---|
+| A step can have one round, if the speed of convergence is known from an earlier step with the same factors and the same `c` | | as in DASSL and IDA |
+| Not if the factors are now twice as old, or more | | the speed is best just after new factors, and gets worse as the Jacobian ages. With the rule of IDA alone, the food web took 870 steps in place of 478, and small DAEs with bent constraints up to 1.9 times as long |
+| After one round, 0.03 of what is usual may be left | | the error estimate takes differences of up to six states before, which make unrelated errors up to 30 times as large. Without this limit, 2,158 steps of the amplifier were rejected at 1e-9, with it 665 |
+| Not: another scale for the equations with a rate than for the constraints, when old factors are used with another `c` | | alone it removed four of five rejected steps of the amplifier, but with the rules above only 3 % of the evaluations |
+| Not: constraints left out of the error estimate | | IDA can do that. But then nothing watches the error of these states |
+
+Evaluations and times before and after, means of three tolerances close together. The errors are alike. 2 January 2027, M1 Pro, one thread, not a quiet machine, so only the evaluations are exact:
+
+| | 1e-6 | 1e-8 | 1e-10 | Time at 1e-10 |
+|---|---:|---:|---:|---:|
+| Power grid, 3,230 states | 736, 511 | 1,427, 945 | 2,957, 1,939 | 251, 182 ms |
+| Lithium cell, 461 | 770, 698 | 1,565, 1,332 | 3,116, 2,347 | 39, 32 ms |
+| Amplifier, 8 | 7,261, 6,991 | 13,957, 13,786 | 27,684, 26,011 | 7.3, 7.3 ms |
+| Food web, 5,000 | 412, 377 | 742, 749 | 1,433, 1,372 | 332, 352 ms |
+
+It loses where constraints are strongly bent: the food web takes 4 to 9 % longer from 1e-8 on, and DAEs of two to five states between 8 % less and 11 % more.
 
 ## 2 January 2027: how exact a linear solve has to be, for Rosenbrock methods
 

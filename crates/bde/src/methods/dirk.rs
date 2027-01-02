@@ -23,17 +23,23 @@ use std::mem::take;
 /// Room for one number for each stage: no method here has more.
 pub(crate) const MOST_STAGES: usize = 20;
 
-/// Newton's method may leave this part of the allowed error in a stage.
+/// Newton's method may leave this part of the allowed error in a stage, if `SolverOptions::newton_tol` does not say another.
 const STAGE: f64 = 0.1;
+
+/// The same for the method of order 3, `Kvaerno3`. Its error estimate belongs to a formula of order 2, and its steps are short. So a step that the
+/// estimate allows makes a far smaller error itself: with `y' = z y` at 1e-6, 0.002 of the tolerance. Most of the error was then the rest in the stages,
+/// which the table of the method takes 4.5 times. In the other methods both are of a more similar size.
+const STAGE_AT_ORDER_3: f64 = 0.01;
 
 /// A factorisation is used while `h` is this close to its own, and for this many steps.
 const NEAR: f64 = 0.3;
 
 const STEPS: usize = 30;
 
-const MOST_ROUNDS: usize = 6;
+/// The most iterations of Newton's method in a stage, if `SolverOptions::max_newton_iterations` does not say another number.
+const MOST_ITERATIONS: usize = 6;
 
-/// The part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
+/// `SolverOptions::safety`, if it is not given: the part of the step size that the error estimate allows which is really taken. Of steps with estimates alike, the error is then
 /// `SAFE^q` of the allowed one. With 0.9 the work at equal error is the same, but the error at a given tolerance about twice as large.
 const SAFE: f64 = 0.7;
 
@@ -42,7 +48,7 @@ const WORTH_FACTORS: f64 = 1.2;
 
 /// Solves the stages of one step from `t`, starting with the slope in the first part of `k`. Leaves the new
 /// state in `cache.y_new`, and adds the calls of `f` to `evals`. False if Newton's method does not converge.
-/// `relax` makes up for factors that belong to another step size, and `rate` is how much one round of
+/// `relax` makes up for factors that belong to another step size, and `rate` is how much one iteration of
 /// Newton's method leaves of the error; it is kept from stage to stage.
 fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     cache: &mut SolverCache,
@@ -53,6 +59,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     error_weights: &[f64],
     relax: f64,
     newton: f64,
+    most: usize,
     rate: &mut f64,
     evals: &mut usize,
 ) -> bool {
@@ -83,7 +90,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
         // Newton's method: correct the stage until the corrections are small.
         let mut previous = 0.0;
         let mut converged = false;
-        for round in 0..MOST_ROUNDS {
+        for iteration in 0..most {
             p.rhs(t + M::at(i) * h, &cache.y_new[..n], &mut cache.f);
             *evals += 1;
             // How much the equation of the stage is missed by.
@@ -112,7 +119,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
                 k[x] += by * b[x];
             }
             // How fast do the corrections shrink? Give up if they grow.
-            if round > 0 {
+            if iteration > 0 {
                 *rate = (0.3 * *rate).max(size / previous);
                 if size > 2.0 * previous {
                     return false;
@@ -248,29 +255,14 @@ pub fn dirk<M: Dirk, P: OdeProblem>(
     cache: &mut SolverCache,
     save: &mut SavedStates,
 ) -> SolveReport {
-    dirk_with::<M, P>(STAGE, p, y, t0, t1, o, cache, save)
-}
-
-/// The tests set `newton` themselves, to see the error of the method alone.
-pub(crate) fn dirk_with<M: Dirk, P: OdeProblem>(
-    newton: f64,
-    p: &mut P,
-    y: &mut [f64],
-    t0: f64,
-    t1: f64,
-    o: SolverOptions<'_>,
-    cache: &mut SolverCache,
-    save: &mut SavedStates,
-) -> SolveReport {
     if o.atol == Atol::Auto {
-        dirk_steps::<M, P, AdaptiveAtol>(newton, p, y, t0, t1, o, cache, save)
+        dirk_steps::<M, P, AdaptiveAtol>(p, y, t0, t1, o, cache, save)
     } else {
-        dirk_steps::<M, P, FixedAtol>(newton, p, y, t0, t1, o, cache, save)
+        dirk_steps::<M, P, FixedAtol>(p, y, t0, t1, o, cache, save)
     }
 }
 
 fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
-    newton: f64,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
@@ -285,6 +277,9 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     if !valid(o, n, y, t0, t1) {
         return SolveReport::new(Status::BadInput, t0);
     }
+    let newton = o.newton_tol.unwrap_or(if M::order() == 3 { STAGE_AT_ORDER_3 } else { STAGE });
+    let most = o.max_newton_iterations.unwrap_or(MOST_ITERATIONS);
+    let safety = o.safety.unwrap_or(SAFE);
     let mut r = SolveReport::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
@@ -338,7 +333,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;
     let mut new_j = true;
-    // How much of the error a round of Newton's method leaves.
+    // How much of the error an iteration of Newton's method leaves.
     let mut rate = 1.0f64;
     r.status = Status::MaxSteps;
     let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
@@ -475,7 +470,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
             }
             // All stages; `relax` makes up for factors of another step size.
             let relax = 2.0 * signed / (h_of + signed);
-            converged = for_size!(n, solve_stages::<M, P>(cache, p, t, signed, y, &error_weights, relax, newton, &mut rate, &mut r.evals));
+            converged = for_size!(n, solve_stages::<M, P>(cache, p, t, signed, y, &error_weights, relax, newton, most, &mut rate, &mut r.evals));
             // With the right `J` and the right step size, only a smaller step can help.
             if converged || (have_j && h_of == signed) {
                 break;
@@ -548,7 +543,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         if err > 1.0 || err.is_nan() {
             r.rejected += 1;
             rejected = true;
-            h = step * if err.is_finite() { (SAFE * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
+            h = step * if err.is_finite() { (safety * err.powf(-1.0 / q)).max(0.2) } else { 0.1 };
             trouble = why_failed(false, err.is_finite());
             continue;
         }
@@ -591,7 +586,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         columns.next();
         // Choose the next step size from this error, and from how it changed since the last step.
         let err = err.max(1e-10);
-        let mut grow = (SAFE * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
+        let mut grow = (safety * err.powf(-1.0 / q).min(last_step.trend(step, err, q))).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }

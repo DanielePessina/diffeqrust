@@ -47,15 +47,15 @@ pub(crate) const RADAU_D: [f64; 9] = [
 /// The error estimate compares with a formula of order 3 that also uses `f(t, y)`.
 pub(crate) const RADAU_E: [f64; 3] = [-10.048809399827416, 1.3821427331607489, -0.3333333333333333];
 
-/// Rounds of Newton's method in one step.
-const ROUNDS: usize = 7;
+/// The most iterations of Newton's method in a step, if `SolverOptions::max_newton_iterations` does not say another number.
+const MOST_ITERATIONS: usize = 7;
 
-/// `J` is kept while each round divides the error by ten, and the factors too unless the step can grow by
-/// more than `GAIN`. The book has 0.001 and 1.2; here factors cost far more than the extra rounds and steps.
+/// `J` is kept while each iteration divides the error by ten, and the factors too unless the step can grow by
+/// more than `GAIN`. The book has 0.001 and 1.2; here factors cost far more than the extra iterations and steps.
 const FAST: f64 = 0.1;
 const GAIN: f64 = 2.0;
 
-/// The part of the step size that the error estimate allows which is really taken.
+/// `SolverOptions::safety`, if it is not given: the part of the step size that the error estimate allows which is really taken.
 const SAFE: f64 = 0.9;
 
 /// The three stages of a step, one state after another.
@@ -70,9 +70,9 @@ pub(crate) struct RadauStages {
     /// One over the error allowed in each state.
     pub(crate) error_weights: Vec<f64>,
     pub(crate) evals: usize,
-    /// Of the last use of Newton's method: its rounds, by what each multiplied the error, and by what to
+    /// Of the last use of Newton's method: its iterations, by what each multiplied the error, and by what to
     /// multiply the step size if it failed.
-    pub(crate) rounds: usize,
+    pub(crate) iterations: usize,
     pub(crate) rate: f64,
     pub(crate) shrink: f64,
     /// The error that is left, as a part of the last correction.
@@ -157,7 +157,7 @@ impl RadauStages {
             im: z.clone(),
             error_weights: z,
             evals: 0,
-            rounds: 0,
+            iterations: 0,
             rate: 0.0,
             shrink: 1.0,
             rest: 1.0,
@@ -185,16 +185,16 @@ impl RadauStages {
     }
 
     /// Newton's method for the stages, from the guess in `z` and `w`, with factors that are ready. It stops when
-    /// the error left is about `small`, and gives up as soon as `ROUNDS` rounds will not be enough.
-    pub(crate) fn newton<P: OdeProblem>(&mut self, cache: &mut SolverCache, p: &mut P, t: f64, h: f64, y: &[f64], small: f64) -> bool {
+    /// the error left is about `small`, and gives up as soon as `most` of them will not be enough.
+    pub(crate) fn newton<P: OdeProblem>(&mut self, cache: &mut SolverCache, p: &mut P, t: f64, h: f64, y: &[f64], small: f64, most: usize) -> bool {
         let n = y.len();
         self.shrink = 0.5;
         self.rate = 0.0;
-        // For the first round, trust the last step a little less than it deserves.
+        // For the first iteration, trust the last step a little less than it deserves.
         self.rest = self.rest.max(f64::EPSILON).powf(0.8);
         let (mut previous, mut last_rate) = (0.0, 0.0);
-        for round in 1..=ROUNDS {
-            self.rounds = round;
+        for iteration in 1..=most {
+            self.iterations = iteration;
             // f at the three stages.
             for (i, (z, f)) in self.z.chunks_exact(n).zip(self.f.chunks_exact_mut(n)).enumerate() {
                 for_size!(n, sum_of::<>(y, z, &mut cache.y_new));
@@ -215,16 +215,16 @@ impl RadauStages {
                 return false;
             }
             // How fast do the corrections shrink? Give up if too slowly.
-            if round > 1 {
+            if iteration > 1 {
                 let now = size / previous;
-                self.rate = if round == 2 { now } else { (now * last_rate).sqrt() };
+                self.rate = if iteration == 2 { now } else { (now * last_rate).sqrt() };
                 last_rate = now;
                 if self.rate >= 0.99 {
                     return false;
                 }
                 self.rest = self.rate / (1.0 - self.rate);
-                // Would the rounds that are left be enough? If not, ask for a shorter step.
-                let left = ROUNDS - round;
+                // Would the iterations that are left be enough? If not, ask for a shorter step.
+                let left = most - iteration;
                 let end = self.rest * size * self.rate.powf(left as f64) / small;
                 if end >= 1.0 {
                     self.shrink = 0.8 * end.min(20.0).powf(-1.0 / (4 + left) as f64);
@@ -296,29 +296,14 @@ pub fn radau<P: OdeProblem>(
     cache: &mut SolverCache,
     save: &mut SavedStates,
 ) -> SolveReport {
-    radau_with(None, p, y, t0, t1, o, cache, save)
-}
-
-/// The tests set `newton` themselves, to see the error of the method alone: the part of the tolerance that Newton's method may leave.
-pub(crate) fn radau_with<P: OdeProblem>(
-    newton: Option<f64>,
-    p: &mut P,
-    y: &mut [f64],
-    t0: f64,
-    t1: f64,
-    o: SolverOptions<'_>,
-    cache: &mut SolverCache,
-    save: &mut SavedStates,
-) -> SolveReport {
     if o.atol == Atol::Auto {
-        radau_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, cache, save)
+        radau_steps::<P, AdaptiveAtol>(p, y, t0, t1, o, cache, save)
     } else {
-        radau_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, cache, save)
+        radau_steps::<P, FixedAtol>(p, y, t0, t1, o, cache, save)
     }
 }
 
 fn radau_steps<P: OdeProblem, A: StepAtol>(
-    newton: Option<f64>,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
@@ -333,6 +318,8 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
     if !valid(o, n, y, t0, t1) {
         return SolveReport::new(Status::BadInput, t0);
     }
+    let most = o.max_newton_iterations.unwrap_or(MOST_ITERATIONS);
+    let safety = o.safety.unwrap_or(SAFE);
     let mut r = SolveReport::new(Status::Success, t0);
     // Room for the state, and for the stages of the last good step.
     cache.fit(all, 3 * n);
@@ -368,9 +355,9 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
     let mut step_atol = A::new(&y[..n], take(&mut save.adaptive_atol));
     let asked = o;
     scale_atol(step_atol.options(o), by, &mut inner_atol);
-    // The error at which Newton's method may stop.
-    let small = match newton {
-        Some(part) => part * o.rtol / rtol,
+    // The error at which Newton's method may stop, in units of the changed tolerance.
+    let small = match o.newton_tol {
+        Some(part) => part / by,
         None if o.rtol > 0.0 => (10.0 * f64::EPSILON / rtol).max(rtol.sqrt().min(0.03)),
         None => 0.03,
     };
@@ -486,7 +473,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
         let mut converged = false;
         if good {
             s.guess(&cache.zero[..n], &cache.k[..if last_step.h > 0.0 { 3 * n } else { 0 }], h / last_step.h);
-            converged = s.newton(cache, p, t, signed, &y[..n], small);
+            converged = s.newton(cache, p, t, signed, &y[..n], small, most);
             if !converged && !fresh {
                 // The Jacobian may be too old: try the same step with a new one.
                 have_j = false;
@@ -534,8 +521,8 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
                 h_of = 0.0;
             }
         }
-        // Many rounds are a sign that a larger step would fail.
-        let safe = SAFE * (2 * ROUNDS + 1) as f64 / (2 * ROUNDS + s.rounds) as f64;
+        // Many iterations are a sign that a larger step would fail.
+        let safe = safety * (2 * most + 1) as f64 / (2 * most + s.iterations) as f64;
         // Newton's method failed or the error is too large: try again with a shorter step.
         if !(err <= 1.0) {
             r.rejected += 1;
@@ -578,7 +565,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
             scale_atol(step_atol.options(asked), by, &mut inner_atol);
         }
         // Choose the next step size from the error, and from how it changed since the last step.
-        let mut grow = (safe * err.powf(-0.25)).min(SAFE * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
+        let mut grow = (safe * err.powf(-0.25)).min(safety * last_step.trend(h, err, 4.0)).clamp(0.2, 8.0);
         if rejected {
             grow = grow.min(1.0);
         }
