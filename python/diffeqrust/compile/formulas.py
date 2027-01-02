@@ -74,10 +74,12 @@ def gradient(f, by):
     For a power `b^e`, SymEngine's own rule for d/de has `b^e log(b)`, which is NaN at `b = 0`. The limit for `e > 0` is 0.
     So powers with symbols in base and exponent are replaced by new symbols, and the chain rule puts them back.
     """
-    powers = {}
-    outer = _pull(f, powers, {})
+    powers, parts_of_f = {}, {}
+    outer = _pull(f, powers, parts_of_f)
+    done = {} if any(isinstance(part, se.Piecewise) for part in parts_of_f) else None
+    clean = lambda slope: slope if done is None else _without_empty_choices(slope, done)
     if not powers:
-        return [_without_empty_choices(f.diff(s)) for s in by]
+        return [clean(f.diff(s)) for s in by]
     parts = [(outer.diff(symbol), base, exponent) for symbol, base, exponent in powers.values()]
     back = {symbol: base ** exponent for symbol, base, exponent in powers.values()}
     total = [outer.diff(s).subs(back) for s in by]
@@ -88,14 +90,21 @@ def gradient(f, by):
                 total[i] += slope * exponent * base ** (exponent - 1) * db
             if de != 0:
                 total[i] += slope * se.Piecewise((base ** exponent * se.log(base), base > 0), (0, True)) * de
-    return [_without_empty_choices(slope) for slope in total]
+    return [clean(slope) for slope in total]
 
 
-def _without_empty_choices(slope):
-    """The derivative of `max(x, 0)` by another symbol is `0 if x > 0 else 0` in SymEngine. Here it is 0, and with it all that it multiplies."""
-    while empty := {p: se.Integer(0) for p in slope.atoms(se.Piecewise) if all(value == 0 for value in p.args[::2])}:
-        slope = slope.xreplace(empty)
-    return slope
+def _without_empty_choices(f, done):
+    """The derivative of `max(x, 0)` by another symbol is `0 if x > 0 else 0` in SymEngine. Here it is 0, and with it all that it multiplies. `done` has what
+    was looked at already: derivatives share most of their parts, and SymEngine's `atoms` would go through each of them wherever it occurs."""
+    if not f.args or f.is_Relational:
+        return f
+    if f not in done:
+        args = [_without_empty_choices(a, done) for a in f.args]
+        if isinstance(f, se.Piecewise):
+            done[f] = se.Piecewise(*zip(args[::2], args[1::2])) if any(value != 0 for value in args[::2]) else se.Integer(0)
+        else:
+            done[f] = f.func(*args) if args != list(f.args) else f
+    return done[f]
 
 
 def _pull(f, powers, done):

@@ -9,7 +9,7 @@ import symengine as se
 from scipy import sparse
 
 from diffeqrust import BDF, Event, Model, Rodas5P, add, balance, cache, integral, safe_where, sparse_dot
-from diffeqrust.compile import ways, written
+from diffeqrust.compile import formulas, ways, written
 from diffeqrust.compile import notes as N
 from diffeqrust.compile.arrays import Recorder
 from diffeqrust.compile.formulas import gradient
@@ -61,6 +61,22 @@ def same(rhs, start, parameters=None, points=2, tolerance=1e-12, t=0.7, **more):
             np.testing.assert_allclose(mine, right, rtol=tolerance, atol=tolerance * np.abs(right).max(initial=0), err_msg=part)
     assert loops.f.by_y.pattern[1].size == usual.f.by_y.pattern[1].size
     return loops
+
+
+def test_choices_in_shared_formulas_are_looked_at_once(monkeypatch):
+    """Each formula has the one before twice. Written out, the last would have 2^40 parts."""
+    looked, usual = [], formulas._without_empty_choices
+    monkeypatch.setattr(formulas, "_without_empty_choices", lambda f, done: (looked.append(f), usual(f, done))[1])
+    a, x = se.symbols("a x")
+    work = []
+    for depth in (20, 40):
+        f = x
+        for _ in range(depth):
+            f = se.sin(f) + a * se.Piecewise((f, 0 < f), (0, True))
+        looked.clear()
+        gradient(f, [a, x])
+        work.append(len(looked))
+    assert 0 < work[1] < 3 * work[0] < 6000
 
 
 def test_pairs_with_weights(small, monkeypatch):

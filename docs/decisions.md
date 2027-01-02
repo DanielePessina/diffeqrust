@@ -39,6 +39,7 @@ Measured on 500 sizes of particles that stick together, where each pair is share
 | Decision | | Why |
 |---|---|---|
 | A choice between zeros is 0 in `gradient`, `compile/formulas.py` | | SymEngine's derivative of `max(x, 0)` by another symbol is `0 if x > 0 else 0`. If growth has a limiter, all that this multiplied stayed in the loops over the pairs, and one `J` took 2.7 ms. Now it takes 0.4 |
+| Such choices are found in a walk of our own, which looks at each different part once | | SymEngine's `atoms` goes through a part again wherever it occurs. A limiter model with 32 states and a formula for each value took 19 s to prepare, and now 1.5 |
 | The weights of a loop that follows no rule are kept in the order in which it reads them | | each is read once, so nobody needs a table of their places. `J` takes 0.39 ms in place of 0.44, for 4 more bytes for each weight |
 | Long sums are four that take turns, `AT_ONCE` | | with LLVM's two, each addition waited for the one before. With the row above, one `f` takes 89 us in place of 147. Eight were not faster |
 | Only stored values that are added to begin at zero | | nobody read the zeros under all others |
