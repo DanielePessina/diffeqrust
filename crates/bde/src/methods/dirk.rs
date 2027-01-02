@@ -8,6 +8,8 @@
 
 use crate::derivatives::dirk_sens::{StageSensitivities, dirk_table};
 use crate::derivatives::tape::MethodCoefficients;
+use crate::linear::gmres::JacobianFreeProduct;
+use crate::linear::selector::{LINEAR, LinearSolver, LinearSolverSelector};
 use crate::methods::bdf::{SLOW, allow, rms};
 use crate::methods::dirk_tableaus::Dirk;
 use crate::methods::rosenbrock::SolverCache;
@@ -47,9 +49,10 @@ const SAFE: f64 = 0.7;
 const WORTH_FACTORS: f64 = 1.2;
 
 /// Solves the stages of one step from `t`, starting with the slope in the first part of `k`. Leaves the new
-/// state in `cache.y_new`, and adds the calls of `f` to `evals`. False if Newton's method does not converge.
-/// `relax` makes up for factors that belong to another step size, and `rate` is how much one iteration of
-/// Newton's method leaves of the error; it is kept from stage to stage.
+/// state in `cache.y_new`, and adds the calls of `f` to `evals`. False if Newton's method does not converge, or with `gmres` if that gives up.
+/// `gmres` solves the linear systems if it is given, and otherwise the factors do; only the code for any size, `N = 0`, can do that. `relax` makes up
+/// for factors that belong to another step size, and `rate` is how much one iteration of Newton's method leaves of the error; it is kept from stage
+/// to stage.
 fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     cache: &mut SolverCache,
     p: &mut P,
@@ -57,6 +60,7 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
     h: f64,
     y: &[f64],
     error_weights: &[f64],
+    mut gmres: Option<&mut LinearSolverSelector>,
     relax: f64,
     newton: f64,
     most: usize,
@@ -106,7 +110,16 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
                 }
             }
             // Solve for a correction, and measure it.
-            cache.linear.solve(b);
+            if N == 0
+                && let Some(selector) = &mut gmres
+            {
+                let near = JacobianFreeProduct { p, t: t + M::at(i) * h, y: &cache.y_new[..n], f, evals: &mut *evals };
+                if !selector.solve(&mut cache.gmres, near, hg, b, per, LINEAR * newton) {
+                    return false;
+                }
+            } else {
+                cache.linear.solve(b);
+            }
             let size = relax * rms(b, per);
             if !size.is_finite() {
                 return false;
@@ -306,7 +319,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     // Direction of time, largest step, and the counters before this solve.
     let dir = track.dir;
     let h_max = o.longest(t1 - t0);
-    let before = (cache.linear.evals, cache.linear.jacobians, cache.linear.factorisations);
+    let before = (cache.linear.evals, cache.linear.jacobians, cache.linear.factorisations, cache.gmres.products);
     // Whether states between steps are needed that `bind_slope` has to help with.
     let bind = has_bare && (!save.times.is_empty() || p.n_events() > 0);
     // `bind_slope` has no exact derivative. So for derivatives, a state between steps is moved onto the constraints.
@@ -330,6 +343,9 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     let mut h_of = 0.0;
     let mut age = 0;
     let mut have_j = false;
+    // Whose turn it is to solve the linear systems, and whether what we have is for GMRES: a Jacobian that is ready for its products, and no factors.
+    let mut selector = LinearSolverSelector::new(p, cache, o, LinearSolver::Lu, wanted);
+    let mut iterative = false;
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;
     let mut new_j = true;
@@ -429,12 +445,18 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         let mut singular = false;
         // The derivatives have just made a Jacobian for this state.
         let keep = if sens.n_params > 0 { 2 } else { cache.linear.keep(o) };
+        // This can change who solves the linear systems.
+        let hg = signed * M::gamma();
+        selector.attempt(hg);
         // Solve the stages; if that fails, once more with a newer matrix.
         loop {
             // Factor M / (h gamma) - J, if the old factors are too far off or too old.
-            if !have || (signed / h_of - 1.0).abs() > NEAR || age >= STEPS {
+            let oldest = if iterative && !cache.linear.differenced { selector.oldest } else { STEPS };
+            if !have || iterative != selector.gmres || (signed / h_of - 1.0).abs() > NEAR || age >= oldest {
                 // First a new Jacobian, if it is time for one.
-                if !have_j && (new_j || j_age >= keep) {
+                if selector.free() {
+                    new_j = true;
+                } else if !have_j && (new_j || j_age >= keep) {
                     // Only differences need `f` here.
                     if !cache.linear.differentiate_by_model(p, t, &y[..n]) {
                         p.rhs(t, &y[..n], &mut cache.f);
@@ -445,7 +467,11 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                     new_j = false;
                     j_age = 0;
                 }
-                have = cache.linear.factor(1.0 / (signed * M::gamma()));
+                iterative = selector.gmres;
+                if iterative && !selector.free() {
+                    cache.gmres.renew(&cache.linear);
+                }
+                have = iterative || cache.linear.factor(1.0 / hg);
                 // No usable factors: try a new Jacobian, or give up this step.
                 if !have {
                     if !have_j {
@@ -460,7 +486,10 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                 }
                 h_of = signed;
                 age = 0;
-                rate = 1.0;
+                // GMRES solves with the matrix of this step, so for it a new Jacobian makes nothing worse.
+                if !iterative {
+                    rate = 1.0;
+                }
                 sens.rate = 1.0;
             }
             // Derivatives need stages that are solved well. With another step size the old factors are less good, so measure it anew.
@@ -469,10 +498,19 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                 sens.rate = 1.0;
             }
             // All stages; `relax` makes up for factors of another step size.
-            let relax = 2.0 * signed / (h_of + signed);
-            converged = for_size!(n, solve_stages::<M, P>(cache, p, t, signed, y, &error_weights, relax, newton, most, &mut rate, &mut r.evals));
+            let relax = if iterative { 1.0 } else { 2.0 * signed / (h_of + signed) };
+            let (rate, evals) = (&mut rate, &mut r.evals);
+            converged = if iterative {
+                solve_stages::<M, P, 0>(cache, p, t, signed, y, &error_weights, Some(&mut selector), relax, newton, most, rate, evals)
+            } else {
+                for_size!(n, solve_stages::<M, P>(cache, p, t, signed, y, &error_weights, None, relax, newton, most, rate, evals))
+            };
+            // GMRES gave up on a system: the same step with factors.
+            if !converged && iterative && !selector.gmres {
+                continue;
+            }
             // With the right `J` and the right step size, only a smaller step can help.
-            if converged || (have_j && h_of == signed) {
+            if converged || if iterative { have_j || selector.free() } else { have_j && h_of == signed } {
                 break;
             }
             have = false;
@@ -489,14 +527,31 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
 
         // The plain estimate is much too large for stiff states. `(M / (h gamma) - J)^-1 M / (h gamma)` leaves
         // slow states alone and damps stiff ones, and sees only the part that has a derivative.
-        let per_hg = 1.0 / (h_of * M::gamma());
+        let h_solved = if iterative { signed } else { h_of };
+        let per_hg = 1.0 / (h_solved * M::gamma());
         let mut c = [0.0; MOST_STAGES];
         for j in 0..s {
             c[j] = signed * per_hg * M::e(j);
         }
         sum_up(&mut cache.residual, &cache.zero[..n], &cache.k, &c[..s]);
         cache.linear.mass_times(&cache.residual, &mut cache.linear_rhs);
-        cache.linear.solve(&mut cache.linear_rhs);
+        if iterative {
+            // For differences, `f` at the new state.
+            if selector.differences {
+                p.rhs(t + signed, &cache.y_new[..n], &mut cache.f);
+                r.evals += 1;
+            }
+            let near = JacobianFreeProduct { p, t: t + signed, y: &cache.y_new[..n], f: &cache.f, evals: &mut r.evals };
+            if !selector.solve(&mut cache.gmres, near, hg, &mut cache.linear_rhs, &error_weights[..n], LINEAR) {
+                // It gave up: the same step with factors, or a shorter one if there are none.
+                r.rejected += 1;
+                h = if selector.gmres { 0.25 * step } else { step };
+                trouble = Status::StepTooSmall;
+                continue;
+            }
+        } else {
+            cache.linear.solve(&mut cache.linear_rhs);
+        }
         let mut err = scaled_norm(&cache.linear_rhs, &y[..n], &cache.y_new[..n], o);
         // Where the step ends. States inside it may need a better slope there.
         let t_new = if last { goal } else { clock.after(signed) };
@@ -516,8 +571,15 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
             table.slope_within(LOOK, &cache.zero[..n], &cache.k, &mut cache.residual);
             track.defect(p, &cache.linear, &now, signed, &cache.residual);
             r.evals += 1;
-            cache.linear.solve(&mut track.d);
-            err = larger(err, BETWEEN * (signed / (h_of * M::gamma())).abs() * scaled_norm(&track.d, &y[..n], &cache.y_new[..n], o));
+            let solved = if iterative {
+                let near = JacobianFreeProduct { p, t: t + signed, y: &cache.y_new[..n], f: &cache.f, evals: &mut r.evals };
+                selector.solve(&mut cache.gmres, near, hg, &mut track.d, &error_weights[..n], LINEAR)
+            } else {
+                cache.linear.solve(&mut track.d);
+                true
+            };
+            let between = BETWEEN * (signed / (h_solved * M::gamma())).abs() * scaled_norm(&track.d, &y[..n], &cache.y_new[..n], o);
+            err = larger(err, if solved { between } else { f64::INFINITY });
         }
         // Now the columns, whose error counts too.
         if err <= 1.0 && sens.n_params > 0 {
@@ -602,5 +664,6 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     r.evals += cache.linear.evals - before.0;
     r.jacobians = cache.linear.jacobians - before.1;
     r.factorisations = cache.linear.factorisations - before.2;
+    r.products = cache.gmres.products - before.3;
     r
 }

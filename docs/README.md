@@ -57,7 +57,7 @@ You do not need these pages to use the package. They say exactly what it does, a
 | [Events](events.md) | What counts as an event, and in which order things happen |
 | [Sensitivities](sensitivities.md) | Derivatives by parameters, forwards and backwards |
 | [Error control](error-control.md) | How the error reached compares with the tolerance |
-| [LU or GMRES](gmres.md) | The two ways in which BDF solves its linear systems, and what that gains |
+| [LU or GMRES](gmres.md) | The two ways in which BDF and the ESDIRK methods solve their linear systems, and what that gains |
 | [Keeping a Jacobian](jacobian-reuse.md) | When a Jacobian is kept for several steps |
 | [Loops](loops.md) | How a large model becomes loops in machine code |
 | [Sparse LU](sparse-lu.md) | The linear solver |

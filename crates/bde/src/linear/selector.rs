@@ -1,4 +1,4 @@
-//! Who solves the linear systems of BDF: GMRES, or the sparse LU.
+//! Who solves the linear systems of BDF and the ESDIRK methods: GMRES, or the sparse LU.
 //!
 //! LU pays for its factors, which then serve many steps. GMRES pays for each system, and more if it is stiffer. How stiff is only
 //! known on the way, so GMRES begins, and we keep two accounts: what it has cost, and what LU would have cost in the same steps. As soon as GMRES
@@ -32,12 +32,14 @@ pub(crate) const RENEW: usize = 10;
 /// Products are by differences if an `f` takes less than this part of a product by the Jacobian. Below 1, as the costs are only roughly known.
 const CHEAPER: f64 = 0.8;
 
-/// Who solves the linear systems of BDF. The other methods always use the LU, and so does BDF where it cannot do without: with a mass matrix, so for
-/// DAEs too, for derivatives, and if a state is left out of the error control.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+/// GMRES may leave this part of what Newton's method may leave, and of the allowed error in an error estimate. As in CVODE.
+pub(crate) const LINEAR: f64 = 0.05;
+
+/// Who solves the linear systems of BDF and the ESDIRK methods. The other methods always use the LU, and so do these where they cannot do without: with
+/// a mass matrix, so for DAEs too, for derivatives, and if a state is left out of the error control.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LinearSolver {
     /// The one that takes less work. It can change during a solve.
-    #[default]
     Auto,
     Lu,
     Gmres,
@@ -111,15 +113,21 @@ pub(crate) struct LinearSolverSelector {
 }
 
 impl LinearSolverSelector {
-    /// `wanted`: the solve is for derivatives too.
-    pub(crate) fn new<P: OdeProblem>(p: &P, cache: &mut SolverCache, o: SolverOptions<'_>, wanted: bool) -> LinearSolverSelector {
+    /// `usual`: the choice of the method if `o` has none. `wanted`: the solve is for derivatives too.
+    pub(crate) fn new<P: OdeProblem>(
+        p: &P,
+        cache: &mut SolverCache,
+        o: SolverOptions<'_>,
+        usual: LinearSolver,
+        wanted: bool,
+    ) -> LinearSolverSelector {
+        let choice = o.linear.unwrap_or(usual);
         let l = &mut cache.linear;
         // GMRES measures in units of the allowed error, so every state needs one.
-        let measured = (0..l.n).all(|i| o.floor(i).is_finite());
-        let can = l.mass_matrix.is_empty() && !wanted && measured && o.linear != LinearSolver::Lu;
+        let can = choice != LinearSolver::Lu && l.mass_matrix.is_empty() && !wanted && (0..l.n).all(|i| o.floor(i).is_finite());
         let (slope, difference) = (by_jacobian(l), p.rhs_cost().map_or(f64::INFINITY, by_differences));
         let differences = can && difference < CHEAPER * (slope + share(l));
-        let auto = can && o.linear == LinearSolver::Auto && l.n >= if l.jac_pattern.is_full() { FEW_FULL } else { FEW };
+        let auto = can && choice == LinearSolver::Auto && l.n >= if l.jac_pattern.is_full() { FEW_FULL } else { FEW };
         // A full one costs as much to make as many products, so it is kept as long as LU would keep it.
         let oldest = if l.jac_pattern.is_full() { AGE } else { RENEW };
         let costs = if auto {
@@ -128,7 +136,7 @@ impl LinearSolverSelector {
         } else {
             Costs::default()
         };
-        let gmres = auto || (can && o.linear == LinearSolver::Gmres);
+        let gmres = auto || (can && choice == LinearSolver::Gmres);
         if gmres {
             cache.gmres.fit(l.n);
         }
@@ -158,6 +166,8 @@ impl LinearSolverSelector {
     }
 
     /// `GmresCache::solve`, and what it cost. Afterwards it may be the turn of the LU. False: `b` is of no use.
+    // Once for each model, and not at every place that calls it: the loops around it stay small.
+    #[inline(never)]
     pub(crate) fn solve<P: OdeProblem>(
         &mut self,
         g: &mut GmresCache,

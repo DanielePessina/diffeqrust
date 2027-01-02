@@ -50,7 +50,7 @@ An option that a method does not have is an error in the line that has it.
 | `nonstiff` | `Auto` | `Tsit5` | the first method: `Tsit5` or `Dopri5`, also with options of its own, as in `Tsit5(safety_factor=0.8)` |
 | `stiff` | `Auto` | `BDF` | the second one: any implicit method, also with options of its own, as in `BDF(max_order=6)` |
 | `max_order` | `BDF` | 5 | the highest order, from 1 to 6 |
-| `linear_solver` | `BDF` | the solver decides | `"lu"` or `"gmres"`: [LU or GMRES](gmres.md) |
+| `linear_solver` | `BDF` and ESDIRK | `"auto"` in `BDF`, `"lu"` in ESDIRK | `"lu"`, `"gmres"`, or `"auto"`, which takes whichever is less work: [LU or GMRES](gmres.md). For a large model, try `"auto"` |
 | `keep_jacobian` | `BDF` and ESDIRK | the solver decides | for how many steps a Jacobian is kept: [Keeping a Jacobian](jacobian-reuse.md) |
 | `min_newton_iterations` | `BDF` | 1 | each step has at least so many iterations of Newton's method |
 | `max_newton_iterations` | `BDF`, `Radau5` and ESDIRK | 4 in `BDF`, 7 in `Radau5`, 6 in ESDIRK | after so many iterations without success, a step is tried again with a new Jacobian, or shorter. ESDIRK methods count them for each stage |
@@ -58,7 +58,7 @@ An option that a method does not have is an error in the line that has it.
 | `safety_factor` | all except `BDF` and `Auto` | 0.9, in ESDIRK 0.7 | the next step is this part of the longest one that the error estimate allows. Smaller: shorter steps, of which fewer are repeated |
 | `accelerate` | all except explicit | `True` | on a Mac, Apple's Accelerate factors large full blocks. With `False`, results are rounded in the same way on every computer |
 
-`BDF` makes no Jacobian where evaluating the equations is cheaper. Models with a `constraint` or a mass matrix, derivatives, and an infinite `atol` always use LU.
+With GMRES, no Jacobian is made where evaluating the equations is cheaper. Models with a `constraint` or a mass matrix, derivatives, and an infinite `atol` always use LU.
 
 ## Newton's method and the step size
 

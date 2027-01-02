@@ -157,7 +157,7 @@ def dense(solver):
     return _LIBRARY if getattr(solver, "accelerate", False) else _OWN
 
 
-_LINEAR = {"lu": 1, "gmres": 2}  # As the library calls them; with "auto", it decides.
+_LINEAR = {"lu": 1, "gmres": 2, "auto": 3}  # As the library calls them. 0, for methods without the option: what is usual for the method.
 
 
 def options(solver, tolerances, before):

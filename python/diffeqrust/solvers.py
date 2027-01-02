@@ -112,13 +112,20 @@ class _KeepsJacobian(_Iterates):
 
     keep_jacobian  For how many steps they may. 0 makes a new one for each. 50 is a good value for a Jacobian in plain
                    Python, which is slow. None: the solver decides.
+    linear_solver  How the linear equations of each step are solved. "lu": elimination, the default of all but `BDF`. "gmres": only products by the
+                   Jacobian, and no factors, which is often faster for 100 states and more, or 40 if all act on all. "auto", the default of
+                   `BDF`: whichever takes less work; that can change during a solve. Models with a `constraint` or a mass matrix, derivatives,
+                   and an infinite `atol` always use LU.
     """
     keep_jacobian: int | None = None
+    linear_solver: str = "lu"
 
     def __post_init__(self):
         super().__post_init__()
         if self.keep_jacobian is not None and self.keep_jacobian < 0:
             raise ValueError(f"{type(self).__name__}: keep_jacobian is a number of steps, or None")
+        if self.linear_solver not in ("auto", "lu", "gmres"):
+            raise ValueError(f"{type(self).__name__}: linear_solver is one of 'auto', 'lu', 'gmres', not {self.linear_solver!r}")
 
 
 # The papers are named next to the coefficients, in bde/.
@@ -127,10 +134,6 @@ class _KeepsJacobian(_Iterates):
 class BDF(_KeepsJacobian):
     """Backward differences of order 1 to 5, or to 6 with `max_order=6`: for stiff models of any size.
 
-    linear_solver  How the linear equations of each step are solved. "auto": elimination (LU) or GMRES, whichever takes less work; that can
-                   change during a solve. GMRES makes no factors, only products by the Jacobian, which is often faster for 100 states and
-                   more, or 40 if all act on all. "lu" and "gmres": always that one, but models with a `constraint` or a mass matrix, derivatives, and an infinite
-                   `atol` always use LU.
     max_order      The highest order that a step may have, from 1 to 6.
     min_newton_iterations  Each step has at least so many iterations of Newton's method. With 2, the speed of convergence is measured in each step,
                    which helps with constraints that are strongly curved.
@@ -142,8 +145,6 @@ class BDF(_KeepsJacobian):
 
     def __post_init__(self):
         super().__post_init__()
-        if self.linear_solver not in ("auto", "lu", "gmres"):
-            raise ValueError(f"BDF: linear_solver is one of 'auto', 'lu', 'gmres', not {self.linear_solver!r}")
         if not isinstance(self.max_order, int) or not 1 <= self.max_order <= 6:
             raise ValueError(f"BDF: max_order is a whole number from 1 to 6, not {self.max_order!r}")
         most = self.max_newton_iterations or 4  # As in `bdf.rs`.
