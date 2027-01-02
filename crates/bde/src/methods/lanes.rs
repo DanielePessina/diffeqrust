@@ -5,7 +5,7 @@
 //! be the smallest of the four, and the result of a system would depend on its neighbours. When a system is
 //! done, the next one takes its lane.
 //!
-//! BDF does not fit: its systems need new factors at different steps, and different numbers of Newton rounds.
+//! BDF does not fit: its systems need new factors at different steps, and different numbers of Newton iterations.
 
 use crate::batch::{BatchInput, BatchResult};
 use crate::derivatives::rosenbrock_sens::RosenbrockSensitivities;

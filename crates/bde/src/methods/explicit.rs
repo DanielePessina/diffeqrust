@@ -214,7 +214,7 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
     // One over the error allowed in each number of the columns.
     let mut error_weights = vec![0.0; all - n];
 
-    let mut control = StepSizeController::new(M::embedded_order());
+    let mut control = StepSizeController::new(M::embedded_order(), o);
     // Where the solve stands: time and step size.
     let mut t = t0;
     let mut clock = StepClock::new(t0);

@@ -58,4 +58,34 @@ print("change of single with k, at the start:", r.sensitivities.y.single.k[0])
 change of single with k, at the start: -2.2796489996607274
 ```
 
+## Strongly curved constraints
+
+In each step, `BDF` solves the equations with [Newton's method](all-methods.md#newtons-method-and-the-step-size), which treats them as straight lines. The more a balance is curved, the more error this can leave, and the solver then rejects steps. With a smaller `newton_tol`, less error is left. Here a machine stretches a spring that becomes much harder with its length:
+
+```python
+from diffeqrust import BDF
+
+def rhs(t, y, p):
+    return {
+        "force": np.cos(t) * (1 + 3 * p.hard * y.stretch**2),
+        "stretch": balance(y.force, y.stretch + p.hard * y.stretch**3),
+    }
+
+spring = Model(rhs, start={"force": 0.0, "stretch": 0.0}, parameters={"hard": 100.0})
+for newton_tol in (0.1, 0.01):
+    r = spring.solve([0, 20], solver=BDF(rtol=1e-8, newton_tol=newton_tol))
+    print(newton_tol, r.stats["accepted"] + r.stats["rejected"], "steps")
+```
+
+```text
+0.1 1918 steps
+0.01 1444 steps
+```
+
+`newton_tol=0.1` is the default. Each step costs more with 0.01, so compare `r.stats["evals"]` too: here it falls by 12 %. If the constraint is less curved, it can rise instead.
+
+`BDF(min_newton_iterations=2)` is for the same kind of model. By default, `BDF` can stop after one iteration if an earlier step has shown that little error is left. With 2, it measures that in every step. In this example that saves nothing, and in most models it costs evaluations. Try it if `r.stats["rejected"]` stays above one in twenty.
+
+## If the solve fails
+
 If the solve ends with "no state in which every balance holds", the guess is too far from a solution, or there is none: [When a solve fails](failed-solves.md).

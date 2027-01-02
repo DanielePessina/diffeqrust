@@ -55,6 +55,12 @@ At 1e-9, foodweb counts three methods and nerve two: the others took too long. E
 - **`TRBDF2` gains nothing**, and has nearly twice the error at the same tolerance.
 - **`KenCarp5` at 1e-9** needs more work on two models, 1.4 times on nerve and 1.2 times on foodweb.
 
+## What Newton's method may leave
+
+An implicit method solves its equations in iterations, and stops when what is left is a small part of the allowed error, `newton_tol`. In the ESDIRK methods that part is 0.1 for each stage, and 0.01 in `Kvaerno3` (`STAGE` in `crates/bde/src/methods/dirk.rs`). The estimate of `Kvaerno3` is much larger than the error of its steps, so with 0.1 nearly all of its error came from there. [decisions.md](decisions.md) has the measurements.
+
+Radau5 works with another tolerance inside, `0.1 rtol^(2/3)`, and stops at the square root of that, or at 0.03 if that is less, as in the code of Hairer and Wanner. In units of the tolerance that was asked for, this is about 0.03 at every `rtol`.
+
 ## When a step is too short
 
 Steps are counted from where the solve last started, as at a dose or another event (`StepClock` in `crates/bde/src/stepping/size.rs`). So a solve takes the same steps wherever it starts: near `t = 14,400` two numbers are 2e-12 apart, and a fast model can begin with steps of 1e-15 there. The time of such a step is rounded, but its length and its state are not.
@@ -79,7 +85,7 @@ The error estimate of Rodas5 is exactly zero for a term that depends only on the
 
 - A mass matrix can be singular without an empty row. We find out by solving with it.
 - At the start, and after each event and dose, the state is moved onto the constraints (`crates/bde/src/stepping/start.rs`). What has a derivative keeps its value. If that fails, the status is `Inconsistent`.
-- In BDF, an error that Newton's method leaves in a constraint does not fade with shorter steps, and spoils the error estimate of the next step. So a step has a single round only if the speed of convergence is known from an earlier step with the same factors, when they were at least half as old, and if 0.03 of what is usual is left.
+- In BDF, an error that Newton's method leaves in a constraint does not fade with shorter steps, and spoils the error estimate of the next step. So a step has a single iteration only if the speed of convergence is known from an earlier step with the same factors, when they were at least half as old, and if 0.03 of what is usual is left.
 
 - In ESDIRK that speed is measured in every stage, for the same reason. On the food web, at 40 saved times and tolerances from 1e-3 to 1e-7, its errors were up to 43 times the tolerance, and now up to 15; in the middle 6.8 before and 2.1 now. It takes up to 16% more instructions at the same tolerance, and fewer evaluations at equal error (0.77 times).
 

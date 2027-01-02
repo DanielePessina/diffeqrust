@@ -2,6 +2,34 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: what changes the steps or the accuracy is an option
+
+Newton's method and the step size had fixed limits. The user decided that what has a real effect on a simulation is an option of the method, with the former number as its default.
+
+| Decision | | Why |
+|---|---|---|
+| `min_newton_iterations` for `BDF`, 1 by default. It holds for every model | | a single iteration, see "BDF in DAEs" below, saves evaluations in most DAEs, but not in all. With 2, each step measures its own speed of convergence, as DAEs did before |
+| `max_newton_iterations` and `newton_tol` for `BDF`, `Radau5` and the ESDIRK methods | | "iterations" is the word of SUNDIALS, SciPy, Hairer and Wanner, and most of the literature. We called them rounds. SciPy's code calls the same number `newton_tol` |
+| `first_step` for all methods. In Rust it stays `h0` | | the name in SciPy. It also holds after events and doses, where the solver starts afresh |
+| `safety` for all methods but `BDF` | | the usual word. `BDF` divides the step by 1.2, 1.3 or 1.4 for the same, a lower and a higher order, and takes 0.85 after an error, so no single number would be true |
+| The Rosenbrock methods have only `first_step` and `safety` of these, and so have the explicit ones | | they do not use Newton's method. An option that a method does not have is an error, as before |
+| `Auto` takes its methods as classes or as objects: `Auto(stiff=BDF(newton_tol=0.01))`. What all methods have belongs to `Auto`, and is an error in its methods | | else an option could not be given to only one of them, and the two could have different tolerances |
+| Not options: what only decides which way is cheaper, such as LU or GMRES, and guards such as the pause of order 6 | | they change the time and not the result |
+
+## 2 January 2027: how much Newton's method may leave, in `Kvaerno3`
+
+Trials on 16 models, 5 of them DAEs, at 1e-4 to 1e-9. Work is the instructions of the processor at equal error, with a limit of 0.01 of the tolerance over that with 0.1, as the geometric mean.
+
+| `TRBDF2` | `Kvaerno3` | `Kvaerno4` | `Kvaerno5` | `KenCarp4` | `KenCarp5` |
+|---:|---:|---:|---:|---:|---:|
+| 1.07 | 0.79 | 0.99 | 1.13 | 1.12 | 1.11 |
+
+| Decision | | Why |
+|---|---|---|
+| In `Kvaerno3`, `newton_tol` is 0.01 by default, and no longer 0.1 | | 21 % less work at equal error. At the same tolerance it is 6 % more work, and the error is 0.44 times as large. Of 14 models, a power grid and an amplifier need 14 and 6 % more at equal error |
+| | | the coefficients say why. The error estimate belongs to a formula of order 2, and steps are short at that order, so a step makes a far smaller error than it is estimated: with `y' = z y` at 1e-6, 0.002 of the tolerance. The rest in the stages goes into the state 4.5 times, so nearly all of the error was that rest |
+| The other methods keep 0.1 | | there the error of a step is a larger part of the tolerance, at 1e-6 from 0.07 in `Kvaerno5` to 1.6 in `KenCarp5`. `Kvaerno4`, with 0.005, would gain as much as it pays. A stricter limit only makes the error smaller, for more work |
+
 ## 2 January 2027: each row of a linear solve is checked, for Rosenbrock methods
 
 On an air chemistry model with 66 substances, `Rodas5P` at 1e-9 had an error of 1e-7, whatever the steps were. One of its states is constant, and large rates read it: a switch for the sun, as an infusion rate would be. Our LU swapped its equation for that of an abundant substance, whose numbers are larger. Rounding in numbers of 1e12 then moved the switch a little in each step. Now the error is 8e-11.

@@ -35,8 +35,11 @@ pub(crate) const KAPPA: [f64; ROW] = [0.0, -0.1850, -0.1111111111111111, -0.0823
 /// `1 + 1/2 + .. + 1/k`.
 pub(crate) const HARMONIC: [f64; ROW] = [0.0, 1.0, 1.5, 1.8333333333333333, 2.0833333333333335, 2.283333333333333, 2.45];
 
-/// Newton's method may leave this part of the allowed error.
+/// Newton's method may leave this part of the allowed error, if `SolverOptions::newton_tol` does not say another.
 pub(crate) const NEWTON: f64 = 0.1;
+
+/// The most iterations of Newton's method in a step, if `SolverOptions::max_newton_iterations` does not say another number.
+const MOST_ITERATIONS: usize = 4;
 
 /// GMRES may leave this part of what Newton's method may leave. As in CVODE.
 pub(crate) const LINEAR: f64 = 0.05;
@@ -46,13 +49,13 @@ pub(crate) const DRIFT: f64 = 0.3;
 
 pub(crate) const AGE: usize = 30;
 
-/// If a round of Newton's method leaves more than this of the error, the Jacobian is too old: G. Söderlind,
+/// If an iteration of Newton's method leaves more than this of the error, the Jacobian is too old: G. Söderlind,
 /// The Automatic Control of Numerical Integration, CWI Quarterly 11 (1998), 55.
 pub(crate) const SLOW: f64 = 0.2;
 
-/// In a DAE, a step with one round may leave only this part of what Newton's method may leave. What it leaves is known only from an earlier
+/// In a DAE, a step with one iteration may leave only this part of what Newton's method may leave. What it leaves is known only from an earlier
 /// step, and the error estimate takes differences of states: of order 6 they make unrelated errors `sqrt(924)`, about 30, times as large.
-const ONE_ROUND: f64 = 0.03;
+const ONE_ITERATION: f64 = 0.03;
 
 /// The step size changes only for a gain of this much.
 pub(crate) const WORTH: f64 = 1.5;
@@ -325,29 +328,14 @@ pub fn bdf<P: OdeProblem>(
     cache: &mut SolverCache,
     save: &mut SavedStates,
 ) -> SolveReport {
-    bdf_with(NEWTON, p, y, t0, t1, o, cache, save)
-}
-
-/// Newton's method ends when the error that it leaves is below `newton` times the tolerance.
-pub(crate) fn bdf_with<P: OdeProblem>(
-    newton: f64,
-    p: &mut P,
-    y: &mut [f64],
-    t0: f64,
-    t1: f64,
-    o: SolverOptions<'_>,
-    cache: &mut SolverCache,
-    save: &mut SavedStates,
-) -> SolveReport {
     if o.atol == Atol::Auto {
-        bdf_steps::<P, AdaptiveAtol>(newton, p, y, t0, t1, o, cache, save)
+        bdf_steps::<P, AdaptiveAtol>(p, y, t0, t1, o, cache, save)
     } else {
-        bdf_steps::<P, FixedAtol>(newton, p, y, t0, t1, o, cache, save)
+        bdf_steps::<P, FixedAtol>(p, y, t0, t1, o, cache, save)
     }
 }
 
 fn bdf_steps<P: OdeProblem, A: StepAtol>(
-    newton: f64,
     p: &mut P,
     y: &mut [f64],
     t0: f64,
@@ -359,9 +347,11 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
     let n = cache.linear.n;
     let all = y.len();
     // Refuse bad input.
-    if !valid(o, n, y, t0, t1) || !(1..=MOST).contains(&o.max_order) {
+    let (least, most) = (o.min_newton_iterations, o.max_newton_iterations.unwrap_or(MOST_ITERATIONS));
+    if !valid(o, n, y, t0, t1) || !(1..=MOST).contains(&o.max_order) || !(1..=most).contains(&least) {
         return SolveReport::new(Status::BadInput, t0);
     }
+    let newton = o.newton_tol.unwrap_or(NEWTON);
     let mut r = SolveReport::new(Status::Success, t0);
     // Derivatives: forward in columns, if `y` has them, or back over a tape. And what watches events and saved times.
     let tape = save.tape.on;
@@ -410,7 +400,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;
     let mut new_j = true;
-    // How much of the error a round of Newton's method leaves.
+    // How much of the error an iteration of Newton's method leaves.
     let mut rate = 1.0f64;
     // In a DAE: the `c` and the age of the factors when that was measured.
     let (mut c_measured, mut age_measured) = (0.0, 0);
@@ -596,7 +586,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
             corr[..n].fill(0.0);
             copy(&mut cache.y_new[..n], &guess[..n]);
             let mut previous = 0.0;
-            for round in 0..4 {
+            for iteration in 0..most {
                 // f at the present guess, unless it is known already.
                 if !take(&mut known) {
                     p.rhs(t_new, &cache.y_new[..n], &mut cache.f);
@@ -625,9 +615,9 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                 // Apply the correction.
                 for_size!(n, apply::<>(&cache.linear_rhs, &guess, &mut corr, &mut cache.y_new));
                 // How fast do the corrections shrink? Stop if they grow.
-                if round > 0 {
+                if iteration > 0 {
                     (c_measured, age_measured) = (c, age);
-                    rate = if cache.linear.is_dae && round == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
+                    rate = if cache.linear.is_dae && iteration == 1 { size / previous } else { (0.3 * rate).max(size / previous) };
                     if size > SLOW * previous && j_age > 0 {
                         new_j = true;
                     }
@@ -636,15 +626,15 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                     }
                 }
                 // Done if the error that is left is small enough.
-                let first = cache.linear.is_dae && round == 0;
+                let first = cache.linear.is_dae && iteration == 0;
                 // The first test has a rate from before, and 1 says that there is none.
                 let left = if first { rate.min(0.99) } else { rate };
                 let rest = if cache.linear.is_dae && left < 1.0 { left / (1.0 - left) } else { left.min(1.0) };
-                let enough = if first { ONE_ROUND * newton } else { newton };
-                if size * rest * error_part(k) <= enough {
+                let enough = if first { ONE_ITERATION * newton } else { newton };
+                if iteration + 1 >= least && size * rest * error_part(k) <= enough {
                     converged = true;
-                    // After one round, its correction is the whole one.
-                    moved = if round == 0 { size } else { rms(&corr[..n], &error_weights[..n]) };
+                    // After one iteration, its correction is the whole one.
+                    moved = if iteration == 0 { size } else { rms(&corr[..n], &error_weights[..n]) };
                     break;
                 }
                 previous = size;

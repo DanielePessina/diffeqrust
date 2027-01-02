@@ -288,7 +288,7 @@ impl RosenbrockState {
             t: t0,
             clock: StepClock::new(t0),
             h: 0.0,
-            control: StepSizeController::new(M::embedded_order()),
+            control: StepSizeController::new(M::embedded_order(), o),
             have_f: false,
             have_j: false,
             f0: vec![0.0; n],

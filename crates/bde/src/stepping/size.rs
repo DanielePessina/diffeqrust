@@ -47,19 +47,23 @@ impl StepClock {
 /// The shortest step at a start.
 const LEAST: f64 = 1e-40;
 
-/// The PI control of the step size: the factor is `0.9 err^-alpha err_prev^beta`. E. Hairer and G. Wanner, Solving Ordinary Differential
+/// The PI control of the step size: the factor is `safety err^-alpha err_prev^beta`. E. Hairer and G. Wanner, Solving Ordinary Differential
 /// Equations II, section IV.2.
 #[derive(Clone)]
 pub(crate) struct StepSizeController {
     /// The error goes with this power of the step size.
     q: f64,
+    safety: f64,
     err_prev: f64,
     rejected: bool,
 }
 
+/// `SolverOptions::safety`, if it is not given.
+const SAFE: f64 = 0.9;
+
 impl StepSizeController {
-    pub(crate) fn new(embedded_order: usize) -> StepSizeController {
-        StepSizeController { q: (embedded_order + 1) as f64, err_prev: 1e-4, rejected: false }
+    pub(crate) fn new(embedded_order: usize, o: SolverOptions<'_>) -> StepSizeController {
+        StepSizeController { q: (embedded_order + 1) as f64, safety: o.safety.unwrap_or(SAFE), err_prev: 1e-4, rejected: false }
     }
 
     /// For a solve that starts afresh.
@@ -73,7 +77,7 @@ impl StepSizeController {
         let beta = 0.4 / self.q;
         let alpha = 1.0 / self.q - 0.75 * beta;
         let err = err.max(1e-10);
-        let grow = (0.9 * err.powf(-alpha) * self.err_prev.powf(beta)).clamp(0.2, most);
+        let grow = (self.safety * err.powf(-alpha) * self.err_prev.powf(beta)).clamp(0.2, most);
         self.err_prev = err.max(1e-4);
         if std::mem::take(&mut self.rejected) { grow.min(1.0) } else { grow }
     }
@@ -82,7 +86,7 @@ impl StepSizeController {
     #[inline]
     pub(crate) fn shrink(&mut self, err: f64) -> f64 {
         self.rejected = true;
-        if err.is_finite() { (0.9 * err.powf(-1.0 / self.q)).max(0.2) } else { 0.1 }
+        if err.is_finite() { (self.safety * err.powf(-1.0 / self.q)).max(0.2) } else { 0.1 }
     }
 }
 

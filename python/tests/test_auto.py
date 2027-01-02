@@ -70,7 +70,7 @@ def test_a_model_from_a_function():
     assert Model.from_function(lambda t, y: -y, [1.0]).solve(T, solver=Auto()).stats["stiff_from"] is None
 
 
-@pytest.mark.parametrize("wrong", [{"nonstiff": BDF}, {"nonstiff": Tsit5()}, {"stiff": Tsit5}, {"stiff": "bdf"}, {"rtol": -1.0}])
+@pytest.mark.parametrize("wrong", [{"nonstiff": BDF}, {"nonstiff": Tsit5(rtol=1e-3)}, {"stiff": Tsit5}, {"stiff": "bdf"}, {"rtol": -1.0}])
 def test_wrong_choices(wrong):
     with pytest.raises(ValueError, match="Auto: "):
         Auto(**wrong)

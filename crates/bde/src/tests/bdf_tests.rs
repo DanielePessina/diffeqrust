@@ -134,7 +134,7 @@ impl OdeProblem for Bent {
 }
 
 #[test]
-fn a_dae_has_one_round_in_a_step_only_where_that_is_safe() {
+fn a_dae_has_one_iteration_in_a_step_only_where_that_is_safe() {
     // Almost straight, and so bent that the Jacobian is soon wrong.
     let [straight, bent] = [0.001, 1.0].map(|bend| {
         let (mut steps, mut rejected, mut evals) = (0, 0, 0);
@@ -150,8 +150,32 @@ fn a_dae_has_one_round_in_a_step_only_where_that_is_safe() {
         }
         (rejected as f64 / steps as f64, evals as f64 / steps as f64)
     });
-    // With two rounds in each step there are 1.97 evaluations.
+    // With two iterations in each step there are 1.97 evaluations.
     assert!(straight.1 < 1.8, "{} evaluations for a step", straight.1);
     // Many steps with too large an error are the sign that Newton's method left one in the constraint.
     assert!(bent.0 < 0.08, "{} of the steps rejected", bent.0);
+}
+
+#[test]
+fn a_step_can_be_asked_for_two_iterations() {
+    let solve = |min_newton_iterations, max_newton_iterations| {
+        let (mut p, mut y) = (Bent { bend: 0.001 }, [0.0, 0.0]);
+        let mut cache = SolverCache::new(&p);
+        let o = SolverOptions { min_newton_iterations, max_newton_iterations, ..tolerance(1e-8) };
+        bdf(&mut p, &mut y, 0.0, 20.0, o, &mut cache, &mut SavedStates::none())
+    };
+    let (one, two) = (solve(1, None), solve(2, None));
+    let steps = two.accepted + two.rejected;
+    assert!(two.evals >= 2 * steps, "{} evaluations in {steps} steps", two.evals);
+    assert!(one.evals < 2 * (one.accepted + one.rejected));
+    // Also in a model without constraints.
+    let mut fan = Fan { angle: 0.0 };
+    let mut y = vec![1.0; fan.n_states()];
+    let mut cache = SolverCache::new(&fan);
+    let o = SolverOptions { min_newton_iterations: 2, ..tolerance(1e-6) };
+    let r = bdf(&mut fan, &mut y, 0.0, 20.0, o, &mut cache, &mut SavedStates::none());
+    assert!(r.status == Status::Success && r.evals >= 2 * (r.accepted + r.rejected));
+    for (least, most) in [(0, None), (5, None), (3, Some(2))] {
+        assert_eq!(solve(least, most).status, Status::BadInput);
+    }
 }
