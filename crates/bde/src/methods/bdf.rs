@@ -18,6 +18,7 @@ use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
 use lu::F64x4;
+use std::array::from_fn;
 use std::mem::take;
 
 /// The highest order. From 7 on the formulas are not stable.
@@ -121,27 +122,33 @@ pub(crate) fn relaxation(c: f64, c_of: f64) -> f64 {
     2.0 * (c / c_of) / (1.0 + c / c_of)
 }
 
-/// What turns the differences of order `k` for one step size into those for `by` times that size.
-pub(crate) fn rescaling(k: usize, by: f64) -> [f64; ROW * ROW] {
-    // The product of two such tables: one for the change, one for no change.
-    let mut a = [0.0; ROW * ROW];
-    let mut u = [0.0; ROW * ROW];
-    // The first row is all ones.
-    a[..=k].fill(1.0);
-    u[..=k].fill(1.0);
-    // Fill the other rows: `a` for the new step size, `u` for the same one.
+/// The table of `rescaling` for the step size that the differences have: `(-1)^i` times `j` over `i` in row `i` and column `j`.
+const UNSCALED: [[f64; ROW]; ROW] = {
+    let mut u = [[0.0; ROW]; ROW];
+    let mut j = 1;
+    while j < ROW {
+        u[0][j] = 1.0;
+        let mut i = 1;
+        while i <= j {
+            u[i][j] = u[i - 1][j] * (i as f64 - 1.0 - j as f64) / i as f64;
+            i += 1;
+        }
+        j += 1;
+    }
+    u
+};
+
+/// What turns the differences of order `k` for one step size into those for `by` times that size, in the rows and columns `1..=k`. The
+/// state itself, difference 0, stays.
+pub(crate) fn rescaling(k: usize, by: f64) -> [[f64; ROW]; ROW] {
+    // The product of two tables: one for the new step size, whose present row is `a`, and `UNSCALED`, which is zero below its diagonal.
+    let mut r = [[0.0; ROW]; ROW];
+    let mut a = [1.0; ROW];
     for i in 1..=k {
         for j in 1..=k {
-            a[i * ROW + j] = a[(i - 1) * ROW + j] * ((i - 1) as f64 - by * j as f64) / i as f64;
-            u[i * ROW + j] = u[(i - 1) * ROW + j] * ((i - 1) as f64 - j as f64) / i as f64;
-        }
-    }
-    // Multiply the two.
-    let mut r = [0.0; ROW * ROW];
-    for i in 0..=k {
-        for j in 0..=k {
-            for m in 0..=k {
-                r[i * ROW + j] += a[i * ROW + m] * u[m * ROW + j];
+            a[j] = a[j] * ((i - 1) as f64 - by * j as f64) / i as f64;
+            for m in 1..=j {
+                r[i][j] += a[m] * UNSCALED[m][j];
             }
         }
     }
@@ -150,21 +157,33 @@ pub(crate) fn rescaling(k: usize, by: f64) -> [f64; ROW * ROW] {
 
 /// Changes the differences in `d` to a step size that is `by` times the old one.
 pub(crate) fn rescale(d: &mut [f64], n: usize, k: usize, by: f64) {
-    // One table for all states.
-    let r = rescaling(k, by);
-    // Apply it to the differences of each state.
-    for x in 0..n {
-        let mut new = [0.0; ROW];
-        for j in 1..=k {
-            let mut sum = 0.0;
-            for i in 1..=k {
-                sum = r[i * ROW + j].mul_add(d[i * n + x], sum);
+    // With an order that the compiler knows, all differences of some states stay in registers.
+    for_size!(k, rescale_of::<>(&mut d[n..], n, &rescaling(k, by)));
+}
+
+/// `d` begins at difference 1.
+fn rescale_of<const K: usize>(d: &mut [f64], n: usize, r: &[[f64; ROW]; ROW]) {
+    let whole = n - n % 4;
+    for x in (0..whole).step_by(4) {
+        rescale_some::<K, 4>(d, n, x, r);
+    }
+    for x in whole..n {
+        rescale_some::<K, 1>(d, n, x, r);
+    }
+}
+
+/// The same for the `W` states from `x` on.
+#[inline(always)]
+fn rescale_some<const K: usize, const W: usize>(d: &mut [f64], n: usize, x: usize, r: &[[f64; ROW]; ROW]) {
+    let old: [[f64; W]; K] = from_fn(|i| d[i * n + x..][..W].try_into().unwrap());
+    for j in 0..K {
+        let mut new = [0.0; W];
+        for i in 0..K {
+            for l in 0..W {
+                new[l] = r[i + 1][j + 1].mul_add(old[i][l], new[l]);
             }
-            new[j] = sum;
         }
-        for j in 1..=k {
-            d[j * n + x] = new[j];
-        }
+        d[j * n + x..][..W].copy_from_slice(&new);
     }
 }
 
