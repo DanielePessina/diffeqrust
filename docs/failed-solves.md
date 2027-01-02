@@ -67,7 +67,7 @@ print(np.round(tank.solve([0, 1, 2, 3]).y.level, 6) + 0.0)
 [1.   0.25 0.   0.  ]
 ```
 
-The same guard suits `np.log(y.level)` and powers such as `y.level**0.7`.
+For a root or a power, `np.sqrt(np.maximum(y.level, 0))` does the same. The guard also suits others, such as `np.log(y.level)`.
 
 ## The numbers are there, but look wrong
 

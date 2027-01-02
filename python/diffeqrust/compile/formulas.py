@@ -84,10 +84,12 @@ def gradient(f, by):
     back = {symbol: base ** exponent for symbol, base, exponent in powers.values()}
     total = [outer.diff(s).subs(back) for s in by]
     for slope, base, exponent in parts:
-        slope = slope.subs(back)
+        slope, by_base = slope.subs(back), base ** (exponent - 1)
+        if done is not None:  # The power may be chosen only where its base is not 0: see `_power` in symbols.py. Out of that choice, its slope would be infinite.
+            by_base = se.Piecewise((by_base, se.Or(base < 0, 0 < base)), (0, True))
         for i, (db, de) in enumerate(zip(gradient(base, by), gradient(exponent, by))):
             if db != 0:
-                total[i] += slope * exponent * base ** (exponent - 1) * db
+                total[i] += slope * exponent * by_base * db
             if de != 0:
                 total[i] += slope * se.Piecewise((base ** exponent * se.log(base), base > 0), (0, True)) * de
     return [clean(slope) for slope in total]
