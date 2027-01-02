@@ -1,4 +1,5 @@
 use super::*;
+use crate::choose::{Method, integrate};
 use crate::linear::selector::{LinearSolver, LinearSolverSelector};
 use crate::methods::bdf::{bdf, rms};
 use crate::methods::rosenbrock::SolverCache;
@@ -116,7 +117,7 @@ impl OdeProblem for Ring {
 }
 
 fn with(linear: LinearSolver) -> SolverOptions<'static> {
-    SolverOptions { rtol: 1e-9, atol: 1e-11.into(), linear, ..Default::default() }
+    SolverOptions { rtol: 1e-9, atol: 1e-11.into(), linear: Some(linear), ..Default::default() }
 }
 
 /// Solves from 0 to `t1` with BDF.
@@ -349,17 +350,17 @@ fn what_gmres_cannot_do_is_left_to_the_lu() {
 
 #[test]
 fn who_begins() {
+    use LinearSolver::*;
     let selector = |ring: Ring, full: bool, linear| {
         let mut cache = SolverCache::new(&ring);
         if full {
             cache.linear.jac_pattern = SparsityPattern::full(ring.n);
             cache.linear.jac = vec![1.0; ring.n * ring.n];
         }
-        let selector = LinearSolverSelector::new(&ring, &mut cache, with(linear), false);
+        let selector = LinearSolverSelector::new(&ring, &mut cache, with(linear), Auto, false);
         (selector.gmres, selector.free())
     };
     let of = |n, work| Ring { n, work, ..Ring::new(1.0) };
-    use LinearSolver::*;
     // Few states: LU. More: GMRES, by the Jacobian or by an `f` that is said to be cheap.
     assert_eq!(selector(of(20, Some(60.0)), false, Auto), (false, false));
     assert_eq!(selector(of(200, None), false, Auto), (true, false));
@@ -437,4 +438,56 @@ fn newton_fails_when_gmres_gets_another_turn() {
     let r = bdf(&mut p, &mut [0.0; 100], 0.0, 0.501, SolverOptions::default(), &mut cache, &mut SavedStates::none());
     assert_eq!(r.status, Status::Success);
     assert!(r.products > 0 && r.factorisations > 0);
+}
+
+/// Solves the ring from 0 to `t1` with a method.
+fn run_with(method: Method, p: &mut Ring, y: &mut [f64], t1: f64, linear: LinearSolver, saves: &mut SavedStates) -> SolveReport {
+    let mut cache = SolverCache::new(p);
+    let r = integrate(method, p, y, 0.0, t1, with(linear), &mut cache, saves);
+    assert_eq!(r.status, Status::Success, "{method:?}");
+    r
+}
+
+const DIRK: [Method; 6] = [Method::TrBdf2, Method::Kvaerno3, Method::Kvaerno4, Method::Kvaerno5, Method::KenCarp4, Method::KenCarp5];
+
+#[test]
+fn one_step_methods_need_no_factors() {
+    // With times to save and an event, and with products by the Jacobian and by differences.
+    let times: Vec<f64> = (1..=9).map(|i| f64::from(i) / 20.0).collect();
+    for method in DIRK {
+        for work in [None, Some(600.0)] {
+            let start = || Ring { level: Some(7.0), work, ..Ring::new(20.0) };
+            let found = [LinearSolver::Gmres, LinearSolver::Lu].map(|linear| {
+                let mut p = start();
+                let mut y = p.exact(0.0);
+                let mut saves = SavedStates::at(&times);
+                let r = run_with(method, &mut p, &mut y, 0.5, linear, &mut saves);
+                (saves.states, r)
+            });
+            let (gmres, lu) = (&found[0].1, &found[1].1);
+            assert!(gmres.factorisations == 0 && gmres.products > 0 && gmres.events > 0 && lu.products == 0, "{method:?}");
+            assert_eq!(gmres.jacobians == 0, work.is_some(), "{method:?}");
+            assert!(furthest(&found[0].0, &found[1].0) < 1e-6, "{method:?} {}", furthest(&found[0].0, &found[1].0));
+            // The steps follow the error, so who solves the systems hardly matters for them.
+            assert!(gmres.accepted.abs_diff(lu.accepted) <= 2 + lu.accepted / 20, "{method:?} {gmres:?} {lu:?}");
+        }
+    }
+}
+
+#[test]
+fn lu_takes_over_in_one_step_methods() {
+    for method in DIRK {
+        for work in [None, Some(600.0)] {
+            let mut p = Ring { work, ..Ring::new(1e5) };
+            let mut y = p.exact(0.0);
+            let r = run_with(method, &mut p, &mut y, 0.02, LinearSolver::Auto, &mut SavedStates::none());
+            assert!(r.products > 0 && r.factorisations > 0, "{method:?}");
+            assert!(furthest(&y, &p.exact(0.02)) < 1e-6, "{method:?}");
+            // Without a choice they use the LU alone.
+            let mut cache = SolverCache::new(&p);
+            let usual = SolverOptions { linear: None, ..with(LinearSolver::Lu) };
+            let r = integrate(method, &mut p, &mut y, 0.02, 0.03, usual, &mut cache, &mut SavedStates::none());
+            assert!(r.products == 0 && r.factorisations > 0, "{method:?}");
+        }
+    }
 }

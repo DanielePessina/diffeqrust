@@ -129,12 +129,13 @@ fn given(number: f64) -> Option<f64> {
     (number != 0.0).then_some(number)
 }
 
-/// Who solves the linear systems of BDF, as Python gives it: 1 for LU, 2 for GMRES, otherwise the solver decides.
-fn linear_of(which: i32) -> LinearSolver {
+/// Who solves the linear systems, as Python gives it: 1 for LU, 2 for GMRES, 3 for the one that takes less work, otherwise what is usual for the method.
+fn linear_of(which: i32) -> Option<LinearSolver> {
     match which {
-        1 => LinearSolver::Lu,
-        2 => LinearSolver::Gmres,
-        _ => LinearSolver::Auto,
+        1 => Some(LinearSolver::Lu),
+        2 => Some(LinearSolver::Gmres),
+        3 => Some(LinearSolver::Auto),
+        _ => None,
     }
 }
 

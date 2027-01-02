@@ -8,7 +8,7 @@
 
 use crate::derivatives::sens::{ForwardSensitivities, worst};
 use crate::linear::gmres::JacobianFreeProduct;
-use crate::linear::selector::LinearSolverSelector;
+use crate::linear::selector::{LINEAR, LinearSolver, LinearSolverSelector};
 use crate::methods::rosenbrock::SolverCache;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
 use crate::problem::OdeProblem;
@@ -40,9 +40,6 @@ pub(crate) const NEWTON: f64 = 0.1;
 
 /// The most iterations of Newton's method in a step, if `SolverOptions::max_newton_iterations` does not say another number.
 const MOST_ITERATIONS: usize = 4;
-
-/// GMRES may leave this part of what Newton's method may leave. As in CVODE.
-pub(crate) const LINEAR: f64 = 0.05;
 
 /// A factorisation is used while `c` is this close to its own, and for this many steps.
 pub(crate) const DRIFT: f64 = 0.3;
@@ -395,7 +392,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
     let mut c_of = 0.0;
     let mut age = 0;
     // Whose turn it is to solve the linear systems, and whether what we have is for GMRES.
-    let mut selector = LinearSolverSelector::new(p, cache, o, wanted);
+    let mut selector = LinearSolverSelector::new(p, cache, o, LinearSolver::Auto, wanted);
     let mut iterative = false;
     // How many steps ago the Jacobian was made, and whether the next factorisation needs a new one.
     let mut j_age = 0;

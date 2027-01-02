@@ -988,3 +988,12 @@ Trials on an M1 Pro, one thread, nothing on disk, first solve with BDF, without 
 | Code is written out if most passes look up more places than they have operations: `irregular` in `written.py`. Before, it was enough that they needed a table | | writing out only saves the looking up. The arithmetic is the same, and is there once more for each pass. A Jacobian with limiters in two directions, 1,152 states, was 224 MB of text for LLVM: 14.2 s until ready. With loops it takes 1.2 s, and one `J` 0.36 instead of 4.8 ms |
 | No limit on the length of a formula | | it would hide the reason, and be one more number to choose. Random networks with rates of 2 to 67 operations cross where the rule says: numbers in [loops.md](loops.md#networks) |
 | Of 18 models, two functions changed: the Jacobian above, and `df/dp` of a power grid, 3.9 instead of 4.9 us | | egfr and bcr do 0.1 to 0.4 operations for each place, and keep what they had |
+
+## 2 January 2027: GMRES for the ESDIRK methods
+
+| Decision | | Why |
+|---|---|---|
+| `linear_solver` is an option of the ESDIRK methods too, with the same three words, the same rule and the same limits as in BDF | | their systems are of the same kind, and one rule is enough. Numbers in [gmres.md](gmres.md#kvaerno5) |
+| Their default is `"lu"`. In Rust `SolverOptions.linear` is an `Option`, and `None` is the usual choice of each method | *open* | a new way of solving is not the default before its numbers were looked at |
+| Each stage is solved to 0.05 of what Newton's method may leave, the error estimate to 0.05 of the allowed error | | the same number as in BDF. What is left of the estimate only changes the step size |
+| The code for 1 to 8 states knows no GMRES. If it was asked for there, the code for any size runs | | with the branch in it, LU on such models took 5 to 8 % more instructions |
