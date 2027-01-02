@@ -58,9 +58,9 @@ class Network:
         amount = species.getInitialAmount() if species.isSetInitialAmount() else species.getInitialConcentration() * self._sizes[species.getCompartment()]
         return amount / self._units[species.getId()]
 
-    def model(self, more={}, outputs=None):
-        """`more` are parameters that only `outputs` uses, with their usual values."""
-        return Model(self._rhs, self._start, {**self.parameters, **more}, outputs=outputs)
+    def model(self, more={}, outputs=None, compilation_cache=None):
+        """`more` are parameters that only `outputs` uses, with their usual values. The rest is as in `Model`."""
+        return Model(self._rhs, self._start, {**self.parameters, **more}, outputs=outputs, compilation_cache=compilation_cache)
 
     def values(self, t, y, p, more=()):
         """The value of every name in the network, and of the parameters in `more`. The time also has the name "time"."""

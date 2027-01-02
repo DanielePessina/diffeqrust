@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from diffeqrust import Model, cache
-from diffeqrust.compile import functions, ways
+from diffeqrust import Event, Model, add, cache
+from diffeqrust.compile import machine, ways
 
 TIMES = np.linspace(0, 3, 7)
 
@@ -31,9 +31,8 @@ def files(folder):
 @pytest.fixture
 def made(monkeypatch):
     """One entry for each function that was compiled."""
-    made, by_loops, by_formulas = [], functions.Machine.__init__, functions.Machine.of_formulas
-    monkeypatch.setattr(functions.Machine, "__init__", lambda *given, **more: made.append(1) or by_loops(*given, **more))
-    monkeypatch.setattr(functions.Machine, "of_formulas", lambda *given: made.append(1) or by_formulas(*given))
+    made, compiled = [], machine._compiled
+    monkeypatch.setattr(machine, "_compiled", lambda *given, **more: made.append(1) or compiled(*given, **more))
     return made
 
 
@@ -49,11 +48,12 @@ def test_the_second_time_it_is_loaded_and_gives_the_same_bits(tmp_path, made, mo
 
 
 def test_another_session_finds_it(tmp_path):
-    program = "import sys, test_cache as t; from diffeqrust.compile.machine import Machine; t.decay(sys.argv[1]).solve(t.TIMES)"
+    program = "import sys, test_cache as t; t.decay(sys.argv[1]).solve(t.TIMES)"
+    found = []
     for seed in "12":
         subprocess.run([sys.executable, "-c", program, tmp_path / "saved"], cwd=Path(__file__).parent, env=os.environ | {"PYTHONHASHSEED": seed}, check=True)
-        found = files(tmp_path / "saved")
-        assert found == (first := found if seed == "1" else first)
+        found.append(files(tmp_path / "saved"))
+    assert found[0] == found[1] != {}
 
 
 @pytest.mark.parametrize("other", [dict(rate=0.30000000000000004), dict(rate=0.31), dict(compile="quick")])
@@ -75,6 +75,17 @@ def test_code_in_memory_is_saved_too(tmp_path, made):
     assert not made
 
 
+def test_events_are_saved(tmp_path, made):
+    """The code of all small events is one file."""
+    events = {name: Event(add(name)) for name in "ab"}
+    make = lambda: Model(lambda t, y, p: {"a": -p.k * y.a, "b": p.k * y.a}, {"a": 1.0, "b": 0.0}, {"k": 2.0}, events=events, compilation_cache=tmp_path)
+    solve = lambda: make().solve(TIMES, schedule={"a": [(1.0, 2.0)], "b": [(2.0, 3.0)]}, sensitivities=True)
+    first = solve()
+    made.clear(), cache.recent.clear()
+    np.testing.assert_array_equal(solve().sensitivities.y.b.k, first.sensitivities.y.b.k)
+    assert not made
+
+
 def test_nothing_is_saved_without_a_folder(tmp_path, monkeypatch):
     for name in ("HOME", "XDG_CACHE_HOME", "DIFFEQRUST_CACHE"):
         monkeypatch.setenv(name, str(tmp_path))
@@ -88,12 +99,11 @@ def test_a_relative_folder_stays_where_it_was(tmp_path, monkeypatch):
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path)
     model = decay("compiled")
-    before = files(tmp_path / "compiled")
     monkeypatch.chdir("elsewhere")
-    model.solve(TIMES, sensitivities=True)
-    assert files(tmp_path / "compiled").keys() > before.keys() and not files(tmp_path / "elsewhere")
+    model.solve(TIMES)
+    assert files(tmp_path / "compiled") and not files(tmp_path / "elsewhere")
     monkeypatch.setenv("HOME", str(tmp_path))
-    decay("~/home")
+    decay("~/home").solve(TIMES)
     assert files(tmp_path / "home")
 
 
@@ -123,7 +133,7 @@ def test_a_folder_that_cannot_be_written_to(tmp_path, made):
         np.testing.assert_array_equal(solved(tmp_path), right)
         assert not made
         with pytest.raises(PermissionError, match=f"cannot save compiled code in {tmp_path}"):
-            decay(tmp_path, rate=0.5)
+            decay(tmp_path, rate=0.5).solve(TIMES)
         with pytest.raises(PermissionError, match=str(tmp_path / "below")):
             decay(tmp_path / "below")
     finally:

@@ -36,7 +36,7 @@ class _Data(ctypes.Structure):
 
 
 class _Code:
-    """One function of the C file, in the place of `formulas.Code`. Without a function its address is 0."""
+    """One function of the C file, in the place of a `Loaded`. Without a function its address is 0."""
 
     def __init__(self, library, name, states, size):
         self.size, found = size, getattr(library, name, None)
@@ -72,10 +72,10 @@ class _Function:
 class CModel(Model):
     """See `Model.from_c`."""
 
-    def __init__(self, file, start, parameters, events, outputs, pattern, parameter_pattern, constraints):
-        library = _library(Path(file).expanduser().resolve())
+    def __init__(self, file, start, parameters, events, outputs, pattern, parameter_pattern, constraints, compilation_cache):
         # The equations are `y` for now: this makes everything but them.
-        super().__init__(lambda t, y, p: y, start, parameters, events=events, outputs=outputs)
+        super().__init__(lambda t, y, p: y, start, parameters, events=events, outputs=outputs, compilation_cache=compilation_cache)
+        library = _library(Path(file).expanduser().resolve(), self._folder)
         n, m = self.shape.size, len(self._parameters)
         if len(self._y) > n:
             raise ValueError("a model from C has no `integral` in its outputs yet: write the integral as one more state")
@@ -124,8 +124,8 @@ def _pattern(matrix, size, what, always=()):
     return a.indptr.astype(np.uint64), a.indices.astype(np.uint64)
 
 
-def _library(file):
-    """The compiled file, loaded. Its compiled form is saved like other code of models."""
+def _library(file, folder):
+    """The compiled file, loaded. Its compiled form is saved in the folder, like other code of models."""
     compiler = os.environ.get("CC") or shutil.which("clang") or shutil.which("cc")
     if not compiler:
         raise RuntimeError("Model.from_c needs a C compiler: on a Mac, `xcode-select --install`; on Linux, gcc or clang. Or name one in CC")
@@ -140,16 +140,19 @@ def _library(file):
             raise ValueError(f"{file.name} does not compile:\n{done.stderr.decode(errors='replace')[:4000]}")
         return done.stdout
 
-    with tempfile.TemporaryDirectory(prefix="diffeqrust-") as folder:
-        made = Path(folder) / "model.so"
+    with tempfile.TemporaryDirectory(prefix="diffeqrust-") as own:
+        made = Path(own) / "model.so"
 
         def compile():
             run("-shared", "-o", str(made), libraries=_LIBRARIES)
             return made.read_bytes()
 
-        # With all headers in it, this text says everything about the code. Of the command, only the folder is left out.
-        key = [cache.FORM, cache.machine(), command[:-2], _LIBRARIES, subprocess.run([*compiler.split(), "--version"], capture_output=True, text=True).stdout, run("-E", "-P").decode(errors="replace")]
-        made.write_bytes(cache.kept(hashlib.sha256(json.dumps(key).encode()).hexdigest(), compile))
+        if folder is None:
+            compile()
+        else:
+            # With all headers in it, this text says everything about the code. Of the command, only the folder is left out.
+            key = [cache.FORM, cache.machine(), command[:-2], _LIBRARIES, subprocess.run([*compiler.split(), "--version"], capture_output=True, text=True).stdout, run("-E", "-P").decode(errors="replace")]
+            made.write_bytes(cache.kept(folder, hashlib.sha256(json.dumps(key).encode()).hexdigest(), compile))
         library = ctypes.CDLL(str(made))  # Stays loaded when the file is gone.
     if not hasattr(library, "rhs"):
         raise ValueError(f"{file.name} has no function `void rhs(double t, const double *y, const double *p, double *dy)`")

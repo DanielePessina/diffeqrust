@@ -234,3 +234,8 @@ def test_what_the_tables_have_too_much_is_named(changed):
     ]:
         with pytest.raises(NotImplementedError, match=message):
             read(changed(*change))
+
+
+def test_the_code_is_saved_in_a_folder(tmp_path):
+    read(FILES / "boehm" / "problem.yaml", compilation_cache=tmp_path).model.f.code
+    assert list(tmp_path.iterdir())

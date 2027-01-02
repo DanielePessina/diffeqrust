@@ -56,7 +56,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 
 - Code is found by a hash of the formulas with all digits of their numbers, the option, the processor, our own files that make the code, and the versions of Python, SymEngine and llvmlite. So a changed model never gets old code.
 - Only what a solve calls is compiled. The Jacobian is, at the first solve with an implicit method, with sensitivities or with `record=True`. A start that is only numbers never is.
-- Each function is a file of its own, and nothing is ever deleted. Code that is in memory already is written too, so the folder has all that the model used.
+- Each compiled function is a file, and nothing is ever deleted. Code that is in memory already is written too, so the folder has all that the model used.
 - A relative path is relative to the working directory at the time the model is made.
 - A missing folder is made. One that cannot be written to is an error, unless it has all the code that is needed. A damaged file is compiled again and replaced.
 - The files are machine code that is run as it is. So a folder that belongs to another user is an error, and you should not copy files from others into it.
