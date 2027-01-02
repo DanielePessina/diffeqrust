@@ -128,6 +128,18 @@ fn sum_of<const N: usize>(a: &[f64], b: &[f64], out: &mut [f64]) {
     }
 }
 
+/// Right side `i` of the systems: `sum_j (1/T)_ij f_j + M sum_j by_j w_j`. `r` and `mr` are room to work in.
+fn right_side(i: usize, by: &[f64], w: &[f64], f: &[f64], l: &LinearSystem, zero: &[f64], r: &mut [f64], mr: &mut [f64], out: &mut [f64]) {
+    // The part with M and `w`, then the part with f.
+    if l.mass_matrix.is_empty() {
+        sum_up(mr, zero, w, by);
+    } else {
+        sum_up(r, zero, w, by);
+        l.mass_times(r, mr);
+    }
+    sum_up(out, mr, f, &RADAU_TI[3 * i..3 * i + 3]);
+}
+
 /// Factors the two matrices for steps of size `h`.
 pub(crate) fn factor_both(l: &mut LinearSystem, h: f64) -> bool {
     l.factor_pair(RADAU_D[4] / h, RADAU_D[7] / h) && l.factor(RADAU_D[0] / h)
@@ -172,14 +184,6 @@ impl RadauStages {
         }
     }
 
-    /// Right side `i` of the systems: `sum_j (1/T)_ij f_j - M sum_j D_ij w_j / h`. `r` and `mr` are room to work in.
-    fn side(&self, i: usize, h: f64, l: &LinearSystem, zero: &[f64], r: &mut [f64], mr: &mut [f64], out: &mut [f64]) {
-        // The part with M and `w`, then the part with f.
-        sum_up(r, zero, &self.w, &[-RADAU_D[3 * i] / h, -RADAU_D[3 * i + 1] / h, -RADAU_D[3 * i + 2] / h]);
-        l.mass_times(r, mr);
-        sum_up(out, mr, &self.f, &RADAU_TI[3 * i..3 * i + 3]);
-    }
-
     /// Newton's method for the stages, from the guess in `z` and `w`, with factors that are ready. It stops when
     /// the error left is about `small`, and gives up as soon as `ROUNDS` rounds will not be enough.
     pub(crate) fn newton<P: OdeProblem>(&mut self, cache: &mut SolverCache, p: &mut P, t: f64, h: f64, y: &[f64], small: f64) -> bool {
@@ -198,11 +202,10 @@ impl RadauStages {
             }
             self.evals += 3;
             // The right sides of the real system and of the complex one.
-            self.side(0, h, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, &mut cache.linear_rhs);
-            self.side(1, h, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, &mut cache.f);
-            copy(&mut self.re, &cache.f);
-            self.side(2, h, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, &mut cache.f);
-            copy(&mut self.im, &cache.f);
+            for (i, out) in [&mut cache.linear_rhs, &mut self.re, &mut self.im].into_iter().enumerate() {
+                let by = [-RADAU_D[3 * i] / h, -RADAU_D[3 * i + 1] / h, -RADAU_D[3 * i + 2] / h];
+                right_side(i, &by, &self.w, &self.f, &cache.linear, &cache.zero[..n], &mut cache.residual, &mut cache.time_derivative, out);
+            }
             // Solve both for the corrections, and measure them.
             cache.linear.solve(&mut cache.linear_rhs);
             cache.linear.solve_pair(&mut self.re, &mut self.im);

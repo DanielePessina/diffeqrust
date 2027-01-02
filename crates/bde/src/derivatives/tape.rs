@@ -12,7 +12,7 @@ use crate::derivatives::rosenbrock_sens::HessianProducts;
 use crate::derivatives::sens::StateDerivative;
 use crate::linear::selector::rounds_for_factors;
 use crate::linear::systems::LinearSystem;
-use crate::methods::bdf::{DRIFT, HARMONIC, MOST, ROW, SLOW, alpha, relaxation, rescaling};
+use crate::methods::bdf::{DRIFT, HARMONIC, MOST, SLOW, alpha, relaxation, rescaling};
 use crate::methods::rosenbrock::SolverCache;
 use crate::problem::{OdeProblem, SparsityPattern};
 use crate::stepping::track::point_in_step;
@@ -820,7 +820,7 @@ impl AdjointState {
         for j in 1..=k {
             for m in 1..=k {
                 for i in 0..n {
-                    self.after[j * n + i] = r[j * ROW + m].mul_add(self.before[m * n + i], self.after[j * n + i]);
+                    self.after[j * n + i] = r[j][m].mul_add(self.before[m * n + i], self.after[j * n + i]);
                 }
             }
         }

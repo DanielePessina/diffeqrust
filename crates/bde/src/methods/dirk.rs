@@ -440,9 +440,12 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
             if !have || (signed / h_of - 1.0).abs() > NEAR || age >= STEPS {
                 // First a new Jacobian, if it is time for one.
                 if !have_j && (new_j || j_age >= keep) {
-                    p.rhs(t, &y[..n], &mut cache.f);
-                    r.evals += 1;
-                    cache.linear.differentiate(p, t, &y[..n], &cache.f, o);
+                    // Only differences need `f` here.
+                    if !cache.linear.differentiate_by_model(p, t, &y[..n]) {
+                        p.rhs(t, &y[..n], &mut cache.f);
+                        r.evals += 1;
+                        cache.linear.differentiate_by_differences(p, t, &y[..n], &cache.f, o);
+                    }
                     have_j = true;
                     new_j = false;
                     j_age = 0;
@@ -455,6 +458,9 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                         continue;
                     }
                     singular = true;
+                    // `why_failed` asks whether the model is finite here.
+                    p.rhs(t, &y[..n], &mut cache.f);
+                    r.evals += 1;
                     break;
                 }
                 h_of = signed;

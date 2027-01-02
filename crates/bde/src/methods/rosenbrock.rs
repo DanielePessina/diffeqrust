@@ -81,6 +81,7 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
     let s = M::stages();
     let mut c = [0.0; MOST_STAGES];
     let plain = cache.linear.mass_matrix.is_empty();
+    let autonomous = p.autonomous();
     for i in 0..s {
         // f at the state of this stage, which comes from the earlier ones.
         if i > 0 {
@@ -104,7 +105,7 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
             }
         }
         let d = h * M::d(i);
-        if d != 0.0 {
+        if d != 0.0 && !autonomous {
             for (b, ft) in cache.linear_rhs.iter_mut().zip(&cache.time_derivative) {
                 *b = d.mul_add(*ft, *b);
             }

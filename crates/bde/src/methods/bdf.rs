@@ -18,6 +18,7 @@ use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
 use lu::F64x4;
+use std::array::from_fn;
 use std::mem::take;
 
 /// The highest order. From 7 on the formulas are not stable.
@@ -25,6 +26,9 @@ pub(crate) const MOST: usize = 6;
 
 /// How many differences a state of the highest order needs, itself included.
 pub(crate) const ROW: usize = MOST + 1;
+
+/// So many states at once go through the differences of a large model.
+const WIDE: usize = 16;
 
 pub(crate) const KAPPA: [f64; ROW] = [0.0, -0.1850, -0.1111111111111111, -0.0823, -0.0415, 0.0, 0.0];
 
@@ -79,7 +83,7 @@ impl BdfOrderLimit {
 }
 
 #[inline(always)]
-pub(crate) fn alpha(k: usize) -> f64 {
+pub(crate) const fn alpha(k: usize) -> f64 {
     (1.0 - KAPPA[k]) * HARMONIC[k]
 }
 
@@ -88,6 +92,21 @@ pub(crate) fn alpha(k: usize) -> f64 {
 pub(crate) fn error_part(k: usize) -> f64 {
     KAPPA[k] * HARMONIC[k] + 1.0 / (k + 1) as f64
 }
+
+/// The weight of difference `j` in the part of the formula that a step does not change, `psi`, in row `k` for order `k`.
+const PSI_WEIGHTS: [[f64; ROW]; ROW] = {
+    let mut weights = [[0.0; ROW]; ROW];
+    let mut k = 1;
+    while k < ROW {
+        let mut j = 1;
+        while j < ROW {
+            weights[k][j] = HARMONIC[j] / alpha(k);
+            j += 1;
+        }
+        k += 1;
+    }
+    weights
+};
 
 /// Root of the mean square of `x`, each number times its part of `error_weights`.
 #[inline]
@@ -121,27 +140,33 @@ pub(crate) fn relaxation(c: f64, c_of: f64) -> f64 {
     2.0 * (c / c_of) / (1.0 + c / c_of)
 }
 
-/// What turns the differences of order `k` for one step size into those for `by` times that size.
-pub(crate) fn rescaling(k: usize, by: f64) -> [f64; ROW * ROW] {
-    // The product of two such tables: one for the change, one for no change.
-    let mut a = [0.0; ROW * ROW];
-    let mut u = [0.0; ROW * ROW];
-    // The first row is all ones.
-    a[..=k].fill(1.0);
-    u[..=k].fill(1.0);
-    // Fill the other rows: `a` for the new step size, `u` for the same one.
+/// The table of `rescaling` for the step size that the differences have: `(-1)^i` times `j` over `i` in row `i` and column `j`.
+const UNSCALED: [[f64; ROW]; ROW] = {
+    let mut u = [[0.0; ROW]; ROW];
+    let mut j = 1;
+    while j < ROW {
+        u[0][j] = 1.0;
+        let mut i = 1;
+        while i <= j {
+            u[i][j] = u[i - 1][j] * (i as f64 - 1.0 - j as f64) / i as f64;
+            i += 1;
+        }
+        j += 1;
+    }
+    u
+};
+
+/// What turns the differences of order `k` for one step size into those for `by` times that size, in the rows and columns `1..=k`. The
+/// state itself, difference 0, stays.
+pub(crate) fn rescaling(k: usize, by: f64) -> [[f64; ROW]; ROW] {
+    // The product of two tables: one for the new step size, whose present row is `a`, and `UNSCALED`, which is zero below its diagonal.
+    let mut r = [[0.0; ROW]; ROW];
+    let mut a = [1.0; ROW];
     for i in 1..=k {
         for j in 1..=k {
-            a[i * ROW + j] = a[(i - 1) * ROW + j] * ((i - 1) as f64 - by * j as f64) / i as f64;
-            u[i * ROW + j] = u[(i - 1) * ROW + j] * ((i - 1) as f64 - j as f64) / i as f64;
-        }
-    }
-    // Multiply the two.
-    let mut r = [0.0; ROW * ROW];
-    for i in 0..=k {
-        for j in 0..=k {
-            for m in 0..=k {
-                r[i * ROW + j] += a[i * ROW + m] * u[m * ROW + j];
+            a[j] = a[j] * ((i - 1) as f64 - by * j as f64) / i as f64;
+            for m in 1..=j {
+                r[i][j] += a[m] * UNSCALED[m][j];
             }
         }
     }
@@ -150,21 +175,33 @@ pub(crate) fn rescaling(k: usize, by: f64) -> [f64; ROW * ROW] {
 
 /// Changes the differences in `d` to a step size that is `by` times the old one.
 pub(crate) fn rescale(d: &mut [f64], n: usize, k: usize, by: f64) {
-    // One table for all states.
-    let r = rescaling(k, by);
-    // Apply it to the differences of each state.
-    for x in 0..n {
-        let mut new = [0.0; ROW];
-        for j in 1..=k {
-            let mut sum = 0.0;
-            for i in 1..=k {
-                sum = r[i * ROW + j].mul_add(d[i * n + x], sum);
+    // With an order that the compiler knows, all differences of some states stay in registers.
+    for_size!(k, rescale_of::<>(&mut d[n..], n, &rescaling(k, by)));
+}
+
+/// `d` begins at difference 1.
+fn rescale_of<const K: usize>(d: &mut [f64], n: usize, r: &[[f64; ROW]; ROW]) {
+    let whole = n - n % 4;
+    for x in (0..whole).step_by(4) {
+        rescale_some::<K, 4>(d, n, x, r);
+    }
+    for x in whole..n {
+        rescale_some::<K, 1>(d, n, x, r);
+    }
+}
+
+/// The same for the `W` states from `x` on.
+#[inline(always)]
+fn rescale_some<const K: usize, const W: usize>(d: &mut [f64], n: usize, x: usize, r: &[[f64; ROW]; ROW]) {
+    let old: [[f64; W]; K] = from_fn(|i| d[i * n + x..][..W].try_into().unwrap());
+    for j in 0..K {
+        let mut new = [0.0; W];
+        for i in 0..K {
+            for l in 0..W {
+                new[l] = r[i + 1][j + 1].mul_add(old[i][l], new[l]);
             }
-            new[j] = sum;
         }
-        for j in 1..=k {
-            d[j * n + x] = new[j];
-        }
+        d[j * n + x..][..W].copy_from_slice(&new);
     }
 }
 
@@ -210,6 +247,36 @@ fn add_up_some(which: &[usize], c: &[f64], d: &[f64], corr: &[f64], zero: &[f64]
     for &i in which {
         out[i] += c[c.len() - 1] * corr[i];
     }
+}
+
+/// From the differences in `d`, the state that a step of order `k` starts Newton's method from, and the part of the formula that does not change.
+fn predict<const N: usize>(d: &[f64], k: usize, guess: &mut [f64], psi: &mut [f64]) {
+    if N > 0 {
+        return predict_some::<N>(d, N, k, 0, guess, psi);
+    }
+    let n = guess.len();
+    let whole = n - n % WIDE;
+    for x in (0..whole).step_by(WIDE) {
+        predict_some::<WIDE>(d, n, k, x, guess, psi);
+    }
+    for x in whole..n {
+        predict_some::<1>(d, n, k, x, guess, psi);
+    }
+}
+
+/// The same for the `W` states from `x` on.
+#[inline(always)]
+fn predict_some<const W: usize>(d: &[f64], n: usize, k: usize, x: usize, guess: &mut [f64], psi: &mut [f64]) {
+    let (mut all, mut weighted) = ([0.0; W], [0.0; W]);
+    for (j, weight) in PSI_WEIGHTS[k][..=k].iter().enumerate() {
+        let d = &d[j * n + x..][..W];
+        for l in 0..W {
+            all[l] += d[l];
+            weighted[l] = weight.mul_add(d[l], weighted[l]);
+        }
+    }
+    guess[x..][..W].copy_from_slice(&all);
+    psi[x..][..W].copy_from_slice(&weighted);
 }
 
 /// Puts `f - M (psi + corr) / c` in `b`.
@@ -414,8 +481,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
             have = false;
             new_j = true;
             rate = 1.0;
-            // The history: the state, and below h times its slope.
-            cache.k.fill(0.0);
+            // The history: the state, and below h times its slope. Nobody reads the other differences before steps have written them.
             copy(&mut cache.k[..all], y);
             if sens.n_params > 0 && !sens.start(p, &mut cache.linear, t, dir * h, y, &cache.time_derivative, &mut cache.k[all + n..2 * all]) {
                 r.status = Status::NoDerivative;
@@ -453,12 +519,12 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         let c = dir * h / alpha(k);
 
         // Prediction, and the part of the formula that does not change.
-        sum_up(&mut guess, &cache.zero, &cache.k, &[1.0; ROW][..=k]);
-        let part = HARMONIC.map(|v| v / alpha(k));
-        sum_up(&mut psi, &cache.zero, &cache.k, &part[..=k]);
+        for_size!(all, predict::<>(&cache.k, k, &mut guess, &mut psi));
 
         let mut converged = false;
         let mut singular = false;
+        // How large the whole correction is, in units of the allowed error.
+        let mut moved = 0.0;
         // This can change who solves the linear systems. Without a Jacobian there is nothing that could be newer.
         selector.attempt(c);
         let mut fresh = selector.free();
@@ -565,6 +631,8 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                 let rest = if cache.linear.is_dae && rate < 1.0 { rate / (1.0 - rate) } else { rate.min(1.0) };
                 if size * rest * error_part(k) <= newton {
                     converged = true;
+                    // After one round, its correction is the whole one.
+                    moved = if round == 0 { size } else { rms(&corr[..n], &error_weights[..n]) };
                     break;
                 }
                 previous = size;
@@ -596,7 +664,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         }
 
         // The error of the step, from the size of the correction.
-        let mut err = error_part(k) * rms(&corr[..n], &error_weights[..n]);
+        let mut err = error_part(k) * moved;
         // Where a state inside the step is needed, that has to be good enough too.
         let mut between = 0.0;
         if err <= 1.0 {
@@ -689,7 +757,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         j_age += 1;
         equal += 1;
         ceiling.wait = ceiling.wait.saturating_sub(1);
-        for_size!(all, advance::<>(&mut cache.k, &corr, k));
+        for_size!(all, advance::<>(&mut cache.k, &corr, k, equal > k && k < ceiling.now()));
         // Save states, and find the first event in the step, if there is one.
         let now = Step {
             t0: t,
@@ -757,27 +825,42 @@ pub(crate) fn allow_state<const N: usize>(y: &[f64], o: SolverOptions<'_>, per: 
     }
 }
 
-/// So many numbers of all differences fit into the first cache.
-const NEAR: usize = 256;
-
-/// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`.
-fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize) {
+/// Brings the differences in `d` to the end of a step of order `k` that was corrected by `corr`. With `higher`, also the one that tells the
+/// error of the next higher order: the change of the correction since the last step.
+fn advance<const N: usize>(d: &mut [f64], corr: &[f64], k: usize, higher: bool) {
     let n = if N > 0 { N } else { corr.len() };
     let corr = &corr[..n];
-    // Add the correction to the history, then update the lower differences.
-    for i in 0..n {
-        let v = corr[i];
-        d[(k + 2) * n + i] = v - d[(k + 1) * n + i];
-        d[(k + 1) * n + i] = v;
-    }
-    // Some numbers through all differences, then the next: all columns at once would not stay in the cache.
-    let mut from = 0;
-    while from < n {
-        let some = if N > 0 { N } else { NEAR.min(n - from) };
-        for j in (0..=k).rev() {
-            add(d, j * n + from, (j + 1) * n + from, some);
+    if higher {
+        let (last, change) = d[(k + 1) * n..(k + 3) * n].split_at_mut(n);
+        for i in 0..n {
+            change[i] = corr[i] - last[i];
         }
-        from += some;
+    }
+    // Some states through all differences, then the next.
+    if N > 0 {
+        return advance_some::<N>(d, corr, n, k, 0);
+    }
+    let whole = n - n % WIDE;
+    for x in (0..whole).step_by(WIDE) {
+        advance_some::<WIDE>(d, corr, n, k, x);
+    }
+    for x in whole..n {
+        advance_some::<1>(d, corr, n, k, x);
+    }
+}
+
+/// The `W` states from `x` on: each difference grows by the one above it, which did so before.
+#[inline(always)]
+fn advance_some<const W: usize>(d: &mut [f64], corr: &[f64], n: usize, k: usize, x: usize) {
+    let mut sum = [0.0; W];
+    sum.copy_from_slice(&corr[x..][..W]);
+    d[(k + 1) * n + x..][..W].copy_from_slice(&sum);
+    for j in (0..=k).rev() {
+        let d = &mut d[j * n + x..][..W];
+        for l in 0..W {
+            sum[l] += d[l];
+        }
+        d.copy_from_slice(&sum);
     }
 }
 
@@ -811,15 +894,6 @@ fn next_order(d: &[f64], error_weights: &[f64], n: usize, k: usize, most: usize,
         best = best.min(0.95 * between.powf(-1.0 / (order.min(k) + 1) as f64));
     }
     (order, best)
-}
-
-/// `v[to..] += v[from..]` for `n` numbers, where `to` comes before `from`.
-#[inline]
-pub(crate) fn add(v: &mut [f64], to: usize, from: usize, n: usize) {
-    let (low, high) = v.split_at_mut(from);
-    for (a, b) in low[to..to + n].iter_mut().zip(&high[..n]) {
-        *a += b;
-    }
 }
 
 #[cfg(test)]
