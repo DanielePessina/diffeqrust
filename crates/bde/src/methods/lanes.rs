@@ -22,6 +22,9 @@ use crate::vector::{copy, larger, sum_up};
 use lu::F64x4;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The first stage may be this far off in units of the tolerance, or the system makes the attempt alone.
+const ENOUGH: f64 = 1e-3;
+
 /// A system in a lane, between two attempts.
 #[derive(Clone)]
 pub(crate) struct BatchLane<P> {
@@ -185,7 +188,7 @@ impl<P: OdeProblem + Send> BatchLane<P> {
         // Count the work.
         self.cache.linear.factorisations += 1;
         self.state.report.evals += M::stages() - 1;
-        self.alone = !(off <= 1e-3) || !self.cache.linear.mass_matrix.is_empty();
+        self.alone = !(off <= ENOUGH) || !self.cache.linear.mass_matrix.is_empty();
         // Make the attempt again alone, or copy the results of the lane.
         if self.alone {
             self.error = try_step::<M, P>(&mut self.state, &mut self.problem, &self.y, o, &mut self.cache);
@@ -283,10 +286,16 @@ impl LaneArrays {
             self.factors.solve(&l.symbolic, k);
             if i == 0 {
                 off = self.residual(l, o);
+                // Turn the residuals into errors. That can be far too much, and then the correction tells: see `correct` in rosenbrock.rs.
+                off = std::array::from_fn(|m| off[m] * (h[m] * M::gamma()).abs());
+                if (0..4).any(|m| good[m] && off[m] > ENOUGH) {
+                    self.factors.solve(&l.symbolic, &mut self.residual);
+                    off = lane_norms(&self.residual, &self.y, &self.y, o);
+                }
             }
         }
-        // Turn the residuals into errors. Without usable factors, the error is infinite.
-        std::array::from_fn(|m| if good[m] { off[m] * (h[m] * M::gamma()).abs() } else { f64::INFINITY })
+        // Without usable factors, the error is infinite.
+        std::array::from_fn(|m| if good[m] { off[m] } else { f64::INFINITY })
     }
 }
 
@@ -300,7 +309,7 @@ impl<P: OdeProblem + Send> BatchLane<P> {
 }
 
 impl LaneArrays {
-    /// The size of `b - W k` for the first stage.
+    /// The size of `b - W k` for the first stage, which is left in `residual`.
     pub(crate) fn residual(&mut self, l: &LinearSystem, o: SolverOptions<'_>) -> [f64; 4] {
         copy(&mut self.residual, &self.linear_rhs);
         // Subtract the matrix times the stage, column by column.

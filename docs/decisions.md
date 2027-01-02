@@ -2,6 +2,16 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: how exact a linear solve has to be, for Rosenbrock methods
+
+With `y' = -y^2` and `u' = K (y^2 - u (1 + y))`, `Rodas5P` at 1e-12 needed 887 steps for `K = 1e7` and 3,990 for `K = 1e11`, many of them repeated. Now it is 880.
+
+| Decision | | Why |
+|---|---|---|
+| If the residual of a stage looks too large, the stage is corrected, and the size of the correction decides | | the residual was turned into an error of the state with the step size alone. Rounding in a fast rate then looked like a large error, although the state was right to the last digit, and only a much shorter step passed |
+| The cheap test with the residual stays first | | it costs no solve, and what passes there is good |
+| The same for four solves at once, and for derivatives | | they had the same rule |
+
 ## 2 January 2027: states inside a step of a DAE, with ESDIRK methods
 
 A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones at 1e-10, and once ended with NaN at a saved time. Now Kvaerno5 takes 800, with 20 repeated.
