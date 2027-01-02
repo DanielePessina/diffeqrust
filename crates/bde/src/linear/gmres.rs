@@ -15,6 +15,7 @@
 use crate::linear::systems::{LinearSystem, sorted};
 use crate::problem::{OdeProblem, SparsityPattern};
 use lu::F64x4;
+use std::mem::take;
 
 /// The most directions. A system that needs more is a failure: the caller has something better to do than to restart.
 pub(crate) const DIRECTIONS: usize = 30;
@@ -217,6 +218,9 @@ pub(crate) struct GmresCache {
     room: Vec<f64>,
     /// One over `error_weights`: the allowed error in each number.
     allowed: Vec<f64>,
+    /// The small problem of a round, and the sums of `dots`. They stay here because to clear all of them took longer than what a small model does in them.
+    small: HessenbergLeastSquares,
+    sums: Vec<[f32; WIDE]>,
     /// How many products were made, and with how many directions each of them was compared, all together.
     pub(crate) products: usize,
     pub(crate) pairs: usize,
@@ -298,7 +302,8 @@ impl GmresCache {
             *v = (right / size) as f32;
         }
         let aim = enough.max(DEEPEST * size);
-        let mut small = HessenbergLeastSquares::new(size);
+        let mut small = take(&mut self.small);
+        small.start(size);
         // One over the length of each direction, and the length of its product.
         let mut by = [1.0; DIRECTIONS + 1];
         let mut long = [0.0; DIRECTIONS];
@@ -324,7 +329,9 @@ impl GmresCache {
         let scaled: [f64; DIRECTIONS + 1] = std::array::from_fn(|j| much[j] * by[j]);
         add_directions(&mut self.x, &self.v, &scaled[..small.count]);
         let rounding: f64 = (0..small.count).map(|j| much[j].abs() * (1.0 + long[j])).sum();
-        Some(small.left() + f64::from(f32::EPSILON) * rounding)
+        let left = small.left() + f64::from(f32::EPSILON) * rounding;
+        self.small = small;
+        Some(left)
     }
 
     /// Makes one more direction: the product by `c J` of the last one, without what lies along the others. Returns how much lies along each, and
@@ -353,7 +360,7 @@ impl GmresCache {
         for c in [c, 1.0] {
             self.pairs += k + 1;
             let (mut more, mut back) = ([0.0; DIRECTIONS + 1], [0.0; DIRECTIONS + 1]);
-            dots(old, &self.product, c, &mut more[..=k]);
+            dots(old, &self.product, c, &mut self.sums, &mut more[..=k]);
             for j in 0..=k {
                 more[j] *= by[j];
                 along[j] += more[j];
@@ -398,19 +405,22 @@ impl GmresCache {
 
 /// The small least-squares problem of GMRES: which sum of the directions leaves the least. Rotations turn its matrix into a triangle, one
 /// column for each direction, and tell on the way how much is left.
+#[derive(Clone, Default)]
 struct HessenbergLeastSquares {
     count: usize,
     /// Column `k` of the triangle.
-    r: [[f64; DIRECTIONS + 1]; DIRECTIONS],
+    r: Vec<[f64; DIRECTIONS + 1]>,
     turns: [(f64, f64); DIRECTIONS],
     side: [f64; DIRECTIONS + 1],
 }
 
 impl HessenbergLeastSquares {
-    fn new(size: f64) -> HessenbergLeastSquares {
-        let mut side = [0.0; DIRECTIONS + 1];
-        side[0] = size;
-        HessenbergLeastSquares { count: 0, r: [[0.0; DIRECTIONS + 1]; DIRECTIONS], turns: [(1.0, 0.0); DIRECTIONS], side }
+    /// Without directions, where `size` is the length of the right side.
+    fn start(&mut self, size: f64) {
+        self.count = 0;
+        self.r.clear();
+        self.side = [0.0; DIRECTIONS + 1];
+        self.side[0] = size;
     }
 
     /// Adds a direction whose product by `c J` lies `along` the directions.
@@ -427,7 +437,7 @@ impl HessenbergLeastSquares {
         let (cos, sin) = (r[k] / long, r[k + 1] / long);
         self.turns[k] = (cos, sin);
         r[k] = long;
-        self.r[k] = r;
+        self.r.push(r);
         (self.side[k], self.side[k + 1]) = (cos * self.side[k], -sin * self.side[k]);
         self.count += 1;
     }
@@ -471,14 +481,15 @@ fn thin(product: &[f64], c: f64) -> [f32; WIDE] {
     product.map(|v| (c * v) as f32)
 }
 
-/// Puts the products of `c x` and each direction in `v` in `out`, in one pass.
-fn dots(v: &[f32], x: &[f64], c: f64, out: &mut [f64]) {
+/// Puts the products of `c x` and each direction in `v` in `out`, in one pass. `sums` is room to work in.
+fn dots(v: &[f32], x: &[f64], c: f64, sums: &mut Vec<[f32; WIDE]>, out: &mut [f64]) {
     let n = x.len();
-    let mut sums = [[0.0f32; WIDE]; DIRECTIONS + 1];
+    sums.clear();
+    sums.resize(out.len(), [0.0; WIDE]);
     let whole = n - n % WIDE;
     for i in (0..whole).step_by(WIDE) {
         let x = thin(&x[i..i + WIDE], c);
-        for (j, sums) in sums[..out.len()].iter_mut().enumerate() {
+        for (j, sums) in sums.iter_mut().enumerate() {
             let v: &[f32; WIDE] = v[j * n + i..j * n + i + WIDE].try_into().unwrap();
             for l in 0..WIDE {
                 sums[l] = v[l].mul_add(x[l], sums[l]);
