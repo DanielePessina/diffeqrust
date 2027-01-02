@@ -134,6 +134,6 @@ There are no releases yet, and names can change until there is one.
 ## Future plans
 
 - Releases on PyPI
-- More of PEtab, the format for fitting problems
+- Version 2 of PEtab, the format for fitting problems
 - Results as xarray
 - Later: ready-made infusions and second derivatives

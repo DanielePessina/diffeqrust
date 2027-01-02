@@ -14,6 +14,18 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | Code in memory is written too, if the folder does not have it | models share that code. The folder would else miss what another model had compiled |
 | `Model.from_c`, `petab.read` and `Network.model` have the argument too, `Model.from_function` does not | that one compiles nothing. A model from C without a folder is compiled each time it is made |
 
+## 2 January 2027: events and rates in SBML
+
+The last three problems of the benchmark collection can be read, which makes all 35.
+
+| Decision | Why |
+|---|---|
+| A parameter with a `rateRule`, or that an event changes, is a state and not in `model.parameters` | it changes during a solve, and only states do |
+| An event of SBML is an `Event` with `when`, also if its trigger reads only the time | the solver finds a time as exactly as it finds a state, and the schedule stays free for the user |
+| A trigger that holds at the start makes no event there | that is the default of SBML. A file that asks for the other is an error |
+| A delay, a priority, and a trigger of several comparisons are errors | no problem of the collection has one |
+| A value in the table of conditions comes before an `initialAssignment` | PEtab says so, and Liu needs it |
+
 ## 2 January 2027: tables of measured values
 
 | Decision | Why |

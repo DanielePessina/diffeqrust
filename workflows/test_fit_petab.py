@@ -18,8 +18,8 @@ TIGHT = BDF(rtol=1e-9, atol=1e-12)  # Some concentrations of Fujita are far belo
 PUBLISHED = {"boehm": 138.22199693517703, "fujita": -53.08377736998929, "borghans": -83.3237191357272, "brannmark": 141.889113770537,
              "elowitz": -63.20279991419332, "zheng": -278.33353271001477}
 # The tests of AMICI have no likelihood for these, so only their simulations are compared. All measurements of Blasi are in the state at rest, and
-# Bertozzi has a parameter that is worked out from others at the start.
-SIMULATED = ["bertozzi", "blasi"]
+# Bertozzi has a parameter that is worked out from others at the start. Liu has rates for parameters and an event.
+SIMULATED = ["bertozzi", "blasi", "liu"]
 
 
 @pytest.fixture(scope="module")
@@ -47,14 +47,15 @@ def test_gradient(cases, name):
 # The published file of Fujita is not exact: the likelihood computed from it is -52.84, not -53.08. The noise is 0.01 or more.
 @pytest.mark.parametrize("name, error", [("boehm", dict(rtol=1e-4)), ("fujita", dict(rtol=0, atol=0.005)),
                                          ("borghans", dict(rtol=1e-4)), ("brannmark", dict(rtol=1e-4)),
-                                         ("bertozzi", dict(rtol=1e-6)), ("blasi", dict(rtol=1e-6))])
+                                         ("bertozzi", dict(rtol=1e-6)), ("blasi", dict(rtol=1e-6)), ("liu", dict(rtol=1e-6))])
 def test_every_measurement(cases, name, error):
     with open(FILES / name / "simulations.tsv") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     misfit, x = cases[name]
-    if name == "blasi":  # Its file has more rows than measurements, and those of one observable are all alike.
-        each = {row["observableId"]: row for row in rows}
-        rows = [each[m["observable"]] for m in petab.read(FILES / name / "problem.yaml").measurements]
+    if name in ("blasi", "liu"):  # Their files have the rows in another order, and that of Blasi has more. Those with the same key are all alike.
+        problem = petab.read(FILES / name / "problem.yaml")
+        each = {(row["observableId"], row["simulationConditionId"], float(row["time"])): row for row in rows}
+        rows = [each[m["observable"], problem.experiments[m["experiment"]].name, m["time"]] for m in problem.measurements]
     published = np.array([float(row["simulation"]) for row in rows])
     np.testing.assert_allclose(misfit.simulated(x), published, **error)
 

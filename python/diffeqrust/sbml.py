@@ -13,10 +13,11 @@ try:
 except ImportError as e:
     raise ImportError('this needs more packages: pip install "diffeqrust[petab]", with Python 3.12 or later') from e
 
+from .events import Event
 from .model import Model
 
 _KNOWN = {"compartment", "species", "parameter", "initialAssignment", "assignmentRule", "reaction", "speciesReference", "modifierSpeciesReference",
-          "kineticLaw", "unitDefinition", "unit"}
+          "kineticLaw", "unitDefinition", "unit", "rateRule", "event", "trigger", "eventAssignment"}
 _FUNCTIONS = {sp.exp: np.exp, sp.log: np.log, sp.sin: np.sin, sp.cos: np.cos, sp.tan: np.tan}
 _COMPARISONS = {sp.LessThan: np.less_equal, sp.StrictLessThan: np.less, sp.GreaterThan: np.greater_equal, sp.StrictGreaterThan: np.greater}
 _SEVERAL = {sp.Add: np.add, sp.Mul: np.multiply, sp.And: np.logical_and, sp.Or: np.logical_or}
@@ -25,30 +26,36 @@ _SEVERAL = {sp.Add: np.add, sp.Mul: np.multiply, sp.And: np.logical_and, sp.Or: 
 class Network:
     """A reaction network from SBML. `model()` makes its `Model`.
 
-    Each species is a state, unless a rule gives it. A state is what the name of the species means in the formulas of the file: its
+    Each species is a state, unless a rule gives its value. A state is what the name of the species means in the formulas of the file: its
     concentration, or its amount if it has `hasOnlySubstanceUnits`. Reactions do not change a species with `boundaryCondition`.
-    The species in `given_starts` begin with the value of a parameter, which has the name of `start_parameter(species)`.
+    A parameter is a state too, if a rule gives its rate or an event changes it.
+    The names in `given` get their value from outside. A state among them begins with that of a parameter, which has the name of `start_parameter(state)`.
     """
 
-    def __init__(self, sbml, given_starts=()):
+    def __init__(self, sbml, given=()):
         document = sbml.getSBMLDocument()
         if sbml.getNumFunctionDefinitions() and not document.expandFunctionDefinitions():
             raise ValueError("SBML: the functions of the model cannot be put in place of their names")
         _check(sbml)
         self._sizes = {c.getId(): c.getSize() for c in sbml.getListOfCompartments()}
-        self._rules = {r.getVariable(): _formula(r) for r in sbml.getListOfRules()}
-        self._starts = {a.getSymbol(): _formula(a) for a in sbml.getListOfInitialAssignments()}
+        self._rules = {r.getVariable(): _formula(r) for r in sbml.getListOfRules() if r.isAssignment()}
+        self._rates = {r.getVariable(): _formula(r) for r in sbml.getListOfRules() if r.isRate()}
+        self._events = {e.getId() or f"event{i}": _event(e) for i, e in enumerate(sbml.getListOfEvents())}
+        moving = set(self._rates).union(*(changes for _, _, changes in self._events.values()))
+        others = [p for p in sbml.getListOfParameters() if p.getId() in moving]
+        self._starts = {a.getSymbol(): _formula(a) for a in sbml.getListOfInitialAssignments() if a.getSymbol() not in given}
         # These parameters are worked out at the start and then stay as they are.
-        self._worked_out = [p.getId() for p in sbml.getListOfParameters() if p.getId() in self._starts]
+        self._worked_out = [p.getId() for p in sbml.getListOfParameters() if p.getId() in self._starts and p.getId() not in moving]
         states = [s for s in sbml.getListOfSpecies() if s.getId() not in self._rules]
         # How much one unit of a species is as an amount.
-        self._units = {s.getId(): 1.0 if s.getHasOnlySubstanceUnits() else self._sizes[s.getCompartment()] for s in states}
-        self._given = {s.getId(): self._first(s) for s in states if s.getId() not in self._starts}
+        self._units = {s.getId(): 1.0 if s.getHasOnlySubstanceUnits() else self._sizes[s.getCompartment()] for s in states} | {p.getId(): 1.0 for p in others}
+        self._given = {s.getId(): self._first(s) for s in states} | {p.getId(): p.getValue() for p in others}
+        self._given = {name: value for name, value in self._given.items() if name not in self._starts}
         still = {s.getId() for s in sbml.getListOfSpecies() if s.getBoundaryCondition() or s.getConstant()}
         self._reactions = [(_formula(r.getKineticLaw()), _changes(r, still)) for r in sbml.getListOfReactions()]
-        self.parameters = {p.getId(): p.getValue() for p in sbml.getListOfParameters() if p.getId() not in {*self._rules, *self._worked_out}}
-        self.species = list(self._units)
-        for species in given_starts:
+        self.parameters = {p.getId(): p.getValue() for p in sbml.getListOfParameters() if p.getId() not in {*self._rules, *self._worked_out, *moving}}
+        self.states = list(self._units)
+        for species in (name for name in given if name in self._units):
             name = start_parameter(species)
             if name in self.parameters:
                 raise ValueError(f"the model has a parameter {name!r} already, which would be the start of {species!r}")
@@ -63,7 +70,7 @@ class Network:
 
     def model(self, more={}, outputs=None, compilation_cache=None):
         """`more` are parameters that only `outputs` uses, with their usual values. The rest is as in `Model`."""
-        return Model(self._rhs, self._start, {**self.parameters, **more}, outputs=outputs, compilation_cache=compilation_cache)
+        return Model(self._rhs, self._start, {**self.parameters, **more}, events={name: self._event(*e) for name, e in self._events.items()}, outputs=outputs, compilation_cache=compilation_cache)
 
     def values(self, t, y, p, more=()):
         """The value of every name in the network, and of the parameters in `more`. The time also has the name "time"."""
@@ -80,7 +87,20 @@ class Network:
             speed = translate(rate, values)
             for species, count in changes:
                 amounts[species] = amounts[species] + count * speed
-        return {species: amount / self._units[species] for species, amount in amounts.items()}
+        found = {species: amount / self._units[species] for species, amount in amounts.items()}
+        return found | {name: translate(rate, values) for name, rate in self._rates.items()}
+
+    def _event(self, larger, smaller, changes):
+        """It happens where the first formula becomes larger than the second one, and gives each state in `changes` its new value."""
+        def change(t, y, p):
+            values = self.values(t, y, p)
+            return {name: translate(new, values) for name, new in changes.items()}
+
+        def when(t, y, p):
+            values = self.values(t, y, p)
+            return translate(larger, values) - translate(smaller, values)
+
+        return Event(change, when=when, direction="up")
 
     def _at_start(self, p):
         """The value of every name at the start."""
@@ -151,6 +171,14 @@ def _formula(element):
     return sbml_math_to_sympy(element, ignore_units=True)
 
 
+def _event(event):
+    """The side of the trigger that is larger where it holds, the other side, and the formula of each new value."""
+    trigger = _formula(event.getTrigger())
+    if not isinstance(trigger, (sp.LessThan, sp.StrictLessThan, sp.GreaterThan, sp.StrictGreaterThan)):
+        raise NotImplementedError(f"SBML: a trigger that is not one comparison is not supported yet (event {event.getId()!r})")
+    return trigger.gts, trigger.lts, {a.getVariable(): _formula(a) for a in event.getListOfEventAssignments()}
+
+
 def _changes(reaction, still):
     """The species that a reaction uses up or makes, with how many of each. Those in `still` stay as they are."""
     whole = lambda v: int(v) if float(v).is_integer() else v
@@ -171,6 +199,7 @@ def _check(sbml):
     for c in sbml.getListOfCompartments():
         refuse(not c.getConstant(), "a volume that changes", c)
         refuse(not c.isSetSize(), "a compartment without a size", c)
+    _check_events(sbml, refuse)
     ruled = {r.getVariable() for r in sbml.getListOfRules()}
     started = {a.getSymbol() for a in sbml.getListOfInitialAssignments()}
     for s in sbml.getListOfSpecies():
@@ -187,3 +216,14 @@ def _check(sbml):
         refuse(r.getKineticLaw().getNumParameters() > 0, "a parameter inside a reaction", r)
         for one in [*r.getListOfReactants(), *r.getListOfProducts()]:
             refuse(not np.isfinite(one.getStoichiometry()), "a stoichiometry that is not given", one)
+
+
+def _check_events(sbml, refuse):
+    known = {s.getId() for s in sbml.getListOfSpecies()} | {p.getId() for p in sbml.getListOfParameters()}
+    for e in sbml.getListOfEvents():
+        refuse(e.isSetDelay(), "a delay", e)
+        refuse(e.isSetPriority(), "a priority", e)
+        refuse(not e.isSetTrigger(), "an event without a trigger", e)
+        refuse(e.getTrigger().isSetInitialValue() and not e.getTrigger().getInitialValue(), "an event that can happen at the start", e)
+        for a in e.getListOfEventAssignments():
+            refuse(a.getVariable() not in known, f"an event that changes {a.getVariable()!r}", e)
