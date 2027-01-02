@@ -225,13 +225,25 @@ impl LinearSystem {
 
     /// Brings `J` to `(t, y)`, where `fy = f(t, y)`. `o` says which size of a state matters.
     pub fn differentiate<P: OdeProblem>(&mut self, p: &mut P, t: f64, y: &[f64], fy: &[f64], o: SolverOptions<'_>) {
-        self.jacobians += 1;
-        // Take the Jacobian of the model, if it gives one.
-        if p.jac(t, y, &mut self.jac) {
-            self.differenced = false;
-            return;
+        if !self.differentiate_by_model(p, t, y) {
+            self.differentiate_by_differences(p, t, y, fy, o);
         }
-        // Otherwise use differences. The first time, find columns that can be done together.
+    }
+
+    /// The same if the model gives its Jacobian, which needs no `f`. False: it does not.
+    pub(crate) fn differentiate_by_model<P: OdeProblem>(&mut self, p: &mut P, t: f64, y: &[f64]) -> bool {
+        let given = p.jac(t, y, &mut self.jac);
+        if given {
+            self.jacobians += 1;
+            self.differenced = false;
+        }
+        given
+    }
+
+    /// The same by differences.
+    pub(crate) fn differentiate_by_differences<P: OdeProblem>(&mut self, p: &mut P, t: f64, y: &[f64], fy: &[f64], o: SolverOptions<'_>) {
+        self.jacobians += 1;
+        // The first time, find columns that can be done together.
         let n = self.n;
         if self.column_groups.is_empty() {
             (self.column_groups, self.group_starts) = colours(n, &self.jac_pattern);
