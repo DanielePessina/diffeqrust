@@ -4,7 +4,7 @@ import ctypes
 import numpy as np
 
 from . import _core
-from .events import WAYS, add
+from .events import CROSSINGS, add
 from .model import Model, _checked_events, _Raw
 from .compile.reading import one_state, positions
 from .schedules import in_order
@@ -120,7 +120,7 @@ class PlainModel(Model):
         a, method = _core.arrays, solver.code.encode()
         code = _core.lib.bde_solve(
             method, len(method), _address(call_f), _address(call_jacobian), _address(call_when), _address(call_answer), None,
-            *a(self._starts, self._rows, self._masses, np.array([WAYS[e.way] for _, e in caused], np.int32), stops, y), t0, at[-1],
+            *a(self._starts, self._rows, self._masses, np.array([CROSSINGS[e.direction] for _, e in caused], np.int32), stops, y), t0, at[-1],
             *_core.options(solver, self._tolerances(solver.atol), before), *a(at, states, end, counters))
         if raised:
             raise raised[0]

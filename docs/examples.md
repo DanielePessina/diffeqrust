@@ -73,10 +73,10 @@ model = Model(
     parameters={"ka": 1.0, "ke": 0.2, "volume": 30.0, "lag": 0.5},
     events={
         "dose": Event(add("gut"), delay=lambda p: p.lag),
-        "alarm": Event(when=lambda t, y, p: concentration(y, p) - 2.0, way="up"),
+        "alarm": Event(when=lambda t, y, p: concentration(y, p) - 2.0, direction="up"),
         "gone": Event(
             when=lambda t, y, p: np.where(t > 36, concentration(y, p) - 0.2, 1.0),
-            way="down",
+            direction="down",
             stop=True,
         ),
     },

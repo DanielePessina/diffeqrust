@@ -224,11 +224,11 @@ def test_bouncing_ball(method):
     fall = np.sqrt(2 / 9.81)
     ball = lambda t, y: [y[1], -9.81]
     bounces = fall * (1 + 2 * np.cumsum([0, 0.8, 0.64, 0.512]))
-    bouncing = Event(bounce, when=lambda t, y: y[0], way="down")
+    bouncing = Event(bounce, when=lambda t, y: y[0], direction="down")
     s = make(ball, [1.0, 0.0], events={"bounce": bouncing}).solve([0, 2.5], **tight(method))
     np.testing.assert_allclose(s.event_times.bounce, bounces, atol=1e-7)
     # The top of a flight counts in one direction only. The second function ends the solve.
-    s = make(ball, [1.0, 0.0], events={"bounce": bouncing, "top": Event(when=lambda t, y: y[1], way="down", stop=True)}).solve([0.1, 0.5, 2.0], t0=0, **tight(method))
+    s = make(ball, [1.0, 0.0], events={"bounce": bouncing, "top": Event(when=lambda t, y: y[1], direction="down", stop=True)}).solve([0.1, 0.5, 2.0], t0=0, **tight(method))
     assert s.stopped and s.event_times.top.size == 1
     np.testing.assert_allclose(s.t_end, 1.8 * fall, atol=1e-7)
     np.testing.assert_allclose(s.y_end, [0.64, 0.0], atol=1e-7)
@@ -259,7 +259,7 @@ def test_events_of_lotka_volterra_against_scipy(method):
             for w in whens:
                 w.direction = direction
             exact = solve_ivp(f, (t0, t1), [1.0, 1.0], "DOP853", rtol=1e-12, atol=1e-12, events=whens)
-            s = make(f, [1.0, 1.0], events={str(i): Event(when=w, way=way) for i, w in enumerate(whens)}).solve([t0, t1], **tight(method, 1e-7, 1e-7))
+            s = make(f, [1.0, 1.0], events={str(i): Event(when=w, direction=way) for i, w in enumerate(whens)}).solve([t0, t1], **tight(method, 1e-7, 1e-7))
             for mine, theirs in zip(s.event_times.values(), exact.t_events):
                 np.testing.assert_allclose(mine, theirs, atol=2e-4)
 

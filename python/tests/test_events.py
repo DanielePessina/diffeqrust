@@ -67,8 +67,8 @@ def test_backwards():
 @each(ALL)
 def test_bouncing_ball(method):
     ball = Model(lambda t, y, p: {"height": y.speed, "speed": -p.g}, {"height": 1.0, "speed": 0.0}, {"g": 1.0, "kept": 1.0}, events={
-        "bounce": Event(lambda t, y, p: {"height": 0.0, "speed": -p.kept * y.speed}, when=lambda t, y, p: y.height, way="down"),
-        "top": Event(lambda t, y, p: {}, when=lambda t, y, p: y.speed, way="down", stop=True)})
+        "bounce": Event(lambda t, y, p: {"height": 0.0, "speed": -p.kept * y.speed}, when=lambda t, y, p: y.height, direction="down"),
+        "top": Event(lambda t, y, p: {}, when=lambda t, y, p: y.speed, direction="down", stop=True)})
     r = ball.solve([0, 0.1, 5], [9.81, 0.8], **tight(method))
     fall = np.sqrt(2 / 9.81)
     assert r.stopped and r.t.tolist() == [0, 0.1, 5] and np.isnan(table(r)[2]).all() and np.isfinite(table(r)[:2]).all()
@@ -90,7 +90,7 @@ def test_an_event_and_a_switch_at_the_same_instant(method):
     # `x` is set back where it reaches 1. Beyond 1 it would race away, so the switch must end on the old side.
     for limits in ((lambda y: y.x < 1), (lambda y: y.x <= 1), (lambda y: ~(y.x > 1))):
         saw = Model(lambda t, y, p: {"x": np.where(limits(y), 1.0, 1e6)}, {"x": 0.0}, events={
-            "reset": Event(lambda t, y, p: {"x": 0.0}, when=lambda t, y, p: y.x - 1, way="up")})
+            "reset": Event(lambda t, y, p: {"x": 0.0}, when=lambda t, y, p: y.x - 1, direction="up")})
         r = saw.solve([0, 0.5, 4.25], **tight(method))
         np.testing.assert_allclose(r.y["x"], [0, 0.5, 0.25], atol=1e-6)
         np.testing.assert_allclose(r.event_times["reset"], [1, 2, 3, 4], atol=1e-7)
@@ -219,7 +219,7 @@ def test_many_threads_with_events():
 def test_mistakes_are_explained():
     still = lambda t, y, p: {"x": 0.0}
     for make, message in [
-        (lambda: Event(lambda t, y, p: {}, way="left"), "way is"), (lambda: Event(lambda t, y, p: {}, stop=True), "need `when`"),
+        (lambda: Event(lambda t, y, p: {}, direction="left"), "direction is"), (lambda: Event(lambda t, y, p: {}, stop=True), "need `when`"),
         (lambda: Event(lambda t, y, p, a: {}, when=lambda t, y, p: t, amount=True), "no schedule that could give an amount"),
         (lambda: Model(still, {"x": 0.0}, events={"j": Event(lambda t, y, p: {}, when=lambda t, y, p: y.x > 1)}), "cross zero"),
         (lambda: Model(still, {"x": 0.0}, events={"j": Event(lambda t, y, p: {"q": 1})}), "unknown 'q'"),
@@ -326,7 +326,7 @@ def random_model(r):
     def outputs(t, y, p):  # Here a switch reads an integral, which is a state that the user does not see.
         return [integral(np.where(integral(y[i]) > c, 1.0, y[i])) for i, c in enumerate(0.3 * top[:3] / w[:3])]
 
-    events = {f"e{i}": Event(lambda t, y, p: 0.99 * y if i % 9 == 0 and not constrained else y, when=f, way=("up", "down", "both")[i % 3]) for i, f in enumerate(conditions[2:])}
+    events = {f"e{i}": Event(lambda t, y, p: 0.99 * y if i % 9 == 0 and not constrained else y, when=f, direction=("up", "down", "both")[i % 3]) for i, f in enumerate(conditions[2:])}
     return Model(rhs, np.concatenate([np.zeros(n), top, [0.0]]), {"one": 1.0}, events=events, outputs=outputs)
 
 
