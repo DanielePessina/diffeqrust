@@ -15,7 +15,7 @@ use crate::methods::rosenbrock::SolverCache;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
 use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{LastStep, initial_step, least_step, next_goal};
+use crate::stepping::size::{LastStep, StepClock, initial_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
@@ -375,6 +375,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
 
     // Where the solve stands: time and step size.
     let mut t = t0;
+    let mut clock = StepClock::new(t0);
     let mut h = 0.0f64;
     // Ready: `f(t, y)`, a Jacobian, whether that is of this `t` and `y`, and the step size of the factors (0: none).
     let mut have_f = false;
@@ -404,7 +405,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
                 break;
             }
             scale_atol(step_atol.options_for_first_size(asked), by, &mut cache.residual[..n]);
-            h = first_size(&cache.time_derivative, &y[..n], t, left, SolverOptions { rtol, atol: (&cache.residual[..n]).into(), ..o });
+            h = first_size(&cache.time_derivative, &y[..n], left, SolverOptions { rtol, atol: (&cache.residual[..n]).into(), ..o });
         }
         if wanted && track.spoiled(&mut save.tape, t) {
             r.status = Status::NoDerivative;
@@ -461,7 +462,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
             h = left;
         }
         // Give up if the step is lost in the rounding of t.
-        if !last && h <= least_step(t) {
+        if !last && h <= clock.least_step() {
             r.status = trouble;
             break;
         }
@@ -492,14 +493,20 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
         // The error of the step.
         let first = rejected || last_step.h == 0.0;
         let mut err = if converged { larger(1e-10, s.error(cache, p, t, signed, &y[..n], &f0, first)) } else { f64::INFINITY };
-        let t_new = if last { goal } else { t + signed };
+        let t_new = if last { goal } else { clock.after(signed) };
         if err <= 1.0 {
             // The third stage is the new state.
             for i in 0..n {
                 cache.y_new[i] = y[i] + s.z[2 * n + i];
             }
             // Where a state inside the step is needed, that has to be good enough too.
-            let now = Step { t0: t, t1: t_new, y_new: &cache.y_new, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
+            let now = Step {
+                t0: t,
+                t1: t_new,
+                h: signed,
+                y_new: &cache.y_new,
+                inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at),
+            };
             let some = |at: f64, which: &[usize], out: &mut [f64]| sum_up_some(which, out, &y[..n], &s.z, &weights(at));
             if track.inside(p, save, &now, &some) {
                 sum_up(&mut cache.residual, &cache.zero[..n], &s.z, &weight_slopes(LOOK).map(|c| c / signed));
@@ -549,7 +556,8 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
         }
         // Save states, and find the first event in the step, if there is one.
         r.accepted += 1;
-        let now = Step { t0: t, t1: t_new, y_new: &cache.y_new, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
+        let now =
+            Step { t0: t, t1: t_new, h: signed, y_new: &cache.y_new, inside: |at: f64, out: &mut [f64]| collocation_all(out, n, y, &s.z, &x.z, at) };
         let (after, here) = track.go_on(p, save, &now);
         copy(y, track.state(&cache.y_new));
         x.next();
@@ -561,6 +569,7 @@ fn radau_steps<P: OdeProblem, A: StepAtol>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        clock.advance(signed, t, restart);
         step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         if A::LEARNS {
             scale_atol(step_atol.options(asked), by, &mut inner_atol);

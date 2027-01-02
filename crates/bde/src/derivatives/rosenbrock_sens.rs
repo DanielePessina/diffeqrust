@@ -277,15 +277,14 @@ impl Tape {
         stages.zip(&self.coefficients.d).all(|(i, d)| c.add(p, self.times[s.at], y, &self.hessian_products.k[i * n..(i + 1) * n], s.h * d))
     }
 
-    /// `b.state` belongs to the time `t` in the step `s`: gives the stages and both states their shares, as in `between`.
-    pub(crate) fn spread_rosenbrock(&self, b: &mut AdjointState, s: TapeEntry, t: f64) {
+    /// `b.state` belongs to the point `x` of a step: gives the stages and both states their shares, as in `between`.
+    pub(crate) fn spread_rosenbrock(&self, b: &mut AdjointState, x: f64) {
         let stages = self.coefficients.stages;
         let (end, start) = (stages, stages + 1);
-        if t == s.t {
+        if x == 1.0 {
             b.give(end, 1.0);
             return;
         }
-        let x = 1.0 + (t - s.t) / s.h;
         b.give(start, 1.0 - x);
         b.give(end, x);
         let terms = self.coefficients.dense.len() / stages;

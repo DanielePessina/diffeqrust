@@ -6,7 +6,7 @@ from .symbols import noting
 
 
 class Reading:
-    """What `Model` needs to know. All formulas are in the form of `way`, `BySymbols` or `ByLoops` in ways.py.
+    """What `Model` needs to know. All formulas are in the form of `way`, `BySymbols` or `ByNotes` in ways.py.
 
     `states` has the position of each state by name, and `balanced` those without a rate of change: their equations have to be zero.
     Behind the states come what `outputs` integrates, `integrals` of them. `switches` are the comparisons at which the solver stops:

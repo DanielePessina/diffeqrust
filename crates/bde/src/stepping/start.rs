@@ -4,7 +4,6 @@ use crate::derivatives::sens::{ForwardSensitivities, StateDerivative};
 use crate::methods::rosenbrock::SolverCache;
 use crate::options::{SolverOptions, Status};
 use crate::problem::OdeProblem;
-use crate::stepping::size::least_step;
 use crate::stepping::track::{EventTracker, SavedStates};
 use crate::vector::{all_finite, copy, scaled_norm};
 
@@ -149,13 +148,13 @@ impl SolverCache {
 }
 
 /// A careful first step size, from the slope in `slope`.
-pub(crate) fn first_size(slope: &[f64], y: &[f64], t: f64, span: f64, o: SolverOptions<'_>) -> f64 {
+pub(crate) fn first_size(slope: &[f64], y: &[f64], span: f64, o: SolverOptions<'_>) -> f64 {
     // Sizes of the state and its slope, in units of the tolerance.
     let (size, speed) = (scaled_norm(y, y, y, o), scaled_norm(slope, y, y, o));
     // A step that changes the state by about 1%.
     let h = 0.01 * size.max(1e-3) / speed;
     // But normally at most a thousandth of the way.
-    let most = (1e-3 * span).max(4.0 * least_step(t)).min(span);
+    let most = 1e-3 * span;
     if h.is_finite() { h.min(most) } else { most }
 }
 

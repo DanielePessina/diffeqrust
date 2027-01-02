@@ -14,7 +14,7 @@ use crate::methods::rosenbrock::SolverCache;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
 use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{LastStep, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::size::{LastStep, StepClock, fit_step, initial_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, for_size, larger, scaled_norm, sum_up, sum_up_some};
@@ -140,7 +140,11 @@ fn solve_stages<M: Dirk, P: OdeProblem, const N: usize>(
 /// With `only`, the other equations are left alone: then the states without a rate are the only ones that this moves.
 fn bind_slope<P: OdeProblem>(cache: &mut SolverCache, p: &mut P, t: f64, from: usize, to: usize, dt: f64, only: bool) {
     let n = cache.linear.n;
-    let d = (t + dt) - t;
+    // A step can be too short to see the time move in it. Then see over a longer time how the time changes the constraints, with the state left alone.
+    let seen = (t + dt) - t;
+    let long = dt.signum() * 1e-8 * t.abs();
+    let apart = seen.abs() < 1e-15 * t.abs() && !p.autonomous();
+    let d = if apart || seen == 0.0 { dt } else { seen };
     // A state a little further along the slope.
     for i in 0..n {
         cache.residual[i] = cache.y_new[i] + d * cache.k[from * n + i];
@@ -150,6 +154,12 @@ fn bind_slope<P: OdeProblem>(cache: &mut SolverCache, p: &mut P, t: f64, from: u
     p.rhs(t + d, &cache.residual, &mut cache.time_derivative);
     for i in 0..n {
         cache.linear_rhs[i] = if cache.linear.is_constraint[i] { (cache.time_derivative[i] - cache.f[i]) / d } else { 0.0 };
+    }
+    if apart {
+        p.rhs(t + long, &cache.y_new[..n], &mut cache.time_derivative);
+        for i in (0..n).filter(|&i| cache.linear.is_constraint[i]) {
+            cache.linear_rhs[i] += (cache.time_derivative[i] - cache.f[i]) / ((t + long) - t);
+        }
     }
     // Correct the slope for that.
     cache.linear.solve(&mut cache.linear_rhs);
@@ -297,6 +307,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
     let mut last_step = LastStep::default();
     // Where the solve stands: time and step size.
     let mut t = t0;
+    let mut clock = StepClock::new(t0);
     let mut h = 0.0f64;
     let mut restart = true;
     let mut rejected = false;
@@ -343,7 +354,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
                     break;
                 }
                 copy(&mut cache.k[..n], &cache.time_derivative);
-                h = first_size(&cache.time_derivative, &y[..n], t, left, step_atol.options_for_first_size(asked));
+                h = first_size(&cache.time_derivative, &y[..n], left, step_atol.options_for_first_size(asked));
                 // A better slope for states inside the first step.
                 if bind {
                     copy(&mut cache.y_new[..n], &y[..n]);
@@ -394,7 +405,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         // Do not step past the goal, and avoid a tiny last step.
         let (step, last) = fit_step(h, left);
         // Give up if the step is lost in the rounding of t.
-        if !last && step <= least_step(t) {
+        if !last && step <= clock.least_step() {
             r.status = trouble;
             break;
         }
@@ -471,7 +482,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         cache.linear.solve(&mut cache.linear_rhs);
         let mut err = scaled_norm(&cache.linear_rhs, &y[..n], &cache.y_new[..n], o);
         // Where the step ends. States inside it may need a better slope there.
-        let t_new = if last { goal } else { t + signed };
+        let t_new = if last { goal } else { clock.after(signed) };
         if bind && err <= 1.0 {
             bind_slope(cache, p, t_new, s - 1, s + 1, 1e-6 * signed, wanted);
             r.evals += 2;
@@ -480,6 +491,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         let now = Step {
             t0: t,
             t1: t_new,
+            h: signed,
             y_new: &cache.y_new,
             inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
         };
@@ -531,6 +543,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         let now = Step {
             t0: t,
             t1: t_new,
+            h: signed,
             y_new: &cache.y_new,
             inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
         };
@@ -547,6 +560,7 @@ fn dirk_steps<M: Dirk, P: OdeProblem, A: StepAtol>(
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
             break;
         }
+        clock.advance(signed, t, restart);
         step_atol.update(&y[..n], asked.rtol, &mut track.state_derivative.atol);
         // The last stage is the new state, so its slope starts the next step.
         cache.k.copy_within((s - 1) * n..s * n, 0);

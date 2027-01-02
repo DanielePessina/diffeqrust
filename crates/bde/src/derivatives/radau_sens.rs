@@ -262,10 +262,10 @@ impl RadauSensitivities {
 
 // Back.
 
-/// `b.state` belongs to the time `t` in the step `s`: gives the stages `z` and the state at the start their shares, as in `collocation`. The state at the
+/// `b.state` belongs to the point `x` of a step: gives the stages `z` and the state at the start their shares, as in `collocation`. The state at the
 /// end is `y + z_3`.
-pub(crate) fn spread_radau(b: &mut AdjointState, s: TapeEntry, t: f64) {
-    let c = if t == s.t { [0.0, 0.0, 1.0] } else { weights(1.0 + (t - s.t) / s.h) };
+pub(crate) fn spread_radau(b: &mut AdjointState, x: f64) {
+    let c = if x == 1.0 { [0.0, 0.0, 1.0] } else { weights(x) };
     for (i, &c) in c.iter().enumerate() {
         b.give(i, c);
     }

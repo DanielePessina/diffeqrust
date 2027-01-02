@@ -6,6 +6,9 @@
 mod batch;
 mod choose;
 mod derivatives;
+#[cfg(test)]
+#[path = "tests/late_start_tests.rs"]
+mod late_start_tests;
 mod linear;
 mod methods;
 mod options;

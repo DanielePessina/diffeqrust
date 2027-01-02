@@ -657,16 +657,28 @@ impl OdeProblem for Broken {
     }
 }
 
+/// `y' = y^2`.
+struct Explosion;
+impl OdeProblem for Explosion {
+    fn n_states(&self) -> usize {
+        1
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out[0] = y[0] * y[0];
+    }
+}
+
 #[test]
 fn a_solve_that_has_to_give_up_says_why() {
     for method in ALL {
         // Beyond 0.5 nothing is finite.
         let r = run(method, &mut Broken, &mut [0.0], 0.0, 1.0, SolverOptions::default(), &mut SavedStates::none());
         assert!(r.status == Status::NonFinite && (r.t - 0.5).abs() < 1e-7);
-        // So far from zero, the time cannot move by less than 1e-5. This start needs that, but each number is finite.
-        let mut q = Chemistry { dae: false, way: 1.0 };
-        let o = SolverOptions { rtol: 1e-12, atol: 1e-18.into(), ..Default::default() };
-        let r = run(method, &mut q, &mut [1.0, 0.0, 0.0], 1e11, 1.1e11, o, &mut SavedStates::none());
-        assert_eq!(r.status, Status::StepTooSmall);
+        // The solution is 1 / (1 - t), so each step is good only if it is shorter than the one before. Each number is finite.
+        for t0 in [0.0, 1e6] {
+            let o = SolverOptions { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() };
+            let r = run(method, &mut Explosion, &mut [1.0], t0, t0 + 2.0, o, &mut SavedStates::none());
+            assert!(r.status == Status::StepTooSmall && (r.t - t0 - 1.0).abs() < 1e-3, "{method:?} {t0} {:?} {}", r.status, r.t);
+        }
     }
 }

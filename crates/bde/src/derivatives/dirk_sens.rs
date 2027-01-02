@@ -163,15 +163,15 @@ impl Tape {
         true
     }
 
-    /// `b.state` belongs to the time `t` in the step `s`: gives the slopes and both states their shares, as in `within`.
-    pub(crate) fn spread_dirk(&self, b: &mut AdjointState, s: TapeEntry, t: f64) {
+    /// `b.state` belongs to the point `x` of the step `s`: gives the slopes and both states their shares, as in `within`.
+    pub(crate) fn spread_dirk(&self, b: &mut AdjointState, s: TapeEntry, x: f64) {
         let last = self.coefficients.stages - 1;
         let (end, start) = (last + 1, last + 2);
-        if t == s.t {
+        if x == 1.0 {
             b.give(end, 1.0);
             return;
         }
-        let [way, first, slope, others] = parts(1.0 + (t - s.t) / s.h);
+        let [way, first, slope, others] = parts(x);
         b.give(start, 1.0 - way);
         b.give(end, way);
         b.give(0, first * s.h);

@@ -63,7 +63,7 @@ def test_terms_that_come_together_are_added_once():
         a, b = y[0] * y[1], p.back * y[2]
         return [sum([y[0], y[1], -a, b]), sum([y[1], y[2], -a, b]), sum([y[0], y[2], 2 * a, -2 * b])]
 
-    read = Reading(ways.ByLoops(), rhs, np.ones(3), Shape({"back": 0.5}, "parameter"), {}, None)
+    read = Reading(ways.ByNotes(), rhs, np.ones(3), Shape({"back": 0.5}, "parameter"), {}, None)
     trace = read.way.trace(read.equations)
     assert len(trace.term) == 12
     assert share_sums(trace)
@@ -72,7 +72,7 @@ def test_terms_that_come_together_are_added_once():
 
 def test_more_inputs_than_steps():
     """The place of an input in the array can be larger than the number of steps."""
-    read = Reading(ways.ByLoops(), lambda t, y, p: [p.k * y[0], -p.k * y[0]], np.ones(2), Shape({"unused": np.ones(50), "k": 0.5}, "parameter"), {}, None)
+    read = Reading(ways.ByNotes(), lambda t, y, p: [p.k * y[0], -p.k * y[0]], np.ones(2), Shape({"unused": np.ones(50), "k": 0.5}, "parameter"), {}, None)
     assert not share_sums(read.way.trace(read.equations))
 
 

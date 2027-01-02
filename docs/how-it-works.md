@@ -88,7 +88,7 @@ Forwards costs more with each parameter, backwards hardly. More: [Sensitivities]
 `compile/` has what makes machine code of a model. The files around it have what a user calls.
 
 1. `compile/symbols.py` calls the user's function once, with symbols instead of numbers. That gives formulas.
-2. `compile/formulas.py` derives the Jacobian and the other derivatives with SymEngine, and `machine.py` makes machine code of all formulas in memory, with LLVM. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks. See [loops.md](loops.md).
+2. `compile/formulas.py` derives the Jacobian and the other derivatives with SymEngine, and `machine.py` makes machine code of all formulas in memory, with LLVM. Large models take another way: `loops.py` finds equal formulas, and `machine.py` makes loops of them, or `written.py` long code without loops for networks and for models with few equal formulas. See [loops.md](loops.md).
 3. `_core.py` passes the addresses of that code to the Rust library, `libbde_capi`.
 4. `crates/capi/src/model.rs` makes a `bde::OdeProblem` of them, and `prepared.rs` next to it solves one or many. The solver then runs without going back to Python.
 

@@ -10,7 +10,7 @@ use crate::methods::rosenbrock_tableaus::Rosenbrock;
 use crate::options::{Atol, SolveReport, SolverOptions, Status, valid, why_failed};
 use crate::problem::OdeProblem;
 use crate::stepping::adaptive_atol::{AdaptiveAtol, FixedAtol, StepAtol};
-use crate::stepping::size::{StepSizeController, fit_step, initial_step, least_step, next_goal};
+use crate::stepping::size::{StepClock, StepSizeController, fit_step, initial_step, next_goal};
 use crate::stepping::start::{first_size, ready};
 use crate::stepping::track::{BETWEEN, EventTracker, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up, sum_up_some};
@@ -228,6 +228,7 @@ pub(crate) struct RosenbrockState {
     pub(crate) dir: f64,
     pub(crate) h_max: f64,
     pub(crate) t: f64,
+    pub(crate) clock: StepClock,
     pub(crate) h: f64,
     pub(crate) control: StepSizeController,
     /// What is ready at `(t, y)`: the derivative `f0`, and the Jacobian with df/dt.
@@ -281,6 +282,7 @@ impl RosenbrockState {
             dir: track.dir,
             h_max: o.longest(t1 - t0),
             t: t0,
+            clock: StepClock::new(t0),
             h: 0.0,
             control: StepSizeController::new(M::embedded_order()),
             have_f: false,
@@ -350,7 +352,7 @@ impl RosenbrockState {
                 self.end(Status::Inconsistent);
                 return false;
             }
-            self.h = first_size(&cache.time_derivative, &y[..n], t, left, o);
+            self.h = first_size(&cache.time_derivative, &y[..n], left, o);
         }
         if self.wanted && self.track.spoiled(&mut save.tape, t) {
             self.end(Status::NoDerivative);
@@ -396,13 +398,13 @@ impl RosenbrockState {
         // Do not step past the goal, and avoid a tiny last step.
         let (step, last) = fit_step(self.h, left);
         // Give up if the step is lost in the rounding of t.
-        if !last && step <= least_step(t) {
+        if !last && step <= self.clock.least_step() {
             self.end(self.trouble);
             return false;
         }
         // The step to try, and the Jacobian (df/dy) for it.
         self.step = self.dir * step;
-        self.t_new = if last { goal } else { t + self.step };
+        self.t_new = if last { goal } else { self.clock.after(self.step) };
         if !self.have_j {
             self.differentiate(p, &y[..n], o, cache);
         }
@@ -491,6 +493,7 @@ impl RosenbrockState {
         let now = Step {
             t0: self.t,
             t1: self.t_new,
+            h: self.step,
             y_new: &cache.y_new,
             inside: |x: f64, out: &mut [f64]| between_all::<M>(x, n, y, &cache.y_new, &cache.k, out),
         };
@@ -554,6 +557,7 @@ impl RosenbrockState {
         let now = Step {
             t0: self.t,
             t1: self.t_new,
+            h: self.step,
             y_new: &cache.y_new,
             inside: |x: f64, out: &mut [f64]| between_all::<M>(x, cache.linear.n, y, &cache.y_new, &cache.k, out),
         };
@@ -564,6 +568,7 @@ impl RosenbrockState {
         self.have_f = false;
         // An event, a stop or the end may be there.
         self.done = self.track.arrive(p, save, after, at, self.goal, self.t1, y, &mut self.report, &mut self.restart);
+        self.clock.advance(self.step, at, self.restart);
         // The last stage already has f for the next step.
         if last_is_first::<M>() && !self.restart {
             copy(&mut self.f0, &cache.f);

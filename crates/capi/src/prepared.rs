@@ -9,7 +9,7 @@ use super::border::{CompiledFunction, guard, slice, slice_mut};
 use super::dense;
 use super::handles::Handles;
 use super::matrices::{CompiledMatrix, FunctionDerivatives, SensitivityDirections};
-use super::model::{CompiledModel, CompiledModelState, CompiledProblem, EventSchedule, ModelDerivatives};
+use super::model::{CompiledModel, CompiledModelState, CompiledProblem, EventSchedule, Jump, ModelDerivatives};
 use super::places::BatchResultBuffers;
 use super::{atol_of, kept, linear_of, method_of, tell};
 use bde::{BatchInput, BatchResult, Method, SavedStates, SolverCache, SolverOptions, SparsityPattern, Status, integrate};
@@ -23,9 +23,8 @@ static RECORDED: Handles<Arc<RecordedSolve>> = Handles::new();
 struct PreparedModel {
     cache: SolverCache,
     model: CompiledModel,
-    /// The jumps of the last solve or batch, one solve after another, and when they happened.
-    jumped: Vec<usize>,
-    jumped_at: Vec<f64>,
+    /// The jumps of the last solve or batch, one solve after another.
+    jumps: Vec<Jump>,
 }
 
 /// Studies a model with `n` states, once for many solves. `starts` and `rows` are the pattern of df/dy by columns, and
@@ -95,7 +94,7 @@ pub unsafe extern "C" fn bde_model_new(
         let nothing = EventSchedule { stops: vec![], which: vec![], amounts: vec![], by_time: vec![], by_amount: vec![], given: 0 };
         let live = CompiledModelState::new(&parts, &[], SensitivityDirections::each(0), nothing);
         let cache = SolverCache::new(&CompiledProblem { model: &parts, state: live });
-        MODELS.add(PreparedModel { cache, model: parts, jumped: vec![], jumped_at: vec![] })
+        MODELS.add(PreparedModel { cache, model: parts, jumps: vec![] })
     })
 }
 
@@ -234,12 +233,15 @@ struct RecordedSolve {
     count: usize,
 }
 
-/// What is kept of a solve until the batch is done: its jumps, when they happened, and the rest if it is recorded.
-type Kept = (Vec<usize>, Vec<f64>, Option<Arc<RecordedSolve>>);
+/// What is kept of a solve until the batch is done: its jumps, and the rest if it is recorded.
+struct FinishedSolve {
+    jumps: Vec<Jump>,
+    recorded: Option<Arc<RecordedSolve>>,
+}
 
 impl BatchResultBuffers<'_> {
     /// Fills the place of solve `i`, with NaN for the states that it did not come to.
-    fn fill(&self, i: usize, n: usize, mut live: CompiledModelState, solved: BatchResult, record: bool) -> Kept {
+    fn fill(&self, i: usize, n: usize, mut live: CompiledModelState, solved: BatchResult, record: bool) -> FinishedSolve {
         let BatchResult { y, report, mut saves } = solved;
         let place = self.take(i);
         place.y.copy_from_slice(&y);
@@ -252,13 +254,13 @@ impl BatchResultBuffers<'_> {
         let shown = if record { n } else { y.len() };
         place.counters[5] = count / shown.max(1);
         place.counters[6] = live.switches;
-        place.counters[7] = live.jumped.len();
+        place.counters[7] = live.jumps.len();
         // At last: now it is a result.
         *place.code = code;
-        let (jumped, jumped_at) = (mem::take(&mut live.jumped), mem::take(&mut live.jumped_at));
+        let jumps = mem::take(&mut live.jumps);
         saves.states = vec![];
         let record = record && matches!(report.status, Status::Success | Status::Stopped);
-        (jumped, jumped_at, record.then(|| Arc::new(RecordedSolve { state: live, saves, count })))
+        FinishedSolve { jumps, recorded: record.then(|| Arc::new(RecordedSolve { state: live, saves, count })) }
     }
 }
 
@@ -308,7 +310,7 @@ impl BatchRequest<'_> {
         method: Method,
         o: SolverOptions<'_>,
         cache: &mut SolverCache,
-    ) -> Vec<Kept> {
+    ) -> Vec<FinishedSolve> {
         let count = self.t0s.len();
         let start = |i| self.start(i, part(y, i, y.len() / count).to_vec(), parts);
         let finish = |i, p: CompiledProblem<'_>, solved| places.fill(i, p.model.n, p.state, solved, !self.limits.is_empty());
@@ -501,16 +503,14 @@ pub unsafe extern "C" fn bde_model_solve(
         let first = y.to_vec();
         let places = BatchResultBuffers::new(y, states, ends, counters, codes);
         MODELS.with(handle, |ready| {
-            let PreparedModel { cache: work, model: parts, jumped, jumped_at } = ready;
+            let PreparedModel { cache: work, model: parts, jumps } = ready;
             // The first time, for all threads and all later solves.
             work.ready(method);
             work.set_library(library);
-            jumped.clear();
-            jumped_at.clear();
-            for (i, (which, at, kept)) in batch.solve_all(&first, &places, parts, method, o, work).into_iter().enumerate() {
-                jumped.extend(which);
-                jumped_at.extend(at);
-                if let Some(one) = kept {
+            jumps.clear();
+            for (i, solve) in batch.solve_all(&first, &places, parts, method, o, work).into_iter().enumerate() {
+                jumps.extend(solve.jumps);
+                if let Some(one) = solve.recorded {
                     recorded[i] = RECORDED.add(one);
                 }
             }
@@ -604,8 +604,10 @@ pub unsafe extern "C" fn bde_model_jumps(handle: u64, which: *mut usize, which_l
         // SAFETY: the caller promises that the arrays are as long as given, and that they do not overlap.
         let (which, at) = unsafe { (slice_mut(which, which_len), slice_mut(at, at_len)) };
         MODELS.with(handle, |ready| {
-            which.copy_from_slice(&ready.jumped[..which.len()]);
-            at.copy_from_slice(&ready.jumped_at[..at.len()]);
+            let count = which.len();
+            for ((which, at), jump) in which.iter_mut().zip(at).zip(&ready.jumps[..count]) {
+                (*which, *at) = (jump.which, jump.t);
+            }
         });
     });
 }

@@ -10,7 +10,7 @@ from diffeqrust import BDF, Event, Model, Rodas5P, add, balance, cache, integral
 from diffeqrust.compile import ways
 from diffeqrust.compile import notes as N
 from diffeqrust.compile.arrays import Recorder
-from diffeqrust.compile.functions import LoopFunction
+from diffeqrust.compile.functions import TracedFunction
 from diffeqrust.compile.machine import Loaded
 from diffeqrust.compile.reading import Reading
 from diffeqrust.shape import Shape
@@ -23,6 +23,13 @@ def small(monkeypatch):
     """Loops also for small models."""
     monkeypatch.setattr(ways, "SMALL", 0)
     monkeypatch.setattr(ways, "ALIKE", 0)
+
+
+@pytest.fixture(params=["loops", "each step once"])
+def either(request, small, monkeypatch):
+    """Both kinds of code that are made from the notes."""
+    if request.param != "loops":
+        monkeypatch.setattr(ways, "ALIKE", np.inf)
 
 
 def dense(function, x):
@@ -39,7 +46,7 @@ def dense(function, x):
 def same(rhs, start, parameters=None, points=2, tolerance=1e-12, t=0.7, **more):
     """Makes the model both ways, and compares the equations and their derivatives at random points near the start. Returns the one with loops."""
     loops, usual = Model(rhs, start, parameters, compile="auto", **more), Model(rhs, start, parameters, compile="quick", **more)
-    assert isinstance(loops.f, LoopFunction) and isinstance(loops.f.code, Loaded)
+    assert isinstance(loops.f, TracedFunction) and isinstance(loops.f.code, Loaded)
     random = np.random.default_rng(0)
     p = np.array(usual._usual).ravel()
     y = usual.start.code(usual._inputs_for(p[None]))[0]
@@ -54,7 +61,7 @@ def same(rhs, start, parameters=None, points=2, tolerance=1e-12, t=0.7, **more):
 
 
 @pytest.mark.parametrize("model", loop_models.ALL, ids=lambda f: f.__name__)
-def test_models(small, model):
+def test_models(either, model):
     rhs, start, parameters, *more = model()
     same(rhs, start, parameters, **(more[0] if more else {}))
 
@@ -100,7 +107,7 @@ def _banded():
 
 
 @pytest.mark.parametrize("name", FUNCTIONS)
-def test_numpy(small, name):
+def test_numpy(either, name):
     """A sum of all numbers that the function gives, each with another weight, is the equation of `b`."""
     def rhs(t, y, p):
         found = FUNCTIONS[name](y.a, p.k * y.b)
@@ -112,7 +119,7 @@ def test_numpy(small, name):
 
 # ---- Random models: random steps on arrays, each of which reads some that came before.
 @pytest.mark.parametrize("seed", range(12))
-def test_random_models(small, seed):
+def test_random_models(either, seed):
     random = np.random.default_rng(seed)
     n = int(random.integers(3, 12))
     steps = [
@@ -148,7 +155,7 @@ def everything(compile):
 
 
 @pytest.fixture
-def both(small):
+def both(either):
     return everything("auto"), everything("quick")
 
 
@@ -171,7 +178,7 @@ def test_gradients(both, method):
     for m in both:
         r = m.solve(TIMES, schedule=PLAN, record=True, **tight(method))
         found.append(r.backward({"drug": np.ones((13, CELLS))}).parameters)
-    assert all(isinstance(f, LoopFunction) for f in (both[0].f, both[0].f.along()))
+    assert all(isinstance(f, TracedFunction) for f in (both[0].f, both[0].f.along()))
     for name in found[0]:
         np.testing.assert_allclose(found[0][name], found[1][name], rtol=1e-6)
 
@@ -179,7 +186,7 @@ def test_gradients(both, method):
 def test_what_a_recorded_solve_asks_for(both):
     """In one function with loops, the same as from the matrices."""
     loops = both[0]._moved
-    assert isinstance(loops, LoopFunction)
+    assert isinstance(loops, TracedFunction)
     x = moved_inputs(both[0])
     np.testing.assert_allclose(loops.code(x), from_matrices(both[0], x), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(both[1]._moved.code(x), loops.code(x), rtol=1e-12, atol=1e-12)
@@ -208,30 +215,17 @@ def test_an_unknown_function_is_named_with_its_line():
     assert (file, line) == ("test_loops.py", here + 3) and "norm" in message
 
 
-def test_a_long_recurrence_goes_the_slow_way(monkeypatch):
-    here = test_a_long_recurrence_goes_the_slow_way.__code__.co_firstlineno
-    def rhs(t, y, p):
-        found = [y[0]]
-        for i in range(1, 1500):
-            found.append(np.sin(found[-1]) + y[i % 300])
-        return np.array(found[-300:])
-    monkeypatch.setattr(ways.BySymbols, "function", lambda *_, **more: None)  # What follows is not of interest, and slow.
-    with pytest.warns(UserWarning, match="that need each other") as caught, pytest.raises(AttributeError):
-        Model(rhs, np.ones(300), compile="auto")
-    assert lines_of(caught)[0][:2] == ("test_loops.py", here + 5)
-
-
 def test_small_models_have_no_loops_and_no_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         m = Model(lambda t, y, p: -np.exp(y), np.ones(5), compile="auto")
-    assert not isinstance(m.f, LoopFunction) and m._levels == ways.SOON
+    assert not isinstance(m.f, TracedFunction) and m._levels == ways.SOON
 
 
 @pytest.mark.parametrize("compile", ["quick", "optimized"])
 def test_a_choice_of_the_user_counts(compile):
     m = Model(lambda t, y, p: -np.exp(y), np.ones(500 if compile == "optimized" else 2500), compile=compile)
-    assert not isinstance(m.f, LoopFunction)
+    assert not isinstance(m.f, TracedFunction)
 
 
 # ---- On disk.
@@ -257,7 +251,7 @@ def test_one_wrong_result_among_many_is_found():
     change = lambda t, y, p: {"x": 2 * y.x}
 
     def read(rhs=lambda t, y, p: {"x": ok(t, y, p)}, start=None, events=None, outputs=None):
-        return Reading(ways.ByLoops(), rhs, start or {"x": np.ones(n)}, Shape({"k": 1.0}, "parameter"), events or {}, outputs)
+        return Reading(ways.ByNotes(), rhs, start or {"x": np.ones(n)}, Shape({"k": 1.0}, "parameter"), events or {}, outputs)
 
     def put(at, wrong):
         """All results as they are, and one wrong one."""
