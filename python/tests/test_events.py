@@ -268,10 +268,10 @@ def test_mistakes_in_an_event_are_explained():
             call()
 
 
-@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByLoops])
+@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByNotes])
 def test_many_conditions_searched_at_once(monkeypatch, way):
     """The solver is told what each condition reads. Without that it searches one after another, and must find the same."""
-    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByLoops else 10**6)
+    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByNotes else 10**6)
     n, w = 60, np.linspace(1, 2, 60)
 
     def when(i):
@@ -285,7 +285,7 @@ def test_many_conditions_searched_at_once(monkeypatch, way):
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # It would say so if there were no loops.
         told, untold = model(), model()
-    assert isinstance(told.conditions, functions.LoopFunction) == (way is ways.ByLoops)
+    assert isinstance(told.conditions, functions.TracedFunction) == (way is ways.ByNotes)
     starts, rows = (a.tolist() for a in told._condition_reads)
     reads = [rows[a:b] for a, b in zip(starts, starts[1:])]
     assert reads[:5] == [[0], [0], [1, 2], [2, 2 * n], [3]]  # First the switch in the equations.
@@ -330,10 +330,10 @@ def random_model(r):
     return Model(rhs, np.concatenate([np.zeros(n), top, [0.0]]), {"one": 1.0}, events=events, outputs=outputs)
 
 
-@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByLoops])
+@pytest.mark.parametrize("way", [ways.BySymbols, ways.ByNotes])
 @pytest.mark.parametrize("seed", range(4))
 def test_random_conditions_read_what_the_solver_is_told(monkeypatch, way, seed):
-    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByLoops else 10**6)
+    monkeypatch.setattr(ways, "SMALL", 0 if way is ways.ByNotes else 10**6)
     monkeypatch.setattr(ways, "ALIKE", 0)
     r = np.random.default_rng(seed)
     m = random_model(r)

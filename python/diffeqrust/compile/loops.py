@@ -14,7 +14,6 @@ FORMULAS = {
     N.EXP: se.exp, N.LOG: se.log, N.SIN: se.sin, N.COS: se.cos, N.TAN: se.tan, N.ASIN: se.asin, N.ACOS: se.acos, N.ATAN: se.atan, N.SINH: se.sinh, N.COSH: se.cosh, N.TANH: se.tanh,
     N.LESS: lambda a, b: a < b, N.LESS_EQUAL: lambda a, b: a <= b, N.AND: se.And, N.OR: se.Or, N.NOT: se.Not, N.WHERE: lambda c, a, b: se.Piecewise((a, c), (b, True)),
 }
-DEEPEST = 1000   # Steps that need each other, one after another.
 MOST_LOOPS = 300  # In one function.
 MOST_DERIVATIVES = 1000  # The same for derivatives, of which one loop can have several.
 MOST_FORMS = 1 << 17  # So many different formulas, stored values left out. Twice as many fit into the 18 bits that `View` has for each.
@@ -81,21 +80,28 @@ class Trace:
         self.owner, self.term = owner[order], term[order]
 
     def _levels(self):
-        """All rows, in groups that need only the groups before them."""
+        """All rows, in groups that need only the groups before them. Each step is looked at once, when the last one that it reads is there."""
         known = self.op <= N.INPUT
-        levels, todo = [np.flatnonzero(known)], np.flatnonzero(~known & ~self.inner)
-        done = np.append(known, True)  # The last one is for -1.
-        while len(todo):
-            sums = self.op[todo] == N.SUM
-            ready = done[self.a[todo]] & done[self.b[todo]] & done[self.c[todo]] | sums
-            terms, which = self.terms_of(todo[sums])
-            ready[np.flatnonzero(sums)[which[~done[terms]]]] = False
-            if len(levels) > DEEPEST or not ready.any():
-                raise TooMuch(f"more than {DEEPEST} steps that need each other", self.origin[todo])
-            levels.append(todo[ready])
-            done[todo[ready]] = True
-            todo = todo[~ready]
-        return levels
+        rest = np.flatnonzero((self.op > N.SUM) & ~self.inner)
+        read = np.concatenate([self.a[rest], self.b[rest], self.c[rest], self.term])
+        user = np.concatenate([rest, rest, rest, self.owner])
+        there = (read >= 0) & ~self.inner[user]
+        read, user = read[there], user[there]
+        waits = np.bincount(user, minlength=len(known))  # For how many reads each row still waits.
+        order = np.argsort(read, kind="stable")
+        user, first = user[order], np.append(0, np.cumsum(np.bincount(read, minlength=len(known))))
+        levels, now = [np.flatnonzero(known)], np.flatnonzero(known)
+        nothing = np.flatnonzero(~known & ~self.inner & (waits == 0))  # Sums without terms.
+        while True:
+            counts = first[now + 1] - first[now]
+            found = user[np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts) + np.repeat(first[now], counts)]
+            found, times = np.unique(found, return_counts=True)
+            waits[found] -= times
+            now = np.append(nothing, found[waits[found] == 0])
+            nothing = nothing[:0]
+            if not len(now):
+                return levels
+            levels.append(now)
 
     def extend(self, steps, owner, term):
         """Puts new rows behind the others, (op, a, b, value) for each, and gives all sums new terms. What nobody needs then is `inner`."""
@@ -274,8 +280,8 @@ class View:
         return FORMULAS[op](*(self.formula(side[rows], slots) for side in (t.a, t.b, t.c) if side[one] >= 0))
 
 
-def _storing(view, needed):
-    """The loops that work out the stored values `needed`, in an order that is possible."""
+def _storing(view, needed, most=MOST_LOOPS):
+    """The loops that work out the stored values `needed`, in an order that is possible. `most`: how many there may be."""
     t, loops = view.t, []
     for stage in np.unique(view.stage[needed]):
         now = needed[view.stage[needed] == stage]
@@ -287,8 +293,8 @@ def _storing(view, needed):
         for at in view.groups(terms):
             slots = Slots()
             loops.append(Loop(slots, [(sums[which[at]], view.formula(terms[at], slots))], "stored", True))
-        if len(loops) > MOST_LOOPS:
-            raise TooMuch(f"more than {MOST_LOOPS} different steps", t.origin[needed])
+        if len(loops) > most:
+            raise TooMuch(f"more than {most} different steps", t.origin[needed])
     return loops
 
 
@@ -309,7 +315,7 @@ def _uses(t):
 
 def values(t, written=False):
     """The loops for the results themselves. What is read more than once is stored. For code that is written out, `-x` is not, but then `x` is:
-    a sum can subtract it."""
+    a sum can subtract it. Such code may have any number of loops."""
     numbers, uses = (t.op > N.SUM) & ~np.isin(t.op, N.CONDITIONS), _uses(t)
     if written:
         minus = t.op == N.NEG
@@ -317,9 +323,10 @@ def values(t, written=False):
         stored = (t.op == N.SUM) | numbers & ~minus & (uses > 1)
     else:
         stored = (t.op == N.SUM) | numbers & _whole_steps(t, numbers & (uses > 1))
+    stored |= _long(t, always=written)
     view = View(t, stored)
     needed = np.concatenate([np.empty(0, np.int64), *(rows[stored[rows]] for rows in t.levels[1:])])
-    loops = _storing(view, np.sort(needed))
+    loops = _storing(view, np.sort(needed), np.inf if written else MOST_LOOPS)
     for at in view.groups(t.out):
         slots = Slots()
         loops.append(Loop(slots, [(at, view.formula(t.out[at], slots))], "out", False))
@@ -337,15 +344,15 @@ def written_size(t):
     return float(size[t.out].sum())
 
 
-def _long(t):
-    """What is stored for derivatives besides sums: values with a long formula that several others read."""
+def _long(t, always=False):
+    """What is stored for derivatives besides sums: values with a long formula that several others read. `always`: all with a long formula."""
     size = np.ones(len(t.op) + 1)
     size[-1] = 0
     barrier, often = np.zeros(len(t.op), bool), _uses(t) > 1
     for rows in t.levels[1:]:
         rows = rows[t.op[rows] != N.SUM]
         size[rows] = 1 + size[t.a[rows]] + size[t.b[rows]] + size[t.c[rows]]
-        long = rows[(size[rows] > LONG) & (often[rows] | (size[rows] > 10 * LONG)) & ~np.isin(t.op[rows], N.CONDITIONS)]
+        long = rows[(size[rows] > LONG) & (always | often[rows] | (size[rows] > 10 * LONG)) & ~np.isin(t.op[rows], N.CONDITIONS)]
         barrier[long], size[long] = True, 1
     return _whole_steps(t, barrier) & (t.op > N.SUM) if barrier.any() else barrier
 
@@ -375,6 +382,7 @@ class Slopes:
     def _follow(self, rows, results, before, factor, direct, inside=False):
         """`rows` are values with one formula, and `results` change with them by `factor`, a formula of the slots `before`."""
         self._passes += len(rows)
+        self._count += 1  # Also of ways that lead nowhere yet: where each step reads the one before twice, their number doubles with each.
         if self._passes > N.ROWS:
             raise TooMuch("too many ways from a state to an equation", self.t.origin[rows])
         if self._count > MOST_DERIVATIVES:

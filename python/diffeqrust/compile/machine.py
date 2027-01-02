@@ -16,6 +16,7 @@ from . import arithmetic, neighbours
 F64, I64, I32, I8 = ir.DoubleType(), ir.IntType(64), ir.IntType(32), ir.IntType(8)
 FAST = ("contract",)              # `a * b + c` may be one instruction.
 SUMS = ("contract", "reassoc")    # The terms of a sum may be added in any order, so several at once.
+ON_STACK = 512                    # So many stored values go on the stack. To ask for memory takes about 50 ns.
 LONG = 16                         # A sum of more terms than this is written after all others.
 FUNCTIONS = {name: f"llvm.{name}" for name in ("exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh")}
 
@@ -266,12 +267,13 @@ class _Writer:
         out, x, data = f.args
         tables = b.bitcast(data, pointer.as_pointer())
         ints, doubles = b.load(tables), b.load(b.gep(tables, [I64(1)]))
+        few = self.stored <= ON_STACK
         malloc = ir.Function(self.module, ir.FunctionType(pointer, [I64]), "malloc")
         free = ir.Function(self.module, ir.FunctionType(nothing, [pointer]), "free")
         malloc.return_value.add_attribute("noalias")
-        stored = b.call(malloc, [I64(8 * self.stored)]) if self.stored else pointer(None)
+        stored = b.bitcast(b.alloca(F64, max(self.stored, 1)), pointer) if few else b.call(malloc, [I64(8 * self.stored)])
         b.call(self.function, [out, x, b.bitcast(ints, I32.as_pointer()), b.bitcast(doubles, numbers), b.bitcast(stored, numbers)])
-        if self.stored:
+        if not few:
             b.call(free, [stored])
         b.ret_void()
 

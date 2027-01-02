@@ -1,7 +1,8 @@
 """The two ways from a user's functions to machine code, and the choice between them.
 
 `BySymbols`: a formula for each value. The code has no loops. That is best for small models, but takes long for large ones.
-`ByLoops`: equal formulas become one loop, or for networks long code without loops. See docs/loops.md.
+`ByNotes`: the steps of the model in a table. Equal formulas become one loop, or for networks long code without loops. If few are equal, each step is
+written once. See docs/loops.md.
 """
 import warnings
 
@@ -9,9 +10,9 @@ import numpy as np
 from symengine.lib.symengine_wrapper import Boolean
 
 from . import notes as N
-from .along import along
+from .along import along, by_each
 from .arrays import Recorder, Traced, Value
-from .functions import Function, LoopFunction
+from .functions import Function, TracedFunction
 from .loops import Trace, _needed, values, written_size
 from .reading import Reading
 from .symbols import Balance, Integrals, Switches, _integrals, formula, noting, symbols
@@ -20,7 +21,6 @@ from .symbols import Balance, Integrals, Switches, _integrals, formula, noting, 
 COMPILE = ("auto", "quick", "optimized")
 # Both sizes are in steps, such as a product or an `exp`, with the formula of each state written out.
 SMALL = 2000     # Up to here a formula for each value is ready in about 0.3 s, and as fast as loops or faster. Measured with models of 3 to 1,000 states.
-MEDIUM = 5000    # Up to here `SOON` is still worth its time if there are no loops.
 ALIKE = 8        # A loop has to have as many passes on average, or there is little that is equal.
 FEW = 50         # If a condition reads more states than this, the solver is not told what they read: there is little to gain.
 # The levels of `Code`, for `f` and for all other functions. `f` is called most, and careful code makes it up to a third faster. The Jacobian takes most
@@ -30,34 +30,28 @@ MANY_STATES = 200  # From here on, the user is told if there are no loops.
 
 
 def read(compile, rhs, start, p_shape, events, outputs):
-    """The `Reading` of a model. `compile` is "quick" or "optimized", which have no loops, or "auto": loops for large models that have equal formulas,
-    and `SOON` for small ones."""
+    """The `Reading` of a model. `compile` is "quick" or "optimized", which have no loops, or "auto": `SOON` for small models, and for large ones loops, or
+    each step once if few formulas are equal."""
     by_symbols = lambda levels: Reading(BySymbols(levels), rhs, start, p_shape, events, outputs)
     if compile != "auto":
         return by_symbols(OPTIMIZED if compile == "optimized" else QUICK)
-    by_loops = lambda **more: Reading(ByLoops(**more), rhs, start, p_shape, events, outputs)
-    why, size = None, 0
+    by_notes = lambda **more: Reading(ByNotes(**more), rhs, start, p_shape, events, outputs)
     try:
-        found = by_loops()
-        found.way.again = lambda: by_loops(notes_lines=True).way
-        size, passes = found.way.size(found.equations)
-        if size <= SMALL:
+        found = by_notes()
+        found.way.again = lambda: by_notes(notes_lines=True).way
+        if found.way.size(found.equations) <= SMALL:
             return by_symbols(SOON)
-        if sum(passes) >= ALIKE * len(passes):
-            found.way.notes.forget()
-            return found
-        why = N.NoLoops("few of its formulas are equal")
+        found.way.look_for_loops(found.equations)
+        found.way.notes.forget()
+        return found
     except Exception as e:  # noqa: BLE001  Also a mistake in the user's function: then the other way finds it too, and explains it.
         why = e
     found = by_symbols(QUICK)
     large = len(found.states) >= MANY_STATES
-    if 0 < size <= MEDIUM or not large and not isinstance(why, N.TooMuch):
+    if not large and not isinstance(why, N.TooMuch):
         found.way.levels = SOON
     if large or isinstance(why, N.TooMuch):
-        line = _line_in(why)
-        if line is None and len(getattr(why, "rows", ())):  # Found when the model was read already: once more, with the line of each step.
-            line = by_loops(notes_lines=True).way.notes.line_of(why.rows)
-        _warn(why, line)
+        _warn(why, _line_in(why))
     return found
 
 
@@ -158,7 +152,7 @@ class _LoopIntegrals(Integrals):
         return given
 
 
-class ByLoops:
+class ByNotes:
     """Formulas are rows of the notes."""
     KINDS = {"t": N.TIME, "y": N.STATE, "p": N.PARAMETER, "amount": N.AMOUNT}
 
@@ -166,6 +160,7 @@ class ByLoops:
         self.notes, self.levels = Recorder(notes_lines), QUICK  # For what cannot be done with loops.
         self._count, self._traces = {}, {}
         self.again = None  # Reads the model once more, with the line of each step.
+        self.loops = True  # False: few formulas are equal, so each step is written once.
 
     def inputs(self, letter, count):
         self._count[letter] = count
@@ -232,20 +227,44 @@ class ByLoops:
         return self._traces[key]
 
     def size(self, equations):
-        """How many steps these equations have if each is written out, and how many passes each loop of them has."""
+        """How many steps these equations have if each is written out."""
         _check(self.notes)
-        trace = self.trace(equations)
-        size = written_size(trace)
-        return size, [len(loop) for loop in values(trace)] if size > SMALL else []
+        return written_size(self.trace(equations))
+
+    def look_for_loops(self, equations):
+        """Finds out whether loops are any use for these equations."""
+        try:
+            passes = [len(loop) for loop in values(self.trace(equations))]
+            if sum(passes) >= ALIKE * len(passes):
+                return
+            why = N.NoLoops("few of its formulas are equal")
+        except N.NoLoops as e:
+            why = e
+        except RecursionError:
+            why = N.NoLoops("a formula has too many steps that need each other")
+        self.loops = False
+        self.warn(why, slow=False)
 
     def function(self, model, rows, diagonal=(), often=False):
-        return LoopFunction(model, self, rows, diagonal)
+        return TracedFunction(model, self, rows, diagonal)
 
     def along(self, trace):
         return along(self.notes, trace, {N.STATE: N.ALONG, N.TIME: N.ALONG_TIME}, self.where)
 
     def moved(self, trace):
         return along(self.notes, trace, {N.STATE: N.ALONG, N.PARAMETER: N.ALONG_PARAMETER}, self.where)
+
+    def slopes(self, trace, first, count, always):
+        """The derivatives of its results by `count` inputs, the first of which is at `first`, as another trace, and their pattern. Entries at the places
+        `always`, `column * height + row`, are there also if they are zero."""
+        out, rows, columns = by_each(self.notes, trace, first, count)
+        height = len(trace.out)
+        entries = dict(zip((columns * height + rows).tolist(), out.tolist()))
+        for place in always:
+            entries.setdefault(place, N.ZERO)
+        places = np.array(sorted(entries), np.int64)
+        pattern = np.searchsorted(places, np.arange(count + 1) * height).astype(np.uint64), (places % max(height, 1)).astype(np.uint64)
+        return Trace(self.notes, [entries[k] for k in places.tolist()], self.where), pattern
 
     def reads(self, rows, letter):
         trace, found = self.trace(rows), np.zeros(self._count[letter], bool)
@@ -267,9 +286,10 @@ class ByLoops:
                 return None
         return [found[i] for i in t.out.tolist()]
 
-    def warn(self, why):
-        """Says that something is done without loops, and which line of the user's code is the reason."""
-        if self._count["y"] < MANY_STATES and not isinstance(why, N.TooMuch):
+    def warn(self, why, slow=True):
+        """Says that something is done without loops, and which line of the user's code is the reason. `slow`: it is done with formulas, so that a limit that
+        was passed counts for a small model too."""
+        if self._count["y"] < MANY_STATES and not (slow and isinstance(why, N.TooMuch)):
             return
         line = self.again().notes.line_of(why.rows) if self.again and len(why.rows) else None
         _warn(why, line)
