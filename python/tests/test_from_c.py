@@ -23,8 +23,8 @@ void jacobian(double t, const double *y, const double *p, double *v) {
     v[0] = -s; v[1] = s; v[2] = -p[2];
 }
 """
-BY_PARAMETERS = """
-void by_parameters(double t, const double *y, const double *p, double *v) {
+PARAM_JAC = """
+void param_jac(double t, const double *y, const double *p, double *v) {
     double w = 1 + 0.1 * sin(t), d = p[1] + y[0], a = w * y[0] / d, b = -w * p[0] * y[0] / (d * d);
     v[0] = -a; v[1] = a; v[2] = -b; v[3] = b; v[4] = 0; v[5] = -y[1];
 }
@@ -65,7 +65,7 @@ def test_solves_like_python(write, method, text):
 @pytest.mark.parametrize("method", [BDF, Kvaerno5, Tsit5])
 def test_gradients_like_python(write, method):
     t, solver, found = np.linspace(0, 10, 6), method(rtol=1e-9, atol=1e-11), []
-    for m in (write(RHS + JACOBIAN + BY_PARAMETERS, pattern=PATTERN), in_python()):
+    for m in (write(RHS + JACOBIAN + PARAM_JAC, pattern=PATTERN), in_python()):
         r = m.solve(t, solver=solver, record=True, **PLAN)
         back = r.backward({"blood": np.ones(6)}).parameters
         forward = m.solve(t, solver=solver, sensitivities=True, **PLAN).sensitivities.outputs.level
@@ -92,12 +92,12 @@ def test_what_it_refuses(write, tmp_path):
         write("int other;")
     with pytest.raises(FileNotFoundError):
         Model.from_c(tmp_path / "none.c", START)
-    with pytest.raises(ValueError, match="need its functions jacobian and by_parameters"):
+    with pytest.raises(ValueError, match="need its functions jacobian and param_jac"):
         write(RHS).solve([0, 1.0], sensitivities=True)
-    with pytest.raises(ValueError, match="need its functions by_parameters"):
+    with pytest.raises(ValueError, match="need its functions param_jac"):
         write(RHS + JACOBIAN, pattern=PATTERN).solve([0, 1.0], record=True)
     with pytest.raises(ValueError, match="Rosenbrock"):
-        write(RHS + JACOBIAN + BY_PARAMETERS, pattern=PATTERN).solve([0, 1.0], record=True, solver=Rodas5P())
+        write(RHS + JACOBIAN + PARAM_JAC, pattern=PATTERN).solve([0, 1.0], record=True, solver=Rodas5P())
 
 
 def test_a_changed_header_is_compiled_again(write, tmp_path, monkeypatch):

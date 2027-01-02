@@ -1,19 +1,19 @@
 //! Solving with the transpose of a matrix, from the same factors. Going back through a solve needs this.
 //!
-//! `Factors::solve` is a chain of simple steps: `x = E3 E2 E1 b`. The transpose is the same chain backwards, each step
+//! `LuFactors::solve` is a chain of simple steps: `x = E3 E2 E1 b`. The transpose is the same chain backwards, each step
 //! transposed: `x = E1' E2' E3' b`. L and U are stored by rows, so here a row is added to many unknowns at once,
 //! where `solve` sums over a row. As there, blocks of one or two columns have a shorter way: most blocks of a very sparse matrix are so small.
 
-use crate::complex::Complex;
-use crate::factor::Factors;
+use crate::complex::ComplexLuFactors;
+use crate::factor::LuFactors;
 use crate::kernels::{add_row, subtract_rows};
-use crate::plan::Plan;
+use crate::plan::SymbolicLu;
 
-impl Factors {
+impl LuFactors {
     /// Puts the solution of `A' x = b` in the place of `b`, where `A'` is the transpose of `A`.
-    pub fn solve_transposed(&mut self, p: &Plan, b: &mut [f64]) {
+    pub fn solve_transposed(&mut self, p: &SymbolicLu, b: &mut [f64]) {
         assert_eq!(b.len(), p.n);
-        let Factors { u, l, swap, inv, x, y, .. } = self;
+        let LuFactors { u, l, swap, inv, x, y, .. } = self;
         // Put `b` in the order of elimination.
         for (x, &i) in x.iter_mut().zip(&p.perm) {
             *x = b[i];
@@ -113,13 +113,13 @@ impl Factors {
     }
 }
 
-impl Complex {
+impl ComplexLuFactors {
     /// Puts the solution of `A' x = b` in the place of `b = re + i im`. `A'` is the transpose; nothing is conjugated. The steps are those of
-    /// `Factors::solve_transposed`.
-    pub fn solve_transposed(&mut self, p: &Plan, re: &mut [f64], im: &mut [f64]) {
+    /// `LuFactors::solve_transposed`.
+    pub fn solve_transposed(&mut self, p: &SymbolicLu, re: &mut [f64], im: &mut [f64]) {
         assert!(re.len() == p.n && im.len() == p.n);
-        let Factors { u, l, swap, inv, x, y, .. } = &mut self.re;
-        let Factors { u: u_im, l: l_im, inv: inv_im, x: x_im, y: y_im, .. } = &mut self.im;
+        let LuFactors { u, l, swap, inv, x, y, .. } = &mut self.re;
+        let LuFactors { u: u_im, l: l_im, inv: inv_im, x: x_im, y: y_im, .. } = &mut self.im;
         for (k, &i) in p.perm.iter().enumerate() {
             x[k] = re[i];
             x_im[k] = im[i];

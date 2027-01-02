@@ -1,7 +1,7 @@
 //! Prey and predators that spread over the unit square: the food web problem of SUNDIALS (idaFoodWeb).
 //! P. N. Brown, A. C. Hindmarsh and L. R. Petzold, SIAM Journal on Scientific Computing 19 (1998), 1495.
 
-use bde::{Pattern, Problem};
+use bde::{OdeProblem, SparsityPattern};
 use std::f64::consts::PI;
 
 /// How fast prey and predators spread.
@@ -32,7 +32,7 @@ impl FoodWeb {
 
     /// The predators do not fit the prey yet: the solver has to find how many there are.
     pub fn start(&self) -> Vec<f64> {
-        let mut y = Vec::with_capacity(self.size());
+        let mut y = Vec::with_capacity(self.n_states());
         for i in 0..self.side {
             for j in 0..self.side {
                 let (a, b) = (i as f64 / (self.side - 1) as f64, j as f64 / (self.side - 1) as f64);
@@ -51,8 +51,8 @@ fn beside(i: usize, side: usize) -> (usize, usize) {
     (if i == 0 { 1 } else { i - 1 }, if i + 1 == side { i - 1 } else { i + 1 })
 }
 
-impl Problem for FoodWeb {
-    fn size(&self) -> usize {
+impl OdeProblem for FoodWeb {
+    fn n_states(&self) -> usize {
         2 * self.side * self.side
     }
     fn autonomous(&self) -> bool {
@@ -80,10 +80,10 @@ impl Problem for FoodWeb {
         }
     }
     /// By columns: the state itself, the other state of the point, and that state at the points around it.
-    fn pattern(&self) -> Pattern {
+    fn jac_pattern(&self) -> SparsityPattern {
         let m = self.side;
         let mut starts = vec![0];
-        let mut rows = Vec::with_capacity(6 * self.size());
+        let mut rows = Vec::with_capacity(6 * self.n_states());
         for i in 0..m {
             for j in 0..m {
                 let k = 2 * (i * m + j);
@@ -106,9 +106,9 @@ impl Problem for FoodWeb {
                 }
             }
         }
-        Pattern { starts, rows }
+        SparsityPattern { starts, rows }
     }
-    fn jacobian(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _t: f64, y: &[f64], out: &mut [f64]) -> bool {
         let m = self.side;
         let per_area = ((m - 1) * (m - 1)) as f64;
         let mut e = 0;
@@ -138,8 +138,8 @@ impl Problem for FoodWeb {
         true
     }
     /// Only the prey have a derivative.
-    fn mass(&self, out: &mut [f64]) -> bool {
-        for &e in self.pattern().starts[..self.size()].iter().step_by(2) {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
+        for &e in self.jac_pattern().starts[..self.n_states()].iter().step_by(2) {
             out[e] = 1.0;
         }
         true

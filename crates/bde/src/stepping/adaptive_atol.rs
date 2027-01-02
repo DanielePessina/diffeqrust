@@ -5,7 +5,7 @@
 //! There the part is `rtol`, and the error of a state that is now far below its largest value can be as large as the state. Here it is a
 //! thousandth of that; docs/decisions.md has the trial.
 
-use crate::options::{Atol, Options};
+use crate::options::{Atol, SolverOptions};
 
 /// The absolute tolerance of the first step, when it is not known yet how large the states get. Later, a state below this counts as one of this size.
 pub(crate) const INITIAL_ATOL: f64 = 1e-9;
@@ -23,9 +23,9 @@ pub(crate) trait StepAtol {
     /// Where a solve starts, also after an event.
     fn start(&mut self, y: &[f64], rtol: f64);
     /// The options to judge the next step by.
-    fn options<'a>(&'a self, o: Options<'a>) -> Options<'a>;
+    fn options<'a>(&'a self, o: SolverOptions<'a>) -> SolverOptions<'a>;
     /// The options to choose the size of a first step by.
-    fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a>;
+    fn options_for_first_size<'a>(&'a self, o: SolverOptions<'a>) -> SolverOptions<'a>;
     /// After a good step to `y`, which was judged by what was known before it. `copy` gets the tolerances too, if it has room.
     fn update(&mut self, y: &[f64], rtol: f64, copy: &mut [f64]);
     /// What a solve that goes on from here has to know.
@@ -42,11 +42,11 @@ impl StepAtol for FixedAtol {
     }
     fn start(&mut self, _: &[f64], _: f64) {}
     #[inline(always)]
-    fn options<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+    fn options<'a>(&'a self, o: SolverOptions<'a>) -> SolverOptions<'a> {
         o
     }
     #[inline(always)]
-    fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+    fn options_for_first_size<'a>(&'a self, o: SolverOptions<'a>) -> SolverOptions<'a> {
         o
     }
     fn update(&mut self, _: &[f64], _: f64, _: &mut [f64]) {}
@@ -85,13 +85,13 @@ impl StepAtol for AdaptiveAtol {
         }
     }
 
-    fn options<'a>(&'a self, o: Options<'a>) -> Options<'a> {
+    fn options<'a>(&'a self, o: SolverOptions<'a>) -> SolverOptions<'a> {
         if self.active { self.options_for_first_size(o) } else { o }
     }
 
     /// For states that are all tiny, `INITIAL_ATOL` would allow any size.
-    fn options_for_first_size<'a>(&'a self, o: Options<'a>) -> Options<'a> {
-        Options { atol: Atol::Each(&self.atol), ..o }
+    fn options_for_first_size<'a>(&'a self, o: SolverOptions<'a>) -> SolverOptions<'a> {
+        SolverOptions { atol: Atol::Each(&self.atol), ..o }
     }
 
     fn update(&mut self, y: &[f64], rtol: f64, copy: &mut [f64]) {

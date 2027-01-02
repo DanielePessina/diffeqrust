@@ -4,10 +4,10 @@
 use super::*;
 use crate::methods::dirk::dirk_with;
 use crate::methods::dirk_tableaus::Dirk;
-use crate::methods::radau::{Stages, collocation, factor_both};
+use crate::methods::radau::{RadauStages, collocation, factor_both};
 use crate::methods::rosenbrock_tableaus::Rosenbrock;
 use crate::options::Status;
-use crate::solve::{Work, solve};
+use crate::solve::{ExplicitCache, solve};
 use crate::test_models::*;
 
 /// y0' = y1 y2 + sin(3 t) and so on: coupled, not linear, and with `t` in it. Solved with a tiny step as reference.
@@ -15,8 +15,8 @@ use crate::test_models::*;
 struct Wave {
     calls: usize,
 }
-impl Problem for Wave {
-    fn size(&self) -> usize {
+impl OdeProblem for Wave {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -25,7 +25,7 @@ impl Problem for Wave {
         out[1] = -y[0] * y[2] - 0.5 * y[1] * y[1];
         out[2] = -0.5 * y[0] * y[1] + 0.3 * t * y[2];
     }
-    fn jacobian(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         out.copy_from_slice(&[0.0, -y[2], -0.5 * y[1], y[2], -y[1], -0.5 * y[0], y[1], -y[0], 0.3 * t]);
         true
     }
@@ -40,38 +40,38 @@ fn wave_times() -> Vec<f64> {
 /// The states there, one after another.
 fn wave_exact() -> Vec<f64> {
     let mut p = Wave { calls: 0 };
-    let mut work = Work::new();
+    let mut cache = ExplicitCache::new();
     let mut y = WAVE_START.to_vec();
     let mut all = y.clone();
-    let o = Options { rtol: 1e-13, atol: 1e-13.into(), ..Default::default() };
+    let o = SolverOptions { rtol: 1e-13, atol: 1e-13.into(), ..Default::default() };
     for ends in wave_times().windows(2) {
-        solve::<Dopri5>(&mut |t, y, out| p.rhs(t, y, out), &mut y, ends[0], ends[1], o, &mut work);
+        solve::<Dopri5>(&mut |t, y, out| p.rhs(t, y, out), &mut y, ends[0], ends[1], o, &mut cache);
         all.extend(&y);
     }
     all
 }
 
 /// Solves from 0 to 1 with equal steps, which this tolerance never refuses.
-fn rosenbrock_steps<M: Rosenbrock, P: Problem>(mut p: P, steps: usize, y: &mut [f64], saves: &mut Saves) -> Report {
-    let mut w = Stiff::new(&p);
-    rosenbrock::<M, P>(&mut p, y, 0.0, 1.0, equal_steps(steps), &mut w, saves)
+fn rosenbrock_steps<M: Rosenbrock, P: OdeProblem>(mut p: P, steps: usize, y: &mut [f64], saves: &mut SavedStates) -> SolveReport {
+    let mut cache = SolverCache::new(&p);
+    rosenbrock::<M, P>(&mut p, y, 0.0, 1.0, equal_steps(steps), &mut cache, saves)
 }
 
 /// The same. Newton's method goes on until 1e-15, so that only the error of the method is left.
-fn dirk_steps<M: Dirk, P: Problem>(mut p: P, steps: usize, y: &mut [f64], saves: &mut Saves) -> Report {
-    let mut w = Stiff::new(&p);
-    dirk_with::<M, P>(1e-45, &mut p, y, 0.0, 1.0, equal_steps(steps), &mut w, saves)
+fn dirk_steps<M: Dirk, P: OdeProblem>(mut p: P, steps: usize, y: &mut [f64], saves: &mut SavedStates) -> SolveReport {
+    let mut cache = SolverCache::new(&p);
+    dirk_with::<M, P>(1e-45, &mut p, y, 0.0, 1.0, equal_steps(steps), &mut cache, saves)
 }
 
-fn equal_steps(steps: usize) -> Options<'static> {
+fn equal_steps(steps: usize) -> SolverOptions<'static> {
     let h = 1.0 / steps as f64;
-    Options { h0: h, h_max: h, ..tolerance(1e30) }
+    SolverOptions { h0: h, h_max: h, ..tolerance(1e30) }
 }
 
 /// The error at the end after `steps` equal steps, and the largest one at the times in between. `exact` has
 /// the states at `wave_times`.
-fn error_after(run: impl Fn(usize, &mut [f64], &mut Saves) -> Report, steps: usize, exact: &[f64]) -> (f64, f64) {
-    let mut saves = Saves::at(&wave_times());
+fn error_after(run: impl Fn(usize, &mut [f64], &mut SavedStates) -> SolveReport, steps: usize, exact: &[f64]) -> (f64, f64) {
+    let mut saves = SavedStates::at(&wave_times());
     let n = exact.len() / saves.times.len();
     let mut y = exact[..n].to_vec();
     let r = run(steps, &mut y, &mut saves);
@@ -81,7 +81,7 @@ fn error_after(run: impl Fn(usize, &mut [f64], &mut Saves) -> Report, steps: usi
 }
 
 /// Halving the step must divide the error by about `2^order`, and between steps by `2^between`.
-fn check_order(run: impl Fn(usize, &mut [f64], &mut Saves) -> Report, exact: &[f64], order: usize, between: usize, steps: usize) {
+fn check_order(run: impl Fn(usize, &mut [f64], &mut SavedStates) -> SolveReport, exact: &[f64], order: usize, between: usize, steps: usize) {
     let (a, am) = error_after(&run, steps, exact);
     let (b, bm) = error_after(&run, 2 * steps, exact);
     assert!((a / b).log2() > order as f64 - 0.35);
@@ -109,20 +109,20 @@ fn rosenbrock_methods_have_their_orders() {
 /// every step would also stop Newton's method early.
 fn radau_error(steps: usize, exact: &[f64]) -> (f64, f64) {
     let mut p = Wave { calls: 0 };
-    let mut w = Stiff::new(&p);
-    let mut s = Stages::new(3);
-    s.per.fill(1.0);
+    let mut cache = SolverCache::new(&p);
+    let mut s = RadauStages::new(3);
+    s.error_weights.fill(1.0);
     let mut y = WAVE_START;
     let mut z = [0.0; 3];
     let h = 1.0 / steps as f64;
     let (mut next, mut most) = (1, 0.0f64);
     for k in 0..steps {
         let t = k as f64 * h;
-        p.rhs(t, &y, &mut w.f);
-        w.linear.differentiate(&mut p, t, &y, &w.f, Options::default());
-        assert!(factor_both(&mut w.linear, h));
-        s.guess(&w.zero, &[], 1.0);
-        assert!(s.newton(&mut w, &mut p, t, h, &y, 1e-13));
+        p.rhs(t, &y, &mut cache.f);
+        cache.linear.differentiate(&mut p, t, &y, &cache.f, SolverOptions::default());
+        assert!(factor_both(&mut cache.linear, h));
+        s.guess(&cache.zero, &[], 1.0);
+        assert!(s.newton(&mut cache, &mut p, t, h, &y, 1e-13));
         while next < 24 && next as f64 / 23.0 <= t + h + 1e-12 {
             collocation(&mut z, &y, &s.z, (next as f64 / 23.0 - t) / h);
             most = most.max(furthest(&z, &exact[3 * next..3 * next + 3]));
@@ -151,8 +151,8 @@ fn radau_iia_has_order_5_at_steps_and_3_between_them() {
 struct Tied {
     calls: usize,
 }
-impl Problem for Tied {
-    fn size(&self) -> usize {
+impl OdeProblem for Tied {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -161,7 +161,7 @@ impl Problem for Tied {
         out[0] = -2.0 * s + c - 2.0 * c * s - 3.0 * (y[0] - c) * y[1];
         out[1] = y[1] - y[0] * y[0] - s;
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out[0] = 2.0;
         out[2] = 1.0;
         true
@@ -190,9 +190,9 @@ fn diagonally_implicit_methods_have_their_orders() {
 }
 
 /// One solve with memory of its own.
-fn run<P: Problem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, saves: &mut Saves) -> Report {
-    let mut w = Stiff::new(p);
-    integrate(method, p, y, t0, t1, o, &mut w, saves)
+fn run<P: OdeProblem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: SolverOptions<'_>, saves: &mut SavedStates) -> SolveReport {
+    let mut cache = SolverCache::new(p);
+    integrate(method, p, y, t0, t1, o, &mut cache, saves)
 }
 
 /// Robertson's chemistry as an ODE, or with the third equation as the sum of the three, a DAE. With `way = -1` the time runs backwards.
@@ -201,8 +201,8 @@ struct Chemistry {
     dae: bool,
     way: f64,
 }
-impl Problem for Chemistry {
-    fn size(&self) -> usize {
+impl OdeProblem for Chemistry {
+    fn n_states(&self) -> usize {
         3
     }
     fn autonomous(&self) -> bool {
@@ -215,7 +215,7 @@ impl Problem for Chemistry {
         out[1] = self.way * (a - b);
         out[2] = if self.dae { y[0] + y[1] + y[2] - 1.0 } else { self.way * b };
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         if self.dae {
             out[0] = 1.0;
             out[4] = 1.0;
@@ -233,8 +233,8 @@ fn robertson_as_an_ode_and_as_a_dae_without_a_jacobian_from_the_model() {
         for method in ALL {
             let mut p = Chemistry { dae, way: 1.0 };
             let mut y = [1.0, 0.0, 0.0];
-            let o = Options { rtol: 1e-7, atol: 1e-11.into(), ..Default::default() };
-            let r = run(method, &mut p, &mut y, 0.0, 40.0, o, &mut Saves::none());
+            let o = SolverOptions { rtol: 1e-7, atol: 1e-11.into(), ..Default::default() };
+            let r = run(method, &mut p, &mut y, 0.0, 40.0, o, &mut SavedStates::none());
             if dae && !FOR_DAES.contains(&method) {
                 assert_eq!(r.status, Status::NotForDaes);
                 continue;
@@ -255,11 +255,11 @@ fn a_finer_tolerance_gives_a_smaller_error_forwards_and_backwards_also_at_the_sa
         let mut last = 1.0;
         for rtol in [1e-4, 1e-6, 1e-8] {
             let mut p = Wave { calls: 0 };
-            let mut w = Stiff::new(&p);
+            let mut cache = SolverCache::new(&p);
             let mut y = WAVE_START;
-            let mut saves = Saves::at(&wave_times());
-            let o = Options { rtol, atol: rtol.into(), ..Default::default() };
-            let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut w, &mut saves);
+            let mut saves = SavedStates::at(&wave_times());
+            let o = SolverOptions { rtol, atol: rtol.into(), ..Default::default() };
+            let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut cache, &mut saves);
             assert_eq!(r.status, Status::Success);
             // The work that is reported is the work that was done.
             assert_eq!(r.evals, p.calls);
@@ -270,7 +270,7 @@ fn a_finer_tolerance_gives_a_smaller_error_forwards_and_backwards_also_at_the_sa
             assert!(e < factor * rtol);
             assert!(e < last);
             last = e;
-            assert_eq!(integrate(method, &mut p, &mut y, 1.0, 0.0, o, &mut w, &mut Saves::none()).status, Status::Success);
+            assert_eq!(integrate(method, &mut p, &mut y, 1.0, 0.0, o, &mut cache, &mut SavedStates::none()).status, Status::Success);
             assert!(furthest(&y, &WAVE_START) < 5.0 * factor * rtol);
         }
     }
@@ -279,15 +279,15 @@ fn a_finer_tolerance_gives_a_smaller_error_forwards_and_backwards_also_at_the_sa
 /// `y' = (y1, -y0)`, multiplied by the matrix `(2, 1; 1, 3)`.
 #[derive(Clone, Copy)]
 struct Mixed;
-impl Problem for Mixed {
-    fn size(&self) -> usize {
+impl OdeProblem for Mixed {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = 2.0 * y[1] - y[0];
         out[1] = y[1] - 3.0 * y[0];
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.copy_from_slice(&[2.0, 1.0, 1.0, 3.0]);
         true
     }
@@ -297,8 +297,8 @@ impl Problem for Mixed {
 fn a_mass_matrix_may_have_entries_off_the_diagonal() {
     for method in ALL {
         let mut y = [0.0, 1.0];
-        let o = Options { rtol: 1e-7, atol: 1e-7.into(), ..Default::default() };
-        let r = run(method, &mut Mixed, &mut y, 0.0, 2.0, o, &mut Saves::none());
+        let o = SolverOptions { rtol: 1e-7, atol: 1e-7.into(), ..Default::default() };
+        let r = run(method, &mut Mixed, &mut y, 0.0, 2.0, o, &mut SavedStates::none());
         // The explicit methods take none.
         if method.is_explicit() {
             assert_eq!(r.status, Status::NotForDaes);
@@ -315,8 +315,8 @@ fn a_dae_whose_mass_matrix_is_not_diagonal_also_at_the_saved_times() {
     for method in FOR_DAES {
         for rtol in [1e-5, 1e-8] {
             let mut p = Tied { calls: 0 };
-            let mut saves = Saves::at(&wave_times());
-            let o = Options { rtol, atol: rtol.into(), ..Default::default() };
+            let mut saves = SavedStates::at(&wave_times());
+            let o = SolverOptions { rtol, atol: rtol.into(), ..Default::default() };
             let r = run(method, &mut p, &mut [1.0, 1.0], 0.0, 1.0, o, &mut saves);
             assert_eq!(r.status, Status::Success);
             assert_eq!(r.evals, p.calls);
@@ -332,18 +332,18 @@ struct Ball {
     bounces: Vec<f64>,
     limit: usize,
 }
-impl Problem for Ball {
-    fn size(&self) -> usize {
+impl OdeProblem for Ball {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1];
         out[1] = -9.81;
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0];
     }
     fn on_event(&mut self, _: usize, t: f64, y: &mut [f64]) -> bool {
@@ -360,10 +360,10 @@ fn a_bouncing_ball_bounces_at_the_right_times() {
     let fall = (2.0f64 / 9.81).sqrt();
     for method in ALL {
         let mut p = Ball { bounces: vec![], limit: 100 };
-        let mut w = Stiff::new(&p);
-        let mut saves = Saves::at(&[0.1, 0.3, 1.0, 2.0]);
-        let o = Options { rtol: 1e-9, atol: 1e-9.into(), ..Default::default() };
-        let r = integrate(method, &mut p, &mut [1.0, 0.0], 0.0, 2.5, o, &mut w, &mut saves);
+        let mut cache = SolverCache::new(&p);
+        let mut saves = SavedStates::at(&[0.1, 0.3, 1.0, 2.0]);
+        let o = SolverOptions { rtol: 1e-9, atol: 1e-9.into(), ..Default::default() };
+        let r = integrate(method, &mut p, &mut [1.0, 0.0], 0.0, 2.5, o, &mut cache, &mut saves);
         assert_eq!(r.status, Status::Success);
         assert_eq!(r.events, p.bounces.len());
         assert_eq!(p.bounces.len(), 4);
@@ -380,7 +380,7 @@ fn a_bouncing_ball_bounces_at_the_right_times() {
         }
 
         p = Ball { bounces: vec![], limit: 2 };
-        let r = integrate(method, &mut p, &mut [1.0, 0.0], 0.0, 2.5, o, &mut w, &mut saves);
+        let r = integrate(method, &mut p, &mut [1.0, 0.0], 0.0, 2.5, o, &mut cache, &mut saves);
         assert_eq!(r.status, Status::Stopped);
         assert!((r.t - 2.6 * fall).abs() < 1e-7);
     }
@@ -390,8 +390,8 @@ fn a_bouncing_ball_bounces_at_the_right_times() {
 struct Doses {
     given: usize,
 }
-impl Problem for Doses {
-    fn size(&self) -> usize {
+impl OdeProblem for Doses {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -411,8 +411,8 @@ fn doses_are_given_exactly_on_time() {
     for method in ALL {
         let mut p = Doses { given: 0 };
         let mut y = [1.0];
-        let o = Options { rtol: 1e-8, atol: 1e-10.into(), ..Default::default() };
-        let r = run(method, &mut p, &mut y, 0.0, 3.5, o, &mut Saves::none());
+        let o = SolverOptions { rtol: 1e-8, atol: 1e-10.into(), ..Default::default() };
+        let r = run(method, &mut p, &mut y, 0.0, 3.5, o, &mut SavedStates::none());
         assert_eq!(r.status, Status::Success);
         assert_eq!(p.given, 3);
         let exact = (-7f64).exp() + (-5f64).exp() + (-3f64).exp() + (-1f64).exp();
@@ -422,8 +422,8 @@ fn doses_are_given_exactly_on_time() {
 
 /// y' = y^2 leaves every bound at t = 1.
 struct Blowup;
-impl Problem for Blowup {
-    fn size(&self) -> usize {
+impl OdeProblem for Blowup {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -434,20 +434,20 @@ impl Problem for Blowup {
 #[test]
 fn failures_are_reported_not_hidden() {
     for method in ALL {
-        let mut w = Stiff::new(&Blowup);
-        let mut run = |t1, o| integrate(method, &mut Blowup, &mut [1.0], 0.0, t1, o, &mut w, &mut Saves::none());
-        let r = run(2.0, Options::default());
+        let mut cache = SolverCache::new(&Blowup);
+        let mut run = |t1, o| integrate(method, &mut Blowup, &mut [1.0], 0.0, t1, o, &mut cache, &mut SavedStates::none());
+        let r = run(2.0, SolverOptions::default());
         assert_ne!(r.status, Status::Success);
         assert!((r.t - 1.0).abs() < 1e-3);
-        assert_eq!(run(0.9, Options { max_steps: 3, ..Default::default() }).status, Status::MaxSteps);
-        assert_eq!(run(0.9, Options { rtol: -1.0, ..Default::default() }).status, Status::BadInput);
+        assert_eq!(run(0.9, SolverOptions { max_steps: 3, ..Default::default() }).status, Status::MaxSteps);
+        assert_eq!(run(0.9, SolverOptions { rtol: -1.0, ..Default::default() }).status, Status::BadInput);
     }
 }
 
 /// A slow decay from 1, the same decay a million times smaller, and an unstable state that nobody looks at.
 struct Scales;
-impl Problem for Scales {
-    fn size(&self) -> usize {
+impl OdeProblem for Scales {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -461,20 +461,20 @@ impl Problem for Scales {
 fn each_state_can_have_its_own_tolerance_or_none() {
     let floors = [1e-7, 1e-13, f64::INFINITY];
     for method in ALL {
-        let mut w = Stiff::new(&Scales);
+        let mut cache = SolverCache::new(&Scales);
         let mut y = [1.0, 1e-6, 0.0];
-        let mut run = |y: &mut [f64], o| integrate(method, &mut Scales, y, 0.0, 2.0, o, &mut w, &mut Saves::none());
-        let r = run(&mut y, Options { rtol: 0.0, atol: (&floors).into(), ..Default::default() });
+        let mut run = |y: &mut [f64], o| integrate(method, &mut Scales, y, 0.0, 2.0, o, &mut cache, &mut SavedStates::none());
+        let r = run(&mut y, SolverOptions { rtol: 0.0, atol: (&floors).into(), ..Default::default() });
         assert_eq!(r.status, Status::Success);
         assert!((y[0] - (-2f64).exp()).abs() < 2e-5);
         assert!((y[1] - 1e-6 / 3.0).abs() < 2e-11);
         // With the third state in the test there are many more steps.
         y = [1.0, 1e-6, 0.0];
-        let all = run(&mut y, Options { rtol: 0.0, atol: 1e-7.into(), ..Default::default() });
+        let all = run(&mut y, SolverOptions { rtol: 0.0, atol: 1e-7.into(), ..Default::default() });
         assert_eq!(all.status, Status::Success);
         assert!(all.accepted > 2 * r.accepted);
         for wrong in [&floors[..2], &[]] {
-            assert_eq!(run(&mut y, Options { atol: wrong.into(), ..Default::default() }).status, Status::BadInput);
+            assert_eq!(run(&mut y, SolverOptions { atol: wrong.into(), ..Default::default() }).status, Status::BadInput);
         }
     }
 }
@@ -487,8 +487,8 @@ fn a_start_that_breaks_the_constraints_is_repaired_and_keeps_what_the_model_reme
     for method in ALL {
         // The sum should be 2, not 9.
         let mut y = [5.0, 4.0];
-        let o = Options { rtol: 1e-8, atol: 1e-8.into(), ..Default::default() };
-        let r = run(method, &mut Coupled, &mut y, 0.0, 1.0, o, &mut Saves::none());
+        let o = SolverOptions { rtol: 1e-8, atol: 1e-8.into(), ..Default::default() };
+        let r = run(method, &mut Coupled, &mut y, 0.0, 1.0, o, &mut SavedStates::none());
         if !FOR_DAES.contains(&method) {
             assert_eq!(r.status, Status::NotForDaes);
             continue;
@@ -503,15 +503,15 @@ fn a_start_that_breaks_the_constraints_is_repaired_and_keeps_what_the_model_reme
 struct Oscillator {
     exact: bool,
 }
-impl Problem for Oscillator {
-    fn size(&self) -> usize {
+impl OdeProblem for Oscillator {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1];
         out[1] = 100.0 * (1.0 - y[0] * y[0]) * y[1] - y[0];
     }
-    fn jacobian(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         if self.exact {
             out.copy_from_slice(&[0.0, -200.0 * y[0] * y[1] - 1.0, 1.0, 100.0 * (1.0 - y[0] * y[0])]);
         }
@@ -526,8 +526,8 @@ fn a_kept_jacobian_saves_jacobians_and_gives_the_same_answer() {
         for exact in [false, true] {
             let [never, long, usual] = [Some(0), Some(50), None].map(|keep_jacobian| {
                 let mut y = [2.0, 0.0];
-                let o = Options { rtol: 1e-7, atol: 1e-9.into(), keep_jacobian, ..Default::default() };
-                let r = run(method, &mut Oscillator { exact }, &mut y, 0.0, 100.0, o, &mut Saves::none());
+                let o = SolverOptions { rtol: 1e-7, atol: 1e-9.into(), keep_jacobian, ..Default::default() };
+                let r = run(method, &mut Oscillator { exact }, &mut y, 0.0, 100.0, o, &mut SavedStates::none());
                 assert_eq!(r.status, Status::Success);
                 assert!(r.jacobians <= r.factorisations);
                 (r.jacobians, y[0])
@@ -543,8 +543,8 @@ fn a_kept_jacobian_saves_jacobians_and_gives_the_same_answer() {
 
 /// 12 states that all read each other, so that differences take 12 evaluations.
 struct Crowd;
-impl Problem for Crowd {
-    fn size(&self) -> usize {
+impl OdeProblem for Crowd {
+    fn n_states(&self) -> usize {
         12
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -559,8 +559,8 @@ impl Problem for Crowd {
 fn a_jacobian_that_takes_many_evaluations_is_kept_by_default() {
     for method in [Method::Bdf, Method::KenCarp4] {
         let [never, long, usual] = [Some(0), Some(50), None].map(|keep_jacobian| {
-            let o = Options { rtol: 1e-6, atol: 1e-9.into(), keep_jacobian, ..Default::default() };
-            let r = run(method, &mut Crowd, &mut [1.0; 12], 0.0, 10.0, o, &mut Saves::none());
+            let o = SolverOptions { rtol: 1e-6, atol: 1e-9.into(), keep_jacobian, ..Default::default() };
+            let r = run(method, &mut Crowd, &mut [1.0; 12], 0.0, 10.0, o, &mut SavedStates::none());
             assert_eq!(r.status, Status::Success);
             r.evals
         });
@@ -574,8 +574,8 @@ fn check_far(method: Method, mut p: Chemistry, t0: f64, t1: f64, tol: f64, exact
     let mut y = [1.0, 0.0, 0.0];
     // The sum in the DAE rounds at 1e-16, and BDF cannot get a state from it that is better.
     let atol = if p.dae && method == Method::Bdf { (1e-8 * tol).max(1e-16) } else { 1e-8 * tol };
-    let o = Options { rtol: tol, atol: atol.into(), max_steps: 1_000_000, ..Default::default() };
-    let r = run(method, &mut p, &mut y, t0, t1, o, &mut Saves::none());
+    let o = SolverOptions { rtol: tol, atol: atol.into(), max_steps: 1_000_000, ..Default::default() };
+    let r = run(method, &mut p, &mut y, t0, t1, o, &mut SavedStates::none());
     assert!(r.status == Status::Success && r.t == t1);
     // The error of the methods of low order falls more slowly than the tolerance.
     for i in 0..3 {
@@ -620,15 +620,15 @@ fn a_long_solve_backwards_and_a_start_far_from_zero() {
 
 /// `x' = -x` and `0 = z - x - sin t`.
 struct Waves;
-impl Problem for Waves {
-    fn size(&self) -> usize {
+impl OdeProblem for Waves {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -y[0];
         out[1] = y[1] - y[0] - t.sin();
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out[0] = 1.0;
         true
     }
@@ -636,20 +636,20 @@ impl Problem for Waves {
 
 #[test]
 fn where_a_dae_starts_and_how_fast_does_not_depend_on_where_it_ends() {
-    let mut w = Stiff::new(&Waves);
+    let mut cache = SolverCache::new(&Waves);
     let (s, c) = 1f64.sin_cos();
     for span in [1e-6, 1.0, 1e6, 1e11, -1.0, -1e11] {
         let mut y = [2.0, 0.0];
-        assert!(w.settle(&mut Waves, 1.0, span, &mut y, Options { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() }));
+        assert!(cache.settle(&mut Waves, 1.0, span, &mut y, SolverOptions { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() }));
         assert!((y[0] - 2.0).abs() < 1e-8 && (y[1] - 2.0 - s).abs() < 1e-6);
-        assert!((w.ft[0] + 2.0).abs() < 1e-4 && (w.ft[1] + 2.0 - c).abs() < 1e-4);
+        assert!((cache.time_derivative[0] + 2.0).abs() < 1e-4 && (cache.time_derivative[1] + 2.0 - c).abs() < 1e-4);
     }
 }
 
 /// `y' = 1`, but no number after t = 0.5.
 struct Broken;
-impl Problem for Broken {
-    fn size(&self) -> usize {
+impl OdeProblem for Broken {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, t: f64, _: &[f64], out: &mut [f64]) {
@@ -661,12 +661,12 @@ impl Problem for Broken {
 fn a_solve_that_has_to_give_up_says_why() {
     for method in ALL {
         // Beyond 0.5 nothing is finite.
-        let r = run(method, &mut Broken, &mut [0.0], 0.0, 1.0, Options::default(), &mut Saves::none());
+        let r = run(method, &mut Broken, &mut [0.0], 0.0, 1.0, SolverOptions::default(), &mut SavedStates::none());
         assert!(r.status == Status::NonFinite && (r.t - 0.5).abs() < 1e-7);
         // So far from zero, the time cannot move by less than 1e-5. This start needs that, but each number is finite.
         let mut q = Chemistry { dae: false, way: 1.0 };
-        let o = Options { rtol: 1e-12, atol: 1e-18.into(), ..Default::default() };
-        let r = run(method, &mut q, &mut [1.0, 0.0, 0.0], 1e11, 1.1e11, o, &mut Saves::none());
+        let o = SolverOptions { rtol: 1e-12, atol: 1e-18.into(), ..Default::default() };
+        let r = run(method, &mut q, &mut [1.0, 0.0, 0.0], 1e11, 1.1e11, o, &mut SavedStates::none());
         assert_eq!(r.status, Status::StepTooSmall);
     }
 }

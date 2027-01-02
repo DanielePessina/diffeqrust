@@ -1,8 +1,8 @@
 //! Large full blocks can go to a library on the computer, such as Apple's Accelerate, which is faster there.
 //! This crate does not know which one: whoever uses it says how the three steps are done.
 
-use crate::factor::Factors;
-use crate::plan::Plan;
+use crate::factor::LuFactors;
+use crate::plan::SymbolicLu;
 use std::sync::Arc;
 
 /// What a library for full matrices does with one block of `w` columns, which has `r` more columns to its right and `r` rows below.
@@ -33,9 +33,9 @@ impl Library {
     }
 }
 
-impl Factors {
+impl LuFactors {
     /// As `eliminate`, by the library.
-    pub(crate) fn eliminate_outside(&mut self, p: &Plan, b: usize, library: &dyn FullBlocks) -> bool {
+    pub(crate) fn eliminate_outside(&mut self, p: &SymbolicLu, b: usize, library: &dyn FullBlocks) -> bool {
         let (col, w, below) = p.block(b);
         let r = below.len();
         let step = w + r;
@@ -68,7 +68,7 @@ impl Factors {
     }
 
     /// A full matrix `a`, column after column, is already as the library wants it.
-    pub(crate) fn eliminate_full(&mut self, p: &Plan, a: &[f64], library: &dyn FullBlocks) -> bool {
+    pub(crate) fn eliminate_full(&mut self, p: &SymbolicLu, a: &[f64], library: &dyn FullBlocks) -> bool {
         self.square.clear();
         self.square.extend_from_slice(a);
         if !library.eliminate(&mut self.square, &mut self.swap) {

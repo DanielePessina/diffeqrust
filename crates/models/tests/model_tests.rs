@@ -1,12 +1,12 @@
-use bde::{Method, Options, Problem, Saves, Status, Stiff, integrate};
+use bde::{Method, OdeProblem, SavedStates, SolverCache, SolverOptions, Status, integrate};
 use models::{Brusselator, FoodWeb, Network, Robertson};
 
 /// The model's own Jacobian against differences of its derivative.
-fn check_jacobian(p: &mut impl Problem, y: &[f64]) {
+fn check_jacobian(p: &mut impl OdeProblem, y: &[f64]) {
     let n = y.len();
-    let g = p.pattern();
+    let g = p.jac_pattern();
     let mut jac = vec![0.0; g.rows.len()];
-    assert!(p.jacobian(0.0, y, &mut jac));
+    assert!(p.jac(0.0, y, &mut jac));
     let mut x = y.to_vec();
     let mut up = vec![0.0; n];
     let mut down = vec![0.0; n];
@@ -35,20 +35,20 @@ fn check_difference(a: &[f64], b: &[f64], d: f64, c: &[f64]) {
     }
 }
 
-/// The second derivatives against differences: a step along `k` changes `jacobian` by `curve` and `by_parameters` by `curve_by_parameters`.
+/// The second derivatives against differences: a step along `k` changes `jac` by `hessian_product` and `param_jac` by `param_hessian_product`.
 /// Only for models whose two patterns are the same as those of the first derivatives.
-fn check_curves(p: &mut impl Problem, y: &[f64], k: &[f64]) {
+fn check_curves(p: &mut impl OdeProblem, y: &[f64], k: &[f64]) {
     let d = 1e-4;
     let up: Vec<f64> = y.iter().zip(k).map(|(y, k)| y + d * k).collect();
     let down: Vec<f64> = y.iter().zip(k).map(|(y, k)| y - d * k).collect();
     let room = |entries: usize| (vec![0.0; entries], vec![0.0; entries], vec![0.0; entries]);
 
-    let (mut a, mut b, mut c) = room(p.pattern().rows.len());
-    assert!(p.jacobian(0.0, &up, &mut a) && p.jacobian(0.0, &down, &mut b) && p.curve(0.0, y, k, 0.0, &mut c));
+    let (mut a, mut b, mut c) = room(p.jac_pattern().rows.len());
+    assert!(p.jac(0.0, &up, &mut a) && p.jac(0.0, &down, &mut b) && p.hessian_product(0.0, y, k, 0.0, &mut c));
     check_difference(&a, &b, d, &c);
 
-    let (mut a, mut b, mut c) = room(p.parameter_pattern().rows.len());
-    assert!(p.by_parameters(0.0, &up, &mut a) && p.by_parameters(0.0, &down, &mut b) && p.curve_by_parameters(0.0, y, k, 0.0, &mut c));
+    let (mut a, mut b, mut c) = room(p.param_jac_pattern().rows.len());
+    assert!(p.param_jac(0.0, &up, &mut a) && p.param_jac(0.0, &down, &mut b) && p.param_hessian_product(0.0, y, k, 0.0, &mut c));
     check_difference(&a, &b, d, &c);
 }
 
@@ -100,7 +100,7 @@ fn jacobians_of_the_classic_problems() {
 fn the_jacobian_of_the_food_web() {
     let mut p = FoodWeb::new(5);
     // Its numbers are of very different size, so near one that is easy to difference.
-    let y: Vec<f64> = (0..p.size()).map(|i| 1.0 + 0.1 * (i % 7) as f64).collect();
+    let y: Vec<f64> = (0..p.n_states()).map(|i| 1.0 + 0.1 * (i % 7) as f64).collect();
     check_jacobian(&mut p, &y);
 }
 
@@ -119,11 +119,11 @@ fn the_food_web_against_scipy() {
     for (method, within) in [(Method::Bdf, 1e-4), (Method::Rodas5P, 1e-5), (Method::Rodas4P, 1e-5), (Method::Kvaerno5, 1e-5), (Method::Radau5, 1e-5)]
     {
         let mut p = FoodWeb::new(20);
-        let mut w = Stiff::new(&p);
+        let mut cache = SolverCache::new(&p);
         let mut y = p.start();
-        let mut saves = Saves::at(&times);
-        let o = Options { rtol: 1e-7, atol: 1e-7.into(), ..Default::default() };
-        let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut w, &mut saves);
+        let mut saves = SavedStates::at(&times);
+        let o = SolverOptions { rtol: 1e-7, atol: 1e-7.into(), ..Default::default() };
+        let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut cache, &mut saves);
         assert_eq!(r.status, Status::Success);
         for (at, point) in [(0, 0), (1, 27), (2, 399)] {
             for i in 0..8 {
@@ -143,10 +143,10 @@ fn foodweb_error(method: Method, exact: &[f64], times: &[f64], rtol: f64) -> f64
 fn foodweb_states(method: Method, times: &[f64], rtol: f64) -> Vec<f64> {
     let mut p = FoodWeb::new(8);
     let mut y = p.start();
-    let mut w = Stiff::new(&p);
-    let mut saves = Saves::at(times);
-    let o = Options { rtol, atol: rtol.into(), ..Default::default() };
-    let r = integrate(method, &mut p, &mut y, 0.0, 0.01, o, &mut w, &mut saves);
+    let mut cache = SolverCache::new(&p);
+    let mut saves = SavedStates::at(times);
+    let o = SolverOptions { rtol, atol: rtol.into(), ..Default::default() };
+    let r = integrate(method, &mut p, &mut y, 0.0, 0.01, o, &mut cache, &mut saves);
     assert_eq!(r.status, Status::Success);
     saves.states
 }

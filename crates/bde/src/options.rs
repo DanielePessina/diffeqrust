@@ -1,7 +1,7 @@
 //! What a solve is asked to do, and what it reports.
 
 use crate::choose::Method;
-use crate::linear::turns::LinearSolver;
+use crate::linear::selector::LinearSolver;
 use crate::stepping::adaptive_atol::INITIAL_ATOL;
 use crate::vector::all_finite;
 use lu::F64x4;
@@ -59,7 +59,7 @@ impl<'a, T: AsRef<[f64]> + ?Sized> From<&'a T> for Atol<'a> {
 
 /// `error <= atol + rtol * max(|y_old|, |y_new|)` in the RMS sense over components, for the error of one step.
 #[derive(Clone, Copy)]
-pub struct Options<'a> {
+pub struct SolverOptions<'a> {
     pub rtol: f64,
     pub atol: Atol<'a>,
     /// First step size; 0 picks one automatically.
@@ -81,9 +81,9 @@ pub struct Options<'a> {
     pub before: bool,
 }
 
-impl Default for Options<'_> {
+impl Default for SolverOptions<'_> {
     fn default() -> Self {
-        Options {
+        SolverOptions {
             rtol: 1e-6,
             atol: Atol::Same(1e-9),
             h0: 0.0,
@@ -100,7 +100,7 @@ impl Default for Options<'_> {
 
 /// What happened. `t` is where the state in `y` belongs, also after a failure.
 #[derive(Clone, Copy, Debug)]
-pub struct Report {
+pub struct SolveReport {
     pub status: Status,
     pub t: f64,
     pub evals: usize,
@@ -112,13 +112,13 @@ pub struct Report {
     /// Products by the Jacobian, for GMRES.
     pub products: usize,
     pub events: usize,
-    /// Since when `Options::stiff` has solved it. None: never.
+    /// Since when `SolverOptions::stiff` has solved it. None: never.
     pub stiff_from: Option<f64>,
 }
 
-impl Report {
-    pub(crate) fn new(status: Status, t: f64) -> Report {
-        Report { status, t, evals: 0, accepted: 0, rejected: 0, jacobians: 0, factorisations: 0, products: 0, events: 0, stiff_from: None }
+impl SolveReport {
+    pub(crate) fn new(status: Status, t: f64) -> SolveReport {
+        SolveReport { status, t, evals: 0, accepted: 0, rejected: 0, jacobians: 0, factorisations: 0, products: 0, events: 0, stiff_from: None }
     }
 }
 
@@ -135,7 +135,7 @@ pub(crate) fn why_failed(singular: bool, finite: bool) -> Status {
 }
 
 /// Whether a solve of `y` from `t0` to `t1` can start. Written so that a NaN option fails.
-pub(crate) fn valid(o: Options<'_>, n: usize, y: &[f64], t0: f64, t1: f64) -> bool {
+pub(crate) fn valid(o: SolverOptions<'_>, n: usize, y: &[f64], t0: f64, t1: f64) -> bool {
     let fits = |floor: f64| floor >= 0.0 && o.rtol + floor > 0.0;
     let floors = match o.atol {
         Atol::Same(floor) => fits(floor),
@@ -146,7 +146,7 @@ pub(crate) fn valid(o: Options<'_>, n: usize, y: &[f64], t0: f64, t1: f64) -> bo
     options && n > 0 && t0.is_finite() && t1.is_finite() && all_finite(y)
 }
 
-impl Options<'_> {
+impl SolverOptions<'_> {
     /// The longest step in a solve of this length.
     pub(crate) fn longest(&self, span: f64) -> f64 {
         if self.h_max > 0.0 { self.h_max.min(span.abs()) } else { span.abs() }

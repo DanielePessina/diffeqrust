@@ -7,7 +7,7 @@
 //! on Scientific Computing 15 (1994), 36. Y. Cao and L. Petzold, the same journal 26 (2004), 359, estimate the error of a finished solve with it. To choose the
 //! steps with it is our adaptation.
 
-use crate::problem::{Pattern, Problem};
+use crate::problem::{OdeProblem, SparsityPattern};
 use crate::vector::{all_finite, copy};
 
 /// How much of the column's error counts. With 1 the gradients were hardly better, and took longer.
@@ -15,16 +15,16 @@ pub(crate) const SHARE: f64 = 0.3;
 
 /// What the columns ask of a model: its own answers, or if there is a direction, their sum along it.
 #[derive(Clone, Default)]
-pub(crate) struct Along {
+pub(crate) struct ParamDirection {
     by: Option<Vec<f64>>,
     /// Where the model has entries in df/dp, and in the second derivatives by the parameters.
-    own: Pattern,
-    curved: Pattern,
+    param_jac_pattern: SparsityPattern,
+    param_hessian_product_pattern: SparsityPattern,
 }
 
-impl Along {
-    pub(crate) fn new<P: Problem>(p: &P, by: Vec<f64>) -> Along {
-        Along { by: Some(by), own: p.parameter_pattern(), curved: p.curve_parameter_pattern() }
+impl ParamDirection {
+    pub(crate) fn new<P: OdeProblem>(p: &P, by: Vec<f64>) -> ParamDirection {
+        ParamDirection { by: Some(by), param_jac_pattern: p.param_jac_pattern(), param_hessian_product_pattern: p.param_hessian_product_pattern() }
     }
 
     pub(crate) fn on(&self) -> bool {
@@ -32,18 +32,18 @@ impl Along {
     }
 
     /// How many columns there are.
-    pub(crate) fn columns<P: Problem>(&self, p: &P) -> usize {
-        if self.on() { 1 } else { p.parameters() }
+    pub(crate) fn columns<P: OdeProblem>(&self, p: &P) -> usize {
+        if self.on() { 1 } else { p.n_params() }
     }
 
     /// The pattern of the columns, if that of the model is `own`. A sum can have numbers everywhere.
-    pub(crate) fn pattern(&self, n: usize, own: Pattern) -> Pattern {
-        if self.on() { Pattern { starts: vec![0, n], rows: (0..n).collect() } } else { own }
+    pub(crate) fn pattern(&self, n: usize, own: SparsityPattern) -> SparsityPattern {
+        if self.on() { SparsityPattern { starts: vec![0, n], rows: (0..n).collect() } } else { own }
     }
 
     /// Lets `ask` fill in a matrix with the pattern `own`, and puts it or its sum in `out`. An entry that is not finite spoils only its own derivative
     /// on the way back, so the sum leaves it out.
-    fn sum(&self, own: &Pattern, out: &mut [f64], ask: impl FnOnce(&mut [f64]) -> bool) -> bool {
+    fn sum(&self, own: &SparsityPattern, out: &mut [f64], ask: impl FnOnce(&mut [f64]) -> bool) -> bool {
         let Some(along) = &self.by else { return ask(out) };
         let mut all = vec![0.0; own.rows.len()];
         if !ask(&mut all) {
@@ -61,16 +61,16 @@ impl Along {
     }
 
     /// `df/dy k` and this sum together, in one call of the model. False if it has none for that, or if some derivative is not finite: see `sum`.
-    pub(crate) fn moved<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], k: &[f64], out: &mut [f64]) -> bool {
-        self.by.as_ref().is_some_and(|by| p.moved(t, y, k, by, out)) && all_finite(out)
+    pub(crate) fn directional_derivative<P: OdeProblem>(&self, p: &mut P, t: f64, y: &[f64], k: &[f64], out: &mut [f64]) -> bool {
+        self.by.as_ref().is_some_and(|by| p.directional_derivative(t, y, k, by, out)) && all_finite(out)
     }
 
-    pub(crate) fn by_parameters<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], out: &mut [f64]) -> bool {
-        self.sum(&self.own, out, |all| p.by_parameters(t, y, all))
+    pub(crate) fn param_jac<P: OdeProblem>(&self, p: &mut P, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+        self.sum(&self.param_jac_pattern, out, |all| p.param_jac(t, y, all))
     }
 
-    pub(crate) fn curve_by_parameters<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], k: &[f64], tau: f64, out: &mut [f64]) -> bool {
-        self.sum(&self.curved, out, |all| p.curve_by_parameters(t, y, k, tau, all))
+    pub(crate) fn param_hessian_product<P: OdeProblem>(&self, p: &mut P, t: f64, y: &[f64], k: &[f64], tau: f64, out: &mut [f64]) -> bool {
+        self.sum(&self.param_hessian_product_pattern, out, |all| p.param_hessian_product(t, y, k, tau, all))
     }
 
     /// Lets `ask` fill in a number for each parameter, behind `before` others, and puts these or their sum in `out`.
@@ -83,14 +83,14 @@ impl Along {
     }
 
     /// Takes the columns through the answer to a stop at `t`, before which the state is `y`.
-    pub(crate) fn through_stop<P: Problem>(&self, p: &mut P, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
+    pub(crate) fn through_stop<P: OdeProblem>(&self, p: &mut P, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
         if let Some(by) = &self.by {
             let mut moved = columns.to_vec();
-            if p.after_stop_along(t, y, by, shift[0], &mut moved) && all_finite(&moved) {
+            if p.stop_sensitivity_along(t, y, by, shift[0], &mut moved) && all_finite(&moved) {
                 return copy(columns, &moved);
             }
         }
-        self.through(shift, columns, |shift, columns| p.after_stop(t, y, shift, columns));
+        self.through(shift, columns, |shift, columns| p.stop_sensitivities(t, y, shift, columns));
     }
 
     /// Takes the columns through a jump with `jump(shift, columns)`, which wants one for each parameter. It is linear, so the one we have

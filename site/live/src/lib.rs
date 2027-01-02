@@ -1,5 +1,5 @@
 //! The models that the web pages solve in the browser. `site/plots.js` calls them.
-use bde::{Method, Options, Problem, Saves, Status, Stiff, integrate};
+use bde::{Method, SolverOptions, OdeProblem, SavedStates, Status, SolverCache, integrate};
 
 /// Water runs from an upper tank into a lower one and out of it, as in docs/getting-started.md. `second` is added at `at`.
 struct Tanks {
@@ -11,8 +11,8 @@ struct Tanks {
     looked: Vec<f64>,
 }
 
-impl Problem for Tanks {
-    fn size(&self) -> usize {
+impl OdeProblem for Tanks {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
@@ -32,8 +32,8 @@ impl Problem for Tanks {
 /// Robertson's reaction: a slow step, and one that takes milliseconds.
 struct Robertson;
 
-impl Problem for Robertson {
-    fn size(&self) -> usize {
+impl OdeProblem for Robertson {
+    fn n_states(&self) -> usize {
         3
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -45,8 +45,8 @@ impl Problem for Robertson {
 }
 
 /// The states at `times`, one after another. None if the solve failed.
-fn states<P: Problem>(mut model: P, start: &[f64], times: &[f64], options: Options) -> (P, Vec<f64>) {
-    let (mut y, mut work, mut saves) = (start.to_vec(), Stiff::new(&model), Saves::at(times));
+fn states<P: OdeProblem>(mut model: P, start: &[f64], times: &[f64], options: SolverOptions) -> (P, Vec<f64>) {
+    let (mut y, mut work, mut saves) = (start.to_vec(), SolverCache::new(&model), SavedStates::at(times));
     let report = integrate(Method::Bdf, &mut model, &mut y, 0.0, times[times.len() - 1], options, &mut work, &mut saves);
     if report.status != Status::Success {
         saves.states.clear();
@@ -79,7 +79,7 @@ pub unsafe extern "C" fn drop_numbers(numbers: *mut Vec<f64>) {
 fn solve_tanks(k2: f64, first: f64, second: f64, at: f64) -> Vec<f64> {
     let times: Vec<f64> = (0..=192).map(|i| i as f64 / 4.0).collect();
     let model = Tanks { k1: 1.0, k2, second, at, looked: vec![] };
-    let (model, states) = states(model, &[first, 0.0], &times, Options::default());
+    let (model, states) = states(model, &[first, 0.0], &times, SolverOptions::default());
     let mut out: Vec<f64> = states.chunks(2).map(|y| y[1]).collect();
     out.extend(model.looked);
     out
@@ -95,7 +95,7 @@ pub extern "C" fn tanks(k2: f64, first: f64, second: f64, at: f64) -> *mut Vec<f
 #[unsafe(no_mangle)]
 pub extern "C" fn robertson() -> *mut Vec<f64> {
     let times: Vec<f64> = (0..100).map(|i| 10f64.powf(-3.0 + 8.0 * i as f64 / 99.0)).collect();
-    give(states(Robertson, &[1.0, 0.0, 0.0], &times, Options { atol: 1e-12.into(), ..Options::default() }).1)
+    give(states(Robertson, &[1.0, 0.0, 0.0], &times, SolverOptions { atol: 1e-12.into(), ..SolverOptions::default() }).1)
 }
 
 #[test]

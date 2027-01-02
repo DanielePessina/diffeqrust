@@ -30,7 +30,7 @@ Both change `y` in place, from the state at the start to the state at the end.
 Rabbits and foxes: the more rabbits, the more foxes, and the more foxes, the fewer rabbits.
 
 ```rust
-use bde::{Options, Status, Tsit5, Work, solve};
+use bde::{ExplicitCache, SolverOptions, Status, Tsit5, solve};
 
 fn main() {
     let mut rates = |_t: f64, y: &[f64], dy: &mut [f64]| {
@@ -38,8 +38,8 @@ fn main() {
         dy[1] = -3.0 * y[1] + y[0] * y[1];
     };
     let mut y = [1.0, 1.0];
-    let options = Options { rtol: 1e-8, atol: 1e-8.into(), ..Options::default() };
-    let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 10.0, options, &mut Work::new());
+    let options = SolverOptions { rtol: 1e-8, atol: 1e-8.into(), ..SolverOptions::default() };
+    let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 10.0, options, &mut ExplicitCache::new());
 
     assert_eq!(report.status, Status::Success);
     println!("{:.4} rabbits, {:.4} foxes, after {} steps", y[0], y[1], report.accepted);
@@ -47,22 +47,22 @@ fn main() {
 }
 ```
 
-`Work` is memory that the solver uses. Keep it, and the next solve asks for none. The other methods for `solve` are `Bs3` and `Dopri5`.
+`ExplicitCache` is memory that the solver uses. Keep it, and the next solve asks for none. The other methods for `solve` are `Bs3` and `Dopri5`.
 
 ## A model
 
-For `integrate`, a model is a type that implements `Problem`. Only `size` and `rhs`, the rates of change, are required. Water runs from an upper tank into a lower one, and out of it. More water is added after 24 hours.
+For `integrate`, a model is a type that implements `OdeProblem`. Only `n_states` and `rhs`, the rates of change, are required. Water runs from an upper tank into a lower one, and out of it. More water is added after 24 hours.
 
 ```rust
-use bde::{Method, Options, Problem, Saves, Status, Stiff, integrate};
+use bde::{Method, OdeProblem, SavedStates, SolverCache, SolverOptions, Status, integrate};
 
 struct Tanks {
     k1: f64,
     k2: f64,
 }
 
-impl Problem for Tanks {
-    fn size(&self) -> usize {
+impl OdeProblem for Tanks {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -82,9 +82,9 @@ impl Problem for Tanks {
 fn main() {
     let mut model = Tanks { k1: 1.0, k2: 0.1 };
     let mut y = [100.0, 0.0];
-    let mut work = Stiff::new(&model);
-    let mut saves = Saves::at(&[12.0, 24.0, 48.0]);
-    let report = integrate(Method::Bdf, &mut model, &mut y, 0.0, 48.0, Options::default(), &mut work, &mut saves);
+    let mut cache = SolverCache::new(&model);
+    let mut saves = SavedStates::at(&[12.0, 24.0, 48.0]);
+    let report = integrate(Method::Bdf, &mut model, &mut y, 0.0, 48.0, SolverOptions::default(), &mut cache, &mut saves);
 
     assert_eq!(report.status, Status::Success);
     for (t, state) in saves.times.iter().zip(saves.states.chunks(2)) {
@@ -96,16 +96,16 @@ fn main() {
 
 - `saves.states` has one state after another, which `chunks` takes apart.
 - A state saved at the time of an event is the one after it.
-- Without saved times, pass `&mut Saves::none()`.
-- Make `work` once per model, and use it for many solves.
-- `Options::default()` has `rtol: 1e-6` and `atol: 1e-9`. Which method and tolerance to take: [Choose a method](methods.md).
+- Without saved times, pass `&mut SavedStates::none()`.
+- Make `cache` once per model, and use it for many solves.
+- `SolverOptions::default()` has `rtol: 1e-6` and `atol: 1e-9`. Which method and tolerance to take: [Choose a method](methods.md).
 
 ## Tolerances
 
 `atol` takes a number, or a list with one for each state. Infinity leaves a state out of the error control. Here the second state is a million times smaller than the first, and nobody needs the third:
 
 ```rust
-use bde::{Options, Status, Tsit5, Work, solve};
+use bde::{ExplicitCache, SolverOptions, Status, Tsit5, solve};
 
 fn main() {
     let mut rates = |t: f64, y: &[f64], dy: &mut [f64]| {
@@ -113,11 +113,11 @@ fn main() {
         dy[1] = -2.0 * y[1];
         dy[2] = (100.0 * t).sin();
     };
-    let same = Options { atol: 1e-8.into(), ..Options::default() };
-    let each = Options { atol: (&[1e-8, 1e-14, f64::INFINITY]).into(), ..Options::default() };
+    let same = SolverOptions { atol: 1e-8.into(), ..SolverOptions::default() };
+    let each = SolverOptions { atol: (&[1e-8, 1e-14, f64::INFINITY]).into(), ..SolverOptions::default() };
     for options in [same, each] {
         let mut y = [1.0, 1e-6, 0.0];
-        let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 2.0, options, &mut Work::new());
+        let report = solve::<Tsit5>(&mut rates, &mut y, 0.0, 2.0, options, &mut ExplicitCache::new());
         assert_eq!(report.status, Status::Success);
         println!("{} steps, second state {:.5e}", report.accepted, y[1]);
     }
@@ -144,13 +144,13 @@ Each function below is optional. [problem.rs](../crates/bde/src/problem.rs) desc
 
 | Function | Says | Without it |
 |---|---|---|
-| `pattern` | which states each equation reads | the solver assumes that each reads all. Slow for large models |
-| `jacobian` | the derivatives of the rates by the states | the solver takes differences |
-| `work` | how many operations one `rhs` takes, roughly | BDF does not know whether it could do without a Jacobian: see [LU or GMRES](gmres.md) |
-| `mass` | the matrix `M` in `M y' = f(t, y)`. A singular one makes a DAE | `M` is the identity |
-| `events`, `event`, `on_event` | functions to watch, and what to do where one crosses zero | no events |
+| `jac_pattern` | which states each equation reads | the solver assumes that each reads all. Slow for large models |
+| `jac` | the derivatives of the rates by the states | the solver takes differences |
+| `rhs_cost` | how many operations one `rhs` takes, roughly | BDF does not know whether it could do without a Jacobian: see [LU or GMRES](gmres.md) |
+| `mass_matrix` | the matrix `M` in `M y' = f(t, y)`. A singular one makes a DAE | `M` is the identity |
+| `n_events`, `event_values`, `on_event` | functions to watch, and what to do where one crosses zero | no events |
 | `next_stop`, `on_stop` | times at which the state changes, such as an amount that is added | no stops |
-| `parameters`, `by_parameters`, ... | derivatives by the parameters | no sensitivities |
+| `n_params`, `param_jac`, ... | derivatives by the parameters | no sensitivities |
 
 Examples: [small.rs](../crates/models/src/small.rs) has short models, one of them a DAE. [network.rs](../crates/models/src/network.rs) has a pattern and a Jacobian. More on [events](events.md) and [sensitivities](sensitivities.md).
 
@@ -159,14 +159,14 @@ Examples: [small.rs](../crates/models/src/small.rs) has short models, one of the
 `solve_batch` solves many systems of one model on all cores. A function makes system `i`: its model and its start.
 
 ```rust
-use bde::{Method, Options, Problem, Status, Stiff, solve_batch};
+use bde::{Method, OdeProblem, SolverCache, SolverOptions, Status, solve_batch};
 
 struct Tanks {
     k2: f64,
 }
 
-impl Problem for Tanks {
-    fn size(&self) -> usize {
+impl OdeProblem for Tanks {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, _t: f64, y: &[f64], out: &mut [f64]) {
@@ -180,8 +180,8 @@ fn variant(i: usize) -> (Tanks, Vec<f64>) {
 }
 
 fn main() {
-    let mut work = Stiff::new(&variant(0).0);
-    let all = solve_batch(Method::Bdf, 90, &variant, 0.0, 48.0, Options::default(), &mut work, &[24.0, 48.0]);
+    let mut cache = SolverCache::new(&variant(0).0);
+    let all = solve_batch(Method::Bdf, 90, &variant, 0.0, 48.0, SolverOptions::default(), &mut cache, &[24.0, 48.0]);
 
     assert!(all.iter().all(|one| one.report.status == Status::Success));
     println!("variant 5 has {:.4} after 24 hours, and {:.4} after 48", all[5].saves.states[1], all[5].y[1]);

@@ -68,14 +68,14 @@ impl Balance {
     }
 }
 
-impl Problem for Balance {
-    fn size(&self) -> usize {
+impl OdeProblem for Balance {
+    fn n_states(&self) -> usize {
         3
     }
     fn autonomous(&self) -> bool {
         !self.clock
     }
-    fn memory_size(&self) -> Option<usize> {
+    fn n_switches(&self) -> Option<usize> {
         Some(0)
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -83,7 +83,7 @@ impl Problem for Balance {
         out[1] = if self.dae { y[1] - y[0] * y[0] } else { 0.0 };
         out[2] = 0.1 * self.z(y);
     }
-    fn jacobian(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         out.fill(0.0);
         if self.dae {
             out[1] = -2.0 * y[0];
@@ -94,40 +94,40 @@ impl Problem for Balance {
         }
         true
     }
-    fn time_slope(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn time_derivative(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out.fill(0.0);
         true
     }
-    fn curve(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         out[0] = if self.dae { -2.0 * k[0] } else { 0.2 * k[0] };
         true
     }
-    fn curve_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1, 1], rows: vec![if self.dae { 1 } else { 2 }] }
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1, 1], rows: vec![if self.dae { 1 } else { 2 }] }
     }
-    fn curve_by_parameters(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
         true
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out.fill(0.0);
         out[0] = 1.0;
         out[8] = 1.0;
         self.dae
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         2
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern { starts: vec![0, 1, 1], rows: vec![0] }
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern { starts: vec![0, 1, 1], rows: vec![0] }
     }
-    fn by_parameters(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = 1.0;
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         3
     }
-    fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         for i in 0..2 {
             out[i] = if self.events[i] == Nothing {
                 1.0
@@ -139,7 +139,7 @@ impl Problem for Balance {
         }
         out[2] = if self.switches { self.z(y) - 20.0 } else { 1.0 };
     }
-    fn event_slope(&mut self, _: usize, _: f64, _: &[f64], out: &mut [f64]) {
+    fn event_gradient(&mut self, _: usize, _: f64, _: &[f64], out: &mut [f64]) {
         out.fill(0.0);
         if self.clock {
             out[0] = 1.0;
@@ -154,10 +154,10 @@ impl Problem for Balance {
         }
         true
     }
-    fn after_event(&mut self, i: usize, _: f64, y: &[f64], _: &[f64], columns: &mut [f64]) {
+    fn event_sensitivities(&mut self, i: usize, _: f64, y: &[f64], _: &[f64], columns: &mut [f64]) {
         self.change_columns(self.events[i], y, columns);
     }
-    fn back_event(&mut self, i: usize, _: f64, y: &[f64], by: &mut [f64], _: &mut [f64]) -> f64 {
+    fn event_adjoint(&mut self, i: usize, _: f64, y: &[f64], by: &mut [f64], _: &mut [f64]) -> f64 {
         self.change_back(self.events[i], y, by);
         0.0
     }
@@ -175,13 +175,13 @@ impl Problem for Balance {
         self.change(self.doses[self.given], y);
         self.given += 1;
     }
-    fn stop_slope(&mut self, _: f64, out: &mut [f64]) {
+    fn stop_time_gradient(&mut self, _: f64, out: &mut [f64]) {
         out[1] = if self.moves { 1.0 } else { 0.0 };
     }
-    fn after_stop(&mut self, _: f64, y: &[f64], _: &[f64], columns: &mut [f64]) {
+    fn stop_sensitivities(&mut self, _: f64, y: &[f64], _: &[f64], columns: &mut [f64]) {
         self.change_columns(self.doses[self.given], y, columns);
     }
-    fn back_stop(&mut self, i: usize, _: f64, y: &[f64], by: &mut [f64], _: &mut [f64]) -> f64 {
+    fn stop_adjoint(&mut self, i: usize, _: f64, y: &[f64], by: &mut [f64], _: &mut [f64]) -> f64 {
         self.change_back(self.doses[i], y, by);
         0.0
     }
@@ -192,18 +192,18 @@ const TIGHT: f64 = 1e-9;
 /// `w` at t = 2 from x = 1, and its derivatives by r, T and the first `x`: with columns, and on the way back.
 fn w_and_slopes(method: Method, p: Balance) -> (f64, [f64; 2], [f64; 3]) {
     let o = tolerance(same_error(method, TIGHT));
-    let mut w = Stiff::new(&p);
+    let mut cache = SolverCache::new(&p);
     let z = if p.dae { 1.0 } else { 0.0 };
     let mut model = p;
     let mut y = [1.0, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    assert_eq!(integrate(method, &mut model, &mut y, 0.0, 2.0, o, &mut w, &mut Saves::none()).status, Status::Success);
+    assert_eq!(integrate(method, &mut model, &mut y, 0.0, 2.0, o, &mut cache, &mut SavedStates::none()).status, Status::Success);
     model = p;
     let mut end = [1.0, z, 0.0];
-    let mut saves = Saves::recorded(&[2.0]);
-    assert_eq!(integrate(method, &mut model, &mut end, 0.0, 2.0, o, &mut w, &mut saves).status, Status::Success);
+    let mut saves = SavedStates::recorded(&[2.0]);
+    assert_eq!(integrate(method, &mut model, &mut end, 0.0, 2.0, o, &mut cache, &mut saves).status, Status::Success);
     assert!((end[2] - y[2]).abs() < 1e-6);
     let (mut first, mut gradient) = ([0.0; 3], [0.0; 2]);
-    assert!(saves.tape.back(&mut model, &mut w, &[2.0], &[0.0, 0.0, 1.0], 1e-14, &mut first, &mut gradient));
+    assert!(saves.tape.back(&mut model, &mut cache, &[2.0], &[0.0, 0.0, 1.0], 1e-14, &mut first, &mut gradient));
     (end[2], [y[5], y[8]], [gradient[0], gradient[1], first[0]])
 }
 
@@ -253,21 +253,21 @@ fn a_switch_that_turns_between_two_answers_counts_for_the_second_one() {
             let mut model = if doses { Balance::new(true, 1.0, NO, UP) } else { Balance::new(true, 1.0, UP, NO) };
             model.switches = true;
             let mut p = model;
-            let mut w = Stiff::new(&p);
+            let mut cache = SolverCache::new(&p);
             let mut y = [1.0, 1.0, 0.0];
-            assert_eq!(integrate(method, &mut p, &mut y, 0.0, 2.0, o, &mut w, &mut Saves::none()).status, Status::Success);
+            assert_eq!(integrate(method, &mut p, &mut y, 0.0, 2.0, o, &mut cache, &mut SavedStates::none()).status, Status::Success);
             assert!(p.on && (y[2] - exact).abs() < 1e-6);
             // The time of the switch is not known to the derivatives. After doses the way back still has all the others.
             p = model;
             y = [1.0, 1.0, 0.0];
-            let mut saves = Saves::recorded(&[2.0]);
-            let r = integrate(method, &mut p, &mut y, 0.0, 2.0, o, &mut w, &mut saves);
+            let mut saves = SavedStates::recorded(&[2.0]);
+            let r = integrate(method, &mut p, &mut y, 0.0, 2.0, o, &mut cache, &mut saves);
             assert_eq!(r.status, if doses { Status::Success } else { Status::NoDerivative });
             if !doses {
                 continue;
             }
             let (mut first, mut gradient) = ([0.0; 3], [0.0; 2]);
-            assert!(saves.tape.back(&mut p, &mut w, &[2.0], &[0.0, 0.0, 1.0], 1e-14, &mut first, &mut gradient));
+            assert!(saves.tape.back(&mut p, &mut cache, &[2.0], &[0.0, 0.0, 1.0], 1e-14, &mut first, &mut gradient));
             // By the first x: 9 (x + t)^2 from the dose on, and (x + t)^2 / 10 before it.
             assert!(gradient[1].is_nan());
             assert!((first[0] - (0.3 + 36.0 + 3.9)).abs() < 1e-5);
@@ -279,8 +279,8 @@ fn a_switch_that_turns_between_two_answers_counts_for_the_second_one() {
 struct Narrow {
     together: bool,
 }
-impl Problem for Narrow {
-    fn size(&self) -> usize {
+impl OdeProblem for Narrow {
+    fn n_states(&self) -> usize {
         2
     }
     fn autonomous(&self) -> bool {
@@ -290,14 +290,14 @@ impl Problem for Narrow {
         out[0] = 1.0;
         out[1] = y[1] * y[1] + y[0] - 4.0;
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
         out[0] = 1.0;
         true
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         if self.together { 1 } else { 2 }
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out.fill(y[0] - 2.0);
     }
     fn on_event(&mut self, i: usize, _: f64, y: &mut [f64]) -> bool {
@@ -316,9 +316,9 @@ fn two_changes_that_fit_only_together_have_to_be_one_event() {
     for method in FOR_DAES {
         for together in [false, true] {
             let mut p = Narrow { together };
-            let mut w = Stiff::new(&p);
+            let mut cache = SolverCache::new(&p);
             let mut y = [1.0, 3.0f64.sqrt()];
-            let r = integrate(method, &mut p, &mut y, 0.0, 1.5, Options::default(), &mut w, &mut Saves::none());
+            let r = integrate(method, &mut p, &mut y, 0.0, 1.5, SolverOptions::default(), &mut cache, &mut SavedStates::none());
             assert_eq!(r.status, if together { Status::Success } else { Status::Inconsistent });
             assert!(together || (r.t - 1.0).abs() < 1e-5);
         }

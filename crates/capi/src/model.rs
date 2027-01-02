@@ -1,62 +1,62 @@
-//! A model of compiled functions as the solver sees it: `Model` answers what `Problem` asks. See `prepared.rs` for how they come here.
+//! A model of compiled functions as the solver sees it: `CompiledProblem` answers what `OdeProblem` asks. See `prepared.rs` for how they come here.
 
-use super::border::Code;
-use super::matrices::{Columns, Matrix, Slopes, dot};
+use super::border::CompiledFunction;
+use super::matrices::{CompiledMatrix, FunctionDerivatives, SensitivityDirections, dot};
 use super::{crossing, next_stop, put_mass};
-use bde::{Crossing, Pattern, Problem};
+use bde::{Crossing, OdeProblem, SparsityPattern};
 
 /// What only sensitivities need. See docs/sensitivities.md.
 #[derive(Default)]
-pub struct Derivatives {
+pub struct ModelDerivatives {
     /// df/dp.
-    pub by_p: Matrix,
-    pub conditions: Slopes,
+    pub param_jac: CompiledMatrix,
+    pub conditions: FunctionDerivatives,
     /// For each jump: the derivatives of the state after it, and of its delay by the parameters.
-    pub changes: Vec<Slopes>,
-    pub delays: Vec<Matrix>,
+    pub changes: Vec<FunctionDerivatives>,
+    pub delays: Vec<CompiledMatrix>,
     /// For each jump: the derivatives of the state after it by its amount.
-    pub by_amount: Vec<Code>,
+    pub by_amount: Vec<CompiledFunction>,
     /// The second derivatives, for Rosenbrock methods: those of `D = df/dy k + tau df/dt` by the states and by the parameters. Their functions read
     /// `k` and `tau` behind the other numbers. Without columns until `bde_model_curves`.
-    pub curve: Matrix,
-    pub curve_by_p: Matrix,
-    /// See `Problem::moved`. Empty until `bde_model_moved`.
-    pub moved: Code,
+    pub hessian_product: CompiledMatrix,
+    pub param_hessian_product: CompiledMatrix,
+    /// See `OdeProblem::directional_derivative`. Empty until `bde_model_moved`.
+    pub directional_derivative: CompiledFunction,
 }
 
 /// What a model is made of.
-pub struct Parts {
+pub struct CompiledModel {
     pub n: usize,
-    /// As in `Problem::work`.
-    pub work: Option<f64>,
+    /// As in `OdeProblem::rhs_cost`.
+    pub rhs_cost: Option<f64>,
     /// That of df/dy.
-    pub pattern: Pattern,
+    pub jac_pattern: SparsityPattern,
     /// In the order of the pattern. Empty: the identity.
-    pub mass: Vec<f64>,
-    pub rhs: Code,
-    pub jacobian: Code,
-    /// df/dt. If there is none, `still` says whether `f` depends on `t`.
-    pub time_slope: Code,
+    pub mass_matrix: Vec<f64>,
+    pub rhs: CompiledFunction,
+    pub jac: CompiledFunction,
+    /// df/dt. If there is none, `is_autonomous` says whether `f` depends on `t`.
+    pub time_derivative: CompiledFunction,
     /// `f` does not depend on `t`.
-    pub still: bool,
+    pub is_autonomous: bool,
     /// Fills in the event functions: one for each switch, then one for each jump that has a condition.
-    pub conditions: Code,
-    /// As in `Problem::event_reads`. Empty until `bde_model_event_reads`.
-    pub event_reads: Pattern,
+    pub conditions: CompiledFunction,
+    /// As in `OdeProblem::event_reads`. Empty until `bde_model_event_reads`.
+    pub event_reads: SparsityPattern,
     /// For each event function: positive if only going up counts, negative if only going down, 0 for both.
     pub ways: Vec<i32>,
     /// For each switch: whether the comparison also holds at equality. It holds where its function is above zero.
     pub at_equal: Vec<bool>,
     /// The new state after each jump.
-    pub changes: Vec<Code>,
+    pub changes: Vec<CompiledFunction>,
     /// For each jump with a condition: its number in `changes`, and whether it ends the solve.
     pub caused: Vec<usize>,
     pub ends: Vec<bool>,
     /// Empty until `bde_model_slopes`.
-    pub slopes: Derivatives,
+    pub derivatives: ModelDerivatives,
 }
 
-impl Parts {
+impl CompiledModel {
     /// The jump that event `i` makes. None: it is a switch, which leaves the state alone.
     pub fn jump_of(&self, i: usize) -> Option<usize> {
         i.checked_sub(self.at_equal.len()).map(|k| self.caused[k])
@@ -66,7 +66,7 @@ impl Parts {
 /// The jumps with known times: when, which and how much, and how many were made. In the direction of the solve.
 /// `by_time` and `by_amount` have for each the column that belongs to its time or amount. No such column: none is wanted.
 #[derive(Clone)]
-pub struct Plan {
+pub struct EventSchedule {
     pub stops: Vec<f64>,
     pub which: Vec<usize>,
     pub amounts: Vec<f64>,
@@ -77,21 +77,21 @@ pub struct Plan {
 
 /// What changes during a solve.
 #[derive(Clone)]
-pub struct Live {
-    /// For sensitivities. `pattern` and `place` are those of df/dp; see `Columns::pattern`.
-    pub wanted: Columns,
-    pub pattern: Pattern,
-    pub place: Option<Vec<usize>>,
+pub struct CompiledModelState {
+    /// For sensitivities. `param_jac_pattern` and `param_jac_order` are those of df/dp; see `SensitivityDirections::pattern`.
+    pub directions: SensitivityDirections,
+    pub param_jac_pattern: SparsityPattern,
+    pub param_jac_order: Option<Vec<usize>>,
     /// The same for the second derivatives.
-    pub curve_pattern: Pattern,
-    pub curve_place: Option<Vec<usize>>,
-    pub plan: Plan,
-    /// All columns as one, for `after_stop_along`. None until the solver asks for it.
-    pub together: Option<Columns>,
+    pub param_hessian_product_pattern: SparsityPattern,
+    pub param_hessian_product_order: Option<Vec<usize>>,
+    pub schedule: EventSchedule,
+    /// All columns as one, for `stop_sensitivity_along`. None until the solver asks for it.
+    pub together: Option<SensitivityDirections>,
     /// The array that the functions read. `flags` is where the flags start.
     pub x: Vec<f64>,
     pub flags: usize,
-    /// What `Problem::moved` reads: `x`, then the speeds of the states and of the parameters. Empty until the solver asks for it.
+    /// What `OdeProblem::directional_derivative` reads: `x`, then the speeds of the states and of the parameters. Empty until the solver asks for it.
     pub moving: Vec<f64>,
     pub g: Vec<f64>,
     /// The flags before the events at the instant `last`, and which switches had their event there.
@@ -103,22 +103,22 @@ pub struct Live {
     pub jumped_at: Vec<f64>,
 }
 
-impl Live {
-    pub fn new(parts: &Parts, p: &[f64], wanted: Columns, plan: Plan) -> Live {
+impl CompiledModelState {
+    pub fn new(parts: &CompiledModel, p: &[f64], directions: SensitivityDirections, schedule: EventSchedule) -> CompiledModelState {
         let n = parts.n;
-        let (pattern, place) = wanted.pattern(n, &parts.slopes.by_p.pattern);
-        let (curve_pattern, curve_place) = wanted.pattern(n, &parts.slopes.curve_by_p.pattern);
+        let (param_jac_pattern, param_jac_order) = directions.pattern(n, &parts.derivatives.param_jac.pattern);
+        let (param_hessian_product_pattern, param_hessian_product_order) = directions.pattern(n, &parts.derivatives.param_hessian_product.pattern);
         let m = parts.at_equal.len();
         let flags = 1 + n + p.len();
         let mut x = vec![0.0; flags + m + 1];
         x[1 + n..flags].copy_from_slice(p);
-        Live {
-            wanted,
-            pattern,
-            place,
-            curve_pattern,
-            curve_place,
-            plan,
+        CompiledModelState {
+            directions,
+            param_jac_pattern,
+            param_jac_order,
+            param_hessian_product_pattern,
+            param_hessian_product_order,
+            schedule,
             together: None,
             x,
             flags,
@@ -144,17 +144,17 @@ impl Live {
     }
 }
 
-/// The model of one solve, for the solver. It stops where `live` has jumps left.
-pub struct Model<'a> {
-    pub parts: &'a Parts,
-    pub live: Live,
+/// The model of one solve, for the solver. It stops where `state` has jumps left.
+pub struct CompiledProblem<'a> {
+    pub model: &'a CompiledModel,
+    pub state: CompiledModelState,
 }
 
-impl Model<'_> {
+impl CompiledProblem<'_> {
     /// Reads the flags from the comparisons at `(t, y)`, except those that an event at this instant has just set.
     /// A comparison can depend on another switch, so this repeats until nothing changes.
     pub fn read_flags(&mut self, t: f64, y: &[f64]) {
-        let (p, l) = (self.parts, &mut self.live);
+        let (p, l) = (self.model, &mut self.state);
         let m = p.at_equal.len();
         if m == 0 {
             return;
@@ -178,9 +178,9 @@ impl Model<'_> {
     }
 
     pub fn jump(&mut self, which: usize, amount: f64, t: f64, y: &mut [f64]) {
-        let l = &mut self.live;
+        let l = &mut self.state;
         l.at_jump(t, y, amount);
-        self.parts.changes[which].call(&l.x, y);
+        self.model.changes[which].call(&l.x, y);
         l.jumped.push(which);
         l.jumped_at.push(t);
         l.answered.fill(false);
@@ -188,109 +188,109 @@ impl Model<'_> {
 
     /// Takes the columns through a jump.
     pub fn through(&mut self, which: usize, amount: f64, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
-        let l = &mut self.live;
+        let l = &mut self.state;
         l.at_jump(t, y, amount);
-        self.parts.slopes.changes[which].through(self.parts.n, &l.x, &l.wanted, shift, columns);
+        self.model.derivatives.changes[which].through(self.model.n, &l.x, &l.directions, shift, columns);
     }
 
-    /// The way back through a jump from `y` to `h(t, y, p)`; see `Problem::back_event`. `by_amount` is the column of its amount. The state of
-    /// `live` itself does not count, as it is that at the end of the solve. A change reads no flags.
+    /// The way back through a jump from `y` to `h(t, y, p)`; see `OdeProblem::event_adjoint`. `by_amount` is the column of its amount. The state of
+    /// `state` itself does not count, as it is that at the end of the solve. A change reads no flags.
     pub fn back(&mut self, which: usize, amount: f64, by_amount: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
-        let (p, l) = (self.parts, &mut self.live);
+        let (p, l) = (self.model, &mut self.state);
         l.at_jump(t, y, amount);
-        let h = &p.slopes.changes[which];
+        let h = &p.derivatives.changes[which];
         let old = by.to_vec();
         let mut one = vec![0.0; p.n];
         h.by_t.call(&l.x, &mut one);
         let by_time = dot(&old, &one);
-        if by_amount < l.wanted.count() {
-            p.slopes.by_amount[which].call(&l.x, &mut one);
+        if by_amount < l.directions.count() {
+            p.derivatives.by_amount[which].call(&l.x, &mut one);
             gradient[by_amount] += dot(&old, &one);
         }
         by.fill(0.0);
-        h.by_y.add_products(&l.x, &Columns::each(p.n), &old, by);
-        h.by_p.add_products(&l.x, &l.wanted, &old, gradient);
+        h.by_y.add_products(&l.x, &SensitivityDirections::each(p.n), &old, by);
+        h.by_p.add_products(&l.x, &l.directions, &old, gradient);
         by_time
     }
 
     /// The point that the functions of the second derivatives read.
     pub fn along(&mut self, t: f64, y: &[f64], k: &[f64], tau: f64) -> Vec<f64> {
-        self.live.at(t, y);
-        [&self.live.x, k, &[tau]].concat()
+        self.state.at(t, y);
+        [&self.state.x, k, &[tau]].concat()
     }
 
     pub fn has_curves(&self) -> bool {
-        !self.parts.slopes.curve.pattern.starts.is_empty()
+        !self.model.derivatives.hessian_product.pattern.starts.is_empty()
     }
 }
 
-impl Problem for Model<'_> {
+impl OdeProblem for CompiledProblem<'_> {
     fn outside() -> bool {
         true
     }
-    fn size(&self) -> usize {
-        self.parts.n
+    fn n_states(&self) -> usize {
+        self.model.n
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
-        self.live.at(t, y);
-        self.parts.rhs.call(&self.live.x, out);
+        self.state.at(t, y);
+        self.model.rhs.call(&self.state.x, out);
     }
-    fn work(&self) -> Option<f64> {
-        self.parts.work
+    fn rhs_cost(&self) -> Option<f64> {
+        self.model.rhs_cost
     }
     fn rhs_of(&mut self, t: f64, room: &mut [f64], write: impl FnOnce(&mut [f64]), out: &mut [f64]) {
-        self.live.x[0] = t;
-        write(&mut self.live.x[1..1 + room.len()]);
-        self.parts.rhs.call(&self.live.x, out);
+        self.state.x[0] = t;
+        write(&mut self.state.x[1..1 + room.len()]);
+        self.model.rhs.call(&self.state.x, out);
     }
-    fn pattern(&self) -> Pattern {
-        self.parts.pattern.clone()
+    fn jac_pattern(&self) -> SparsityPattern {
+        self.model.jac_pattern.clone()
     }
-    fn jacobian(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
         // Without a function, the solver takes differences.
-        if !self.parts.jacobian.exists() {
+        if !self.model.jac.exists() {
             return false;
         }
-        self.live.at(t, y);
-        self.parts.jacobian.call(&self.live.x, out);
+        self.state.at(t, y);
+        self.model.jac.call(&self.state.x, out);
         true
     }
-    fn time_slope(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
-        if !self.parts.time_slope.exists() {
+    fn time_derivative(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+        if !self.model.time_derivative.exists() {
             return false;
         }
-        self.live.at(t, y);
-        self.parts.time_slope.call(&self.live.x, out);
+        self.state.at(t, y);
+        self.model.time_derivative.call(&self.state.x, out);
         true
     }
-    fn mass(&self, out: &mut [f64]) -> bool {
-        put_mass(&self.parts.mass, out)
+    fn mass_matrix(&self, out: &mut [f64]) -> bool {
+        put_mass(&self.model.mass_matrix, out)
     }
     fn autonomous(&self) -> bool {
-        self.parts.still
+        self.model.is_autonomous
     }
 
-    fn events(&self) -> usize {
-        self.parts.ways.len()
+    fn n_events(&self) -> usize {
+        self.model.ways.len()
     }
-    fn event(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
-        self.live.at(t, y);
-        self.parts.conditions.call(&self.live.x, out);
+    fn event_values(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+        self.state.at(t, y);
+        self.model.conditions.call(&self.state.x, out);
     }
-    fn event_reads(&self) -> Pattern {
-        self.parts.event_reads.clone()
+    fn event_reads(&self) -> SparsityPattern {
+        self.model.event_reads.clone()
     }
     fn crossing(&self, i: usize) -> Crossing {
-        crossing(self.parts.ways[i])
+        crossing(self.model.ways[i])
     }
     /// Switches come first, so a jump at the same instant reads all flags again.
     fn on_event(&mut self, i: usize, t: f64, y: &mut [f64]) -> bool {
-        if let Some(which) = self.parts.jump_of(i) {
+        if let Some(which) = self.model.jump_of(i) {
             self.jump(which, 0.0, t, y);
             self.read_flags(t, y);
-            return !self.parts.ends[i - self.parts.at_equal.len()];
+            return !self.model.ends[i - self.model.at_equal.len()];
         }
-        let l = &mut self.live;
+        let l = &mut self.state;
         if t != l.last {
             l.was.copy_from_slice(&l.x[l.flags..l.x.len() - 1]);
             l.answered.fill(false);
@@ -304,55 +304,55 @@ impl Problem for Model<'_> {
     }
     /// True if that turns a switch.
     fn on_side(&mut self, i: usize, above: bool, _: f64, _: &[f64]) -> bool {
-        if i >= self.parts.at_equal.len() {
+        if i >= self.model.at_equal.len() {
             return false;
         }
-        let l = &mut self.live;
+        let l = &mut self.state;
         l.last = f64::NAN;
         let holds = f64::from(above);
         std::mem::replace(&mut l.x[l.flags + i], holds) != holds
     }
     fn next_stop(&self, _: f64) -> f64 {
-        next_stop(&self.live.plan.stops, self.live.plan.given)
+        next_stop(&self.state.schedule.stops, self.state.schedule.given)
     }
     /// Makes one jump, the next, and reads all flags.
     fn on_stop(&mut self, t: f64, y: &mut [f64]) {
-        let plan = &mut self.live.plan;
-        let next = plan.given;
-        plan.given += 1;
-        let (which, amount) = (plan.which[next], plan.amounts[next]);
+        let schedule = &mut self.state.schedule;
+        let next = schedule.given;
+        schedule.given += 1;
+        let (which, amount) = (schedule.which[next], schedule.amounts[next]);
         self.jump(which, amount, t, y);
-        self.live.last = f64::NAN;
+        self.state.last = f64::NAN;
         self.read_flags(t, y);
     }
 
-    fn parameters(&self) -> usize {
-        self.live.wanted.sizes.len()
+    fn n_params(&self) -> usize {
+        self.state.directions.sizes.len()
     }
-    fn parameter(&self, j: usize) -> f64 {
-        self.live.wanted.sizes[j]
+    fn param_scale(&self, j: usize) -> f64 {
+        self.state.directions.sizes[j]
     }
-    fn parameter_pattern(&self) -> Pattern {
-        self.live.pattern.clone()
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        self.state.param_jac_pattern.clone()
     }
-    fn by_parameters(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
-        self.live.at(t, y);
-        self.parts.slopes.by_p.put_columns(&self.live.x, &self.live.wanted, self.live.place.as_deref(), out);
+    fn param_jac(&mut self, t: f64, y: &[f64], out: &mut [f64]) -> bool {
+        self.state.at(t, y);
+        self.model.derivatives.param_jac.put_columns(&self.state.x, &self.state.directions, self.state.param_jac_order.as_deref(), out);
         true
     }
 
-    fn moved(&mut self, t: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
-        let code = self.parts.slopes.moved;
+    fn directional_derivative(&mut self, t: f64, y: &[f64], k: &[f64], by: &[f64], out: &mut [f64]) -> bool {
+        let code = self.model.derivatives.directional_derivative;
         if !code.exists() {
             return false;
         }
-        self.live.at(t, y);
-        let l = &mut self.live;
+        self.state.at(t, y);
+        let l = &mut self.state;
         let (n, size) = (k.len(), l.x.len());
         // The speeds of the parameters stay, so they are written once.
         if l.moving.is_empty() {
             l.moving = vec![0.0; size + l.flags - 1];
-            l.wanted.add_speeds(by, &mut l.moving[size + n..]);
+            l.directions.add_speeds(by, &mut l.moving[size + n..]);
         }
         l.moving[..size].copy_from_slice(&l.x);
         l.moving[size..size + n].copy_from_slice(k);
@@ -360,69 +360,74 @@ impl Problem for Model<'_> {
         true
     }
 
-    fn curve_pattern(&self) -> Pattern {
-        self.parts.slopes.curve.pattern.clone()
+    fn hessian_product_pattern(&self) -> SparsityPattern {
+        self.model.derivatives.hessian_product.pattern.clone()
     }
-    fn curve(&mut self, t: f64, y: &[f64], k: &[f64], tau: f64, out: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, t: f64, y: &[f64], k: &[f64], tau: f64, out: &mut [f64]) -> bool {
         if self.has_curves() {
             let x = self.along(t, y, k, tau);
-            out.copy_from_slice(&self.parts.slopes.curve.entries(&x)[..out.len()]);
+            out.copy_from_slice(&self.model.derivatives.hessian_product.entries(&x)[..out.len()]);
         }
         self.has_curves()
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        self.live.curve_pattern.clone()
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        self.state.param_hessian_product_pattern.clone()
     }
-    fn curve_by_parameters(&mut self, t: f64, y: &[f64], k: &[f64], tau: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, t: f64, y: &[f64], k: &[f64], tau: f64, out: &mut [f64]) -> bool {
         if self.has_curves() {
             let x = self.along(t, y, k, tau);
-            self.parts.slopes.curve_by_p.put_columns(&x, &self.live.wanted, self.live.curve_place.as_deref(), out);
+            self.model.derivatives.param_hessian_product.put_columns(
+                &x,
+                &self.state.directions,
+                self.state.param_hessian_product_order.as_deref(),
+                out,
+            );
         }
         self.has_curves()
     }
 
-    fn event_slope(&mut self, i: usize, t: f64, y: &[f64], out: &mut [f64]) {
-        let (n, l, conditions) = (self.parts.n, &mut self.live, &self.parts.slopes.conditions);
+    fn event_gradient(&mut self, i: usize, t: f64, y: &[f64], out: &mut [f64]) {
+        let (n, l, conditions) = (self.model.n, &mut self.state, &self.model.derivatives.conditions);
         out.fill(0.0);
         l.at(t, y);
         let mut by_t = vec![0.0; l.g.len()];
         conditions.by_t.call(&l.x, &mut by_t);
         out[0] = by_t[i];
-        conditions.by_y.add_row(i, &l.x, &Columns::each(n), &mut out[1..1 + n]);
-        conditions.by_p.add_row(i, &l.x, &l.wanted, &mut out[1 + n..]);
+        conditions.by_y.add_row(i, &l.x, &SensitivityDirections::each(n), &mut out[1..1 + n]);
+        conditions.by_p.add_row(i, &l.x, &l.directions, &mut out[1 + n..]);
     }
-    fn after_event(&mut self, i: usize, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
-        if let Some(which) = self.parts.jump_of(i) {
+    fn event_sensitivities(&mut self, i: usize, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
+        if let Some(which) = self.model.jump_of(i) {
             self.through(which, 0.0, t, y, shift, columns);
         }
     }
     /// The derivatives of the delay of the next planned jump by the parameters, and 1 in the column of its time.
-    fn stop_slope(&mut self, _: f64, out: &mut [f64]) {
-        let (l, next) = (&self.live, self.live.plan.given);
-        self.parts.slopes.delays[l.plan.which[next]].add_columns(&l.x, &l.wanted, 1, out);
-        if let Some(own) = out.get_mut(l.plan.by_time[next]) {
+    fn stop_time_gradient(&mut self, _: f64, out: &mut [f64]) {
+        let (l, next) = (&self.state, self.state.schedule.given);
+        self.model.derivatives.delays[l.schedule.which[next]].add_columns(&l.x, &l.directions, 1, out);
+        if let Some(own) = out.get_mut(l.schedule.by_time[next]) {
             *own += 1.0;
         }
     }
     /// The column of the amount also gets `dh/damount`.
-    fn after_stop(&mut self, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
-        let (plan, next, n) = (&self.live.plan, self.live.plan.given, self.parts.n);
+    fn stop_sensitivities(&mut self, t: f64, y: &[f64], shift: &[f64], columns: &mut [f64]) {
+        let (plan, next, n) = (&self.state.schedule, self.state.schedule.given, self.model.n);
         let (which, amount, own) = (plan.which[next], plan.amounts[next], plan.by_amount[next]);
         self.through(which, amount, t, y, shift, columns);
-        if own < self.live.wanted.count() {
+        if own < self.state.directions.count() {
             let mut change = vec![0.0; n];
-            self.parts.slopes.by_amount[which].call(&self.live.x, &mut change);
+            self.model.derivatives.by_amount[which].call(&self.state.x, &mut change);
             for i in 0..n {
                 columns[own * n + i] += change[i];
             }
         }
     }
-    fn after_stop_along(&mut self, t: f64, y: &[f64], by: &[f64], shift: f64, column: &mut [f64]) -> bool {
-        let (l, slopes, n) = (&mut self.live, &self.parts.slopes, self.parts.n);
-        let next = l.plan.given;
-        let (which, own) = (l.plan.which[next], l.plan.by_amount[next]);
-        l.at_jump(t, y, l.plan.amounts[next]);
-        let together = l.together.get_or_insert_with(|| l.wanted.together(by));
+    fn stop_sensitivity_along(&mut self, t: f64, y: &[f64], by: &[f64], shift: f64, column: &mut [f64]) -> bool {
+        let (l, slopes, n) = (&mut self.state, &self.model.derivatives, self.model.n);
+        let next = l.schedule.given;
+        let (which, own) = (l.schedule.which[next], l.schedule.by_amount[next]);
+        l.at_jump(t, y, l.schedule.amounts[next]);
+        let together = l.together.get_or_insert_with(|| l.directions.together(by));
         slopes.changes[which].through(n, &l.x, together, &[shift], column);
         if let Some(speed) = by.get(own) {
             let mut change = vec![0.0; n];
@@ -434,26 +439,26 @@ impl Problem for Model<'_> {
         true
     }
 
-    fn back_event(&mut self, i: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
-        let Some(which) = self.parts.jump_of(i) else { return 0.0 };
+    fn event_adjoint(&mut self, i: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+        let Some(which) = self.model.jump_of(i) else { return 0.0 };
         self.back(which, 0.0, usize::MAX, t, y, by, gradient)
     }
     /// Reads the plan at `i`: going back, all of its jumps were made already.
-    fn back_stop(&mut self, i: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
-        let plan = &self.live.plan;
-        self.back(plan.which[i], plan.amounts[i], plan.by_amount[i], t, y, by, gradient)
+    fn stop_adjoint(&mut self, i: usize, t: f64, y: &[f64], by: &mut [f64], gradient: &mut [f64]) -> f64 {
+        let schedule = &self.state.schedule;
+        self.back(schedule.which[i], schedule.amounts[i], schedule.by_amount[i], t, y, by, gradient)
     }
 
     // Besides the time and the state, the functions read only the parameters, which stay, and the flags.
 
-    fn memory_size(&self) -> Option<usize> {
-        Some(self.parts.at_equal.len())
+    fn n_switches(&self) -> Option<usize> {
+        Some(self.model.at_equal.len())
     }
-    fn memory(&self, out: &mut [f64]) {
-        out.copy_from_slice(&self.live.x[self.live.flags..][..out.len()]);
+    fn save_switches(&self, out: &mut [f64]) {
+        out.copy_from_slice(&self.state.x[self.state.flags..][..out.len()]);
     }
-    fn recall(&mut self, from: &[f64]) {
-        let l = &mut self.live;
+    fn restore_switches(&mut self, from: &[f64]) {
+        let l = &mut self.state;
         l.x[l.flags..][..from.len()].copy_from_slice(from);
     }
 }

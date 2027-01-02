@@ -14,18 +14,18 @@ fn results_come_in_the_order_of_their_numbers() {
 struct Kicked {
     mu: f64,
 }
-impl Problem for Kicked {
-    fn size(&self) -> usize {
+impl OdeProblem for Kicked {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[1];
         out[1] = self.mu * (1.0 - y[0] * y[0]) * y[1] - y[0] + t.sin();
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0];
     }
     fn next_stop(&self, t: f64) -> f64 {
@@ -45,15 +45,15 @@ fn kicked(i: usize) -> (Kicked, Vec<f64>) {
 #[test]
 fn a_batch_gives_the_results_of_single_solves_and_with_lanes_nearly() {
     let times = [0.5, 3.0, 7.7];
-    let o = Options { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() };
-    let mut w = Stiff::new(&kicked(0).0);
+    let o = SolverOptions { rtol: 1e-6, atol: 1e-6.into(), ..Default::default() };
+    let mut cache = SolverCache::new(&kicked(0).0);
     let method = Method::Rodas5P;
-    let plain = solve_batch_with(false, method, 70, &kicked, 0.0, 10.0, o, &mut w, &times);
-    let lanes = solve_batch(method, 70, &kicked, 0.0, 10.0, o, &mut w, &times);
+    let plain = solve_batch_with(false, method, 70, &kicked, 0.0, 10.0, o, &mut cache, &times);
+    let lanes = solve_batch(method, 70, &kicked, 0.0, 10.0, o, &mut cache, &times);
     for i in 0..70 {
         let (mut p, mut y) = kicked(i);
-        let mut saves = Saves::at(&times);
-        let mut own = Stiff::new(&p);
+        let mut saves = SavedStates::at(&times);
+        let mut own = SolverCache::new(&p);
         let r = integrate(method, &mut p, &mut y, 0.0, 10.0, o, &mut own, &mut saves);
         let (a, b) = (&plain[i], &lanes[i]);
         assert!(r.status == a.report.status && r.status == b.report.status);
@@ -73,8 +73,8 @@ fn a_batch_gives_the_results_of_single_solves_and_with_lanes_nearly() {
 
 /// `n` states that all act on each other, so that the matrix is one full block.
 struct Full(usize);
-impl Problem for Full {
-    fn size(&self) -> usize {
+impl OdeProblem for Full {
+    fn n_states(&self) -> usize {
         self.0
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -85,9 +85,9 @@ impl Problem for Full {
 #[test]
 fn lanes_are_for_many_solves_with_small_blocks() {
     let takes = |n, count, method| {
-        let mut w = Stiff::new(&Full(n));
-        w.ready(method);
-        use_lanes(method, count, &w)
+        let mut cache = SolverCache::new(&Full(n));
+        cache.ready(method);
+        use_lanes(method, count, &cache)
     };
     assert!(takes(100, 64, Method::Rodas5P));
     assert!(!takes(101, 64, Method::Rodas5P));
@@ -97,7 +97,7 @@ fn lanes_are_for_many_solves_with_small_blocks() {
 
 #[test]
 fn lanes_solve_with_rodas5p_whatever_method_they_are_given() {
-    let solve = |method| solve_batch_with(true, method, 4, &kicked, 0.0, 1.0, Options::default(), &mut Stiff::new(&kicked(0).0), &[]);
+    let solve = |method| solve_batch_with(true, method, 4, &kicked, 0.0, 1.0, SolverOptions::default(), &mut SolverCache::new(&kicked(0).0), &[]);
     let (all, same) = (solve(Method::Tsit5), solve(Method::Rodas5P));
     assert!(all.iter().zip(&same).all(|(a, b)| a.report.status == Status::Success && a.y == b.y));
 }

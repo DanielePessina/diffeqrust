@@ -6,14 +6,14 @@
 //! Mathematics and Computation 31 (1989), 40.
 //!
 //! The space is the same for `J` as for `I - c J`, so it is built from `J` alone. And `J` is only ever multiplied, so a difference of two `f` can
-//! stand for a product, and then nobody has to make `J`: see `Near`.
+//! stand for a product, and then nobody has to make `J`: see `JacobianFreeProduct`.
 //!
 //! The directions are in single precision: they take most of the memory, and reading them takes much of the time. The solution stays as good as
 //! asked, as everything it is judged by is in double precision: N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and
 //! Distributed Systems 33 (2022), 1027.
 
-use crate::linear::systems::{Linear, sorted};
-use crate::problem::{Pattern, Problem};
+use crate::linear::systems::{LinearSystem, sorted};
+use crate::problem::{OdeProblem, SparsityPattern};
 use lu::F64x4;
 
 /// The most directions. A system that needs more is a failure: the caller has something better to do than to restart.
@@ -29,7 +29,7 @@ const AGAIN: f64 = 0.1;
 
 /// `J` by rows, which makes a product faster than by columns.
 #[derive(Clone, Default)]
-pub(crate) struct ByRows {
+pub(crate) struct CsrMatrix {
     starts: Vec<usize>,
     columns: Vec<u32>,
     values: Vec<f64>,
@@ -39,21 +39,21 @@ pub(crate) struct ByRows {
     runs: Vec<usize>,
 }
 
-impl ByRows {
-    fn new(n: usize, p: &Pattern) -> ByRows {
+impl CsrMatrix {
+    fn new(n: usize, p: &SparsityPattern) -> CsrMatrix {
         let (starts, order) = sorted(&p.rows, n);
         let column_of: Vec<u32> = (0..n).flat_map(|j| p.column(j).map(move |_| j as u32)).collect();
         let columns = order.iter().map(|&e| column_of[e]).collect();
         let from: Vec<u32> = order.iter().map(|&e| e as u32).collect();
         let mut runs: Vec<usize> = (0..n).filter(|&i| i == 0 || starts[i + 1] - starts[i] != starts[i] - starts[i - 1]).collect();
         runs.push(n);
-        ByRows { starts, columns, values: vec![0.0; from.len()], from, runs }
+        CsrMatrix { starts, columns, values: vec![0.0; from.len()], from, runs }
     }
 
     /// Takes over the Jacobian in `l`.
-    pub(crate) fn renew(&mut self, l: &Linear) {
+    pub(crate) fn renew(&mut self, l: &LinearSystem) {
         if self.starts.len() != l.n + 1 || self.from.len() != l.jac.len() {
-            *self = ByRows::new(l.n, &l.model);
+            *self = CsrMatrix::new(l.n, &l.jac_pattern);
         }
         for (v, &e) in self.values.iter_mut().zip(&self.from) {
             *v = l.jac[e as usize];
@@ -174,7 +174,7 @@ fn full_times(jac: &[f64], x: &[f64], by: &[f64], out: &mut [f64]) {
 ///
 /// Source: Brown and Hindmarsh, as above. SUNDIALS does the same, also with a change as large as the allowed error: `cvLsDQJtimes` in
 /// src/cvodes/cvodes_ls.c of CVODE 7.9.0, BSD-3-Clause, https://github.com/LLNL/sundials. The idea is theirs, the code is ours.
-pub(crate) struct Near<'a, P> {
+pub(crate) struct JacobianFreeProduct<'a, P> {
     pub(crate) p: &'a mut P,
     pub(crate) t: f64,
     pub(crate) y: &'a [f64],
@@ -184,7 +184,7 @@ pub(crate) struct Near<'a, P> {
     pub(crate) evals: &'a mut usize,
 }
 
-impl<P: Problem> Near<'_, P> {
+impl<P: OdeProblem> JacobianFreeProduct<'_, P> {
     /// `out = J x`, each number multiplied by its own in `by`. `x` is a direction of GMRES, with length 1 in units of the allowed error.
     fn times(&mut self, x: impl Iterator<Item = f64>, by: &[f64], room: &mut [f64], out: &mut [f64]) {
         // So far that the root mean square of the change is the allowed error: `f` is nearly straight there, and rounding does not show yet.
@@ -204,9 +204,9 @@ impl<P: Problem> Near<'_, P> {
 
 /// The memory of GMRES for one model.
 #[derive(Clone, Default)]
-pub(crate) struct Gmres {
+pub(crate) struct GmresCache {
     /// The Jacobian, in one of these.
-    jac: ByRows,
+    jac: CsrMatrix,
     full: Vec<f64>,
     /// The directions, one state after another. They are perpendicular, and have the lengths that they were made with.
     v: Vec<f32>,
@@ -215,14 +215,14 @@ pub(crate) struct Gmres {
     x: Vec<f64>,
     product: Vec<f64>,
     room: Vec<f64>,
-    /// One over `per`: the allowed error in each number.
+    /// One over `error_weights`: the allowed error in each number.
     allowed: Vec<f64>,
     /// How many products were made, and with how many directions each of them was compared, all together.
     pub(crate) products: usize,
     pub(crate) pairs: usize,
 }
 
-impl Gmres {
+impl GmresCache {
     /// Makes room for `n` states.
     pub(crate) fn fit(&mut self, n: usize) {
         if self.x.len() != n {
@@ -234,9 +234,9 @@ impl Gmres {
     }
 
     /// Takes over a new Jacobian.
-    pub(crate) fn renew(&mut self, l: &Linear) {
+    pub(crate) fn renew(&mut self, l: &LinearSystem) {
         self.full.clear();
-        if l.model.is_full() {
+        if l.jac_pattern.is_full() {
             self.full.extend_from_slice(&l.jac);
             return;
         }
@@ -244,21 +244,28 @@ impl Gmres {
     }
 
     /// Solves `(I / c - J) x = b` in place, until what is left of the right side of `(I - c J) x = c b` is below `enough`. That is measured as the error
-    /// of a step is: the root mean square, with each number multiplied by the one in `per`. False if it takes too many directions.
+    /// of a step is: the root mean square, with each number multiplied by the one in `error_weights`. False if it takes too many directions.
     /// The products are by the Jacobian of `renew`, or with `near` by differences.
     ///
     /// Nearly always one round of directions does it. Where single precision may not be as good as asked, what is left is computed in double
     /// precision, and is the right side of another round.
-    pub(crate) fn solve<P: Problem>(&mut self, mut near: Option<Near<'_, P>>, c: f64, b: &mut [f64], per: &[f64], enough: f64) -> bool {
+    pub(crate) fn solve<P: OdeProblem>(
+        &mut self,
+        mut near: Option<JacobianFreeProduct<'_, P>>,
+        c: f64,
+        b: &mut [f64],
+        error_weights: &[f64],
+        enough: f64,
+    ) -> bool {
         let enough = enough * (b.len() as f64).sqrt();
         for (i, b) in b.iter_mut().enumerate() {
-            self.right[i] = c * per[i] * *b;
-            self.allowed[i] = 1.0 / per[i];
+            self.right[i] = c * error_weights[i] * *b;
+            self.allowed[i] = 1.0 / error_weights[i];
             *b = 0.0;
         }
         let mut size = length(&self.right);
         while size > 0.0 && size.is_finite() {
-            let Some(left) = self.round(&mut near, c, per, size, enough) else { return false };
+            let Some(left) = self.round(&mut near, c, error_weights, size, enough) else { return false };
             for ((b, x), allowed) in b.iter_mut().zip(&self.x).zip(&self.allowed) {
                 *b += x * allowed;
             }
@@ -266,7 +273,7 @@ impl Gmres {
                 return true;
             }
             let before = size;
-            size = self.what_is_left(&mut near, c, per);
+            size = self.what_is_left(&mut near, c, error_weights);
             if size <= enough {
                 return true;
             }
@@ -279,12 +286,19 @@ impl Gmres {
 
     /// Puts the best sum of new directions for the right side `right`, which has the length `size`, in `x`. Returns how much may be left of the right
     /// side, with the rounding of single precision. None if it takes too many directions.
-    fn round<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, c: f64, per: &[f64], size: f64, enough: f64) -> Option<f64> {
+    fn round<P: OdeProblem>(
+        &mut self,
+        near: &mut Option<JacobianFreeProduct<'_, P>>,
+        c: f64,
+        error_weights: &[f64],
+        size: f64,
+        enough: f64,
+    ) -> Option<f64> {
         for (v, right) in self.v.iter_mut().zip(&self.right) {
             *v = (right / size) as f32;
         }
         let aim = enough.max(DEEPEST * size);
-        let mut small = Small::new(size);
+        let mut small = HessenbergLeastSquares::new(size);
         // One over the length of each direction, and the length of its product.
         let mut by = [1.0; DIRECTIONS + 1];
         let mut long = [0.0; DIRECTIONS];
@@ -293,7 +307,7 @@ impl Gmres {
             if k == DIRECTIONS {
                 return None;
             }
-            let along = self.next_direction(near, c, per, &by[..=k]);
+            let along = self.next_direction(near, c, error_weights, &by[..=k]);
             long[k] = along.iter().map(|a| a * a).sum::<f64>().sqrt();
             if !long[k].is_finite() {
                 return None;
@@ -315,17 +329,23 @@ impl Gmres {
 
     /// Makes one more direction: the product by `c J` of the last one, without what lies along the others. Returns how much lies along each, and
     /// the length of the new one. `by` is one over the length of each.
-    fn next_direction<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, c: f64, per: &[f64], by: &[f64]) -> [f64; DIRECTIONS + 1] {
-        let (n, k) = (per.len(), by.len() - 1);
+    fn next_direction<P: OdeProblem>(
+        &mut self,
+        near: &mut Option<JacobianFreeProduct<'_, P>>,
+        c: f64,
+        error_weights: &[f64],
+        by: &[f64],
+    ) -> [f64; DIRECTIONS + 1] {
+        let (n, k) = (error_weights.len(), by.len() - 1);
         let last = self.v[k * n..][..n].iter().zip(&self.allowed).map(|(v, allowed)| f64::from(*v) * by[k] * allowed);
         if let Some(near) = near {
             self.products += 1;
-            near.times(last, per, &mut self.room, &mut self.product);
+            near.times(last, error_weights, &mut self.room, &mut self.product);
         } else {
             for (x, last) in self.x.iter_mut().zip(last) {
                 *x = last;
             }
-            self.multiply(near, per);
+            self.multiply(near, error_weights);
         }
         let mut along = [0.0; DIRECTIONS + 1];
         let (old, new) = self.v.split_at_mut((k + 1) * n);
@@ -350,25 +370,25 @@ impl Gmres {
         along
     }
 
-    /// `product = J x`, each number multiplied by its own in `per`.
-    fn multiply<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, per: &[f64]) {
+    /// `product = J x`, each number multiplied by its own in `error_weights`.
+    fn multiply<P: OdeProblem>(&mut self, near: &mut Option<JacobianFreeProduct<'_, P>>, error_weights: &[f64]) {
         self.products += 1;
         match near {
-            Some(near) => near.times(self.x.iter().copied(), per, &mut self.room, &mut self.product),
-            None if self.full.is_empty() => self.jac.times(&self.x, per, &mut self.product),
-            None => full_times(&self.full, &self.x, per, &mut self.product),
+            Some(near) => near.times(self.x.iter().copied(), error_weights, &mut self.room, &mut self.product),
+            None if self.full.is_empty() => self.jac.times(&self.x, error_weights, &mut self.product),
+            None => full_times(&self.full, &self.x, error_weights, &mut self.product),
         }
     }
 
     /// Takes `(I - c J) x` from the right side, in double precision. Returns the length of what is left.
-    fn what_is_left<P: Problem>(&mut self, near: &mut Option<Near<'_, P>>, c: f64, per: &[f64]) -> f64 {
+    fn what_is_left<P: OdeProblem>(&mut self, near: &mut Option<JacobianFreeProduct<'_, P>>, c: f64, error_weights: &[f64]) -> f64 {
         // As long as a direction, which is what a product by differences expects.
         let long = length(&self.x);
         for ((right, x), allowed) in self.right.iter_mut().zip(&mut self.x).zip(&self.allowed) {
             *right -= *x;
             *x *= allowed / long;
         }
-        self.multiply(near, per);
+        self.multiply(near, error_weights);
         for (right, product) in self.right.iter_mut().zip(&self.product) {
             *right += c * long * product;
         }
@@ -378,7 +398,7 @@ impl Gmres {
 
 /// The small least-squares problem of GMRES: which sum of the directions leaves the least. Rotations turn its matrix into a triangle, one
 /// column for each direction, and tell on the way how much is left.
-struct Small {
+struct HessenbergLeastSquares {
     count: usize,
     /// Column `k` of the triangle.
     r: [[f64; DIRECTIONS + 1]; DIRECTIONS],
@@ -386,11 +406,11 @@ struct Small {
     side: [f64; DIRECTIONS + 1],
 }
 
-impl Small {
-    fn new(size: f64) -> Small {
+impl HessenbergLeastSquares {
+    fn new(size: f64) -> HessenbergLeastSquares {
         let mut side = [0.0; DIRECTIONS + 1];
         side[0] = size;
-        Small { count: 0, r: [[0.0; DIRECTIONS + 1]; DIRECTIONS], turns: [(1.0, 0.0); DIRECTIONS], side }
+        HessenbergLeastSquares { count: 0, r: [[0.0; DIRECTIONS + 1]; DIRECTIONS], turns: [(1.0, 0.0); DIRECTIONS], side }
     }
 
     /// Adds a direction whose product by `c J` lies `along` the directions.

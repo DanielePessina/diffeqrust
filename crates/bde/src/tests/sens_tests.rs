@@ -16,21 +16,21 @@ fn the_error_of_the_columns_counts_even_if_the_state_does_not_move() {
 
 /// y' = -y from y(0) = p: the parameter is in no equation, and the model does not say so.
 struct OnlyStarts;
-impl Problem for OnlyStarts {
-    fn size(&self) -> usize {
+impl OdeProblem for OnlyStarts {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -y[0];
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = -1.0;
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         1
     }
-    fn by_parameters(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, _: &[f64], _: &mut [f64]) -> bool {
         true
     }
 }
@@ -50,38 +50,38 @@ struct Partly {
     curves: bool,
     slope: bool,
 }
-impl Problem for Partly {
-    fn size(&self) -> usize {
+impl OdeProblem for Partly {
+    fn n_states(&self) -> usize {
         1
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = t - y[0];
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = -1.0;
         true
     }
-    fn time_slope(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn time_derivative(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         out[0] = 1.0;
         self.slope
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         1
     }
-    fn parameter_pattern(&self) -> Pattern {
-        Pattern::full(1)
+    fn param_jac_pattern(&self) -> SparsityPattern {
+        SparsityPattern::full(1)
     }
-    fn by_parameters(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         out[0] = -y[0];
         true
     }
-    fn curve(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
+    fn hessian_product(&mut self, _: f64, _: &[f64], _: &[f64], _: f64, _: &mut [f64]) -> bool {
         self.curves
     }
-    fn curve_parameter_pattern(&self) -> Pattern {
-        Pattern::full(1)
+    fn param_hessian_product_pattern(&self) -> SparsityPattern {
+        SparsityPattern::full(1)
     }
-    fn curve_by_parameters(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
+    fn param_hessian_product(&mut self, _: f64, _: &[f64], k: &[f64], _: f64, out: &mut [f64]) -> bool {
         out[0] = -k[0];
         self.curves
     }
@@ -95,11 +95,11 @@ fn a_rosenbrock_method_needs_second_derivatives_and_time_slopes_forward_and_back
         let (r, _) = run_with_columns(method, Partly { curves, slope }, &mut [1.0, 0.0], 1.0, 1e-6, &[]);
         assert_eq!(r.status, wanted);
         let mut p = Partly { curves, slope };
-        let mut w = Stiff::new(&p);
-        let mut solve = |save: &mut Saves| integrate(method, &mut p, &mut [1.0], 0.0, 1.0, Options::default(), &mut w, save).status;
-        assert_eq!(solve(&mut Saves::recorded(&[1.0])), wanted);
+        let mut cache = SolverCache::new(&p);
+        let mut solve = |save: &mut SavedStates| integrate(method, &mut p, &mut [1.0], 0.0, 1.0, SolverOptions::default(), &mut cache, save).status;
+        assert_eq!(solve(&mut SavedStates::recorded(&[1.0])), wanted);
         // Without derivatives it needs neither.
-        assert_eq!(solve(&mut Saves::none()), Status::Success);
+        assert_eq!(solve(&mut SavedStates::none()), Status::Success);
     }
 }
 
@@ -147,13 +147,13 @@ impl Fed {
         let n = self.k.len();
         [(j, -1.0), ((j + n - 1) % n, 0.5), ((j + 5) % n, 0.25)]
     }
-    fn places(&self) -> Pattern {
+    fn places(&self) -> SparsityPattern {
         let n = self.k.len();
-        Pattern { starts: (0..=n).map(|j| 3 * j).collect(), rows: (0..n).flat_map(|j| self.gets(j).map(|(i, _)| i)).collect() }
+        SparsityPattern { starts: (0..=n).map(|j| 3 * j).collect(), rows: (0..n).flat_map(|j| self.gets(j).map(|(i, _)| i)).collect() }
     }
 }
-impl Problem for Fed {
-    fn size(&self) -> usize {
+impl OdeProblem for Fed {
+    fn n_states(&self) -> usize {
         self.k.len()
     }
     fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -164,22 +164,22 @@ impl Problem for Fed {
             }
         }
     }
-    fn pattern(&self) -> Pattern {
+    fn jac_pattern(&self) -> SparsityPattern {
         self.places()
     }
-    fn jacobian(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
+    fn jac(&mut self, _: f64, _: &[f64], out: &mut [f64]) -> bool {
         for (j, out) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             *out = self.gets(j).map(|(_, part)| part * self.k[j]);
         }
         true
     }
-    fn parameters(&self) -> usize {
+    fn n_params(&self) -> usize {
         self.k.len()
     }
-    fn parameter_pattern(&self) -> Pattern {
+    fn param_jac_pattern(&self) -> SparsityPattern {
         self.places()
     }
-    fn by_parameters(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+    fn param_jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
         for (j, out) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             *out = self.gets(j).map(|(_, part)| part * y[j]);
         }
@@ -228,15 +228,15 @@ fn numbered(i: usize) -> (Infusion, Vec<f64>) {
 #[test]
 fn sensitivities_in_a_batch_are_those_of_single_solves() {
     let o = tolerance(1e-6);
-    let mut w = Stiff::new(&numbered(0).0);
+    let mut cache = SolverCache::new(&numbered(0).0);
     // 64 systems with Rodas5P would go into SIMD lanes without their columns.
     for (method, count) in [(Method::Bdf, 9), (Method::Rodas5P, 64)] {
-        let all = solve_batch(method, count, &numbered, 0.0, 4.0, o, &mut w, &[1.0, 3.0]);
+        let all = solve_batch(method, count, &numbered, 0.0, 4.0, o, &mut cache, &[1.0, 3.0]);
         assert_eq!(all.len(), count);
         for (i, one) in all.iter().enumerate() {
             let (mut p, mut y) = numbered(i);
-            let mut saves = Saves::at(&[1.0, 3.0]);
-            let mut mine = Stiff::new(&p);
+            let mut saves = SavedStates::at(&[1.0, 3.0]);
+            let mut mine = SolverCache::new(&p);
             let r = integrate(method, &mut p, &mut y, 0.0, 4.0, o, &mut mine, &mut saves);
             assert_eq!(r.status, Status::Success);
             assert_eq!(one.report.accepted, r.accepted);
@@ -249,20 +249,20 @@ fn sensitivities_in_a_batch_are_those_of_single_solves() {
 #[test]
 fn after_a_solve_with_sensitivities_every_method_can_solve_without_them() {
     let mut p = Rates { k: [0.04, 1e4, 3e7] };
-    let o = Options { rtol: 1e-6, atol: 1e-9.into(), ..Options::default() };
+    let o = SolverOptions { rtol: 1e-6, atol: 1e-9.into(), ..SolverOptions::default() };
     for method in ALL {
-        let mut used = Stiff::new(&p);
+        let mut used = SolverCache::new(&p);
         let mut long = [0.0; 12];
         long[0] = 1.0;
-        let r = integrate(Method::Bdf, &mut p, &mut long, 0.0, 1.0, o, &mut used, &mut Saves::none());
+        let r = integrate(Method::Bdf, &mut p, &mut long, 0.0, 1.0, o, &mut used, &mut SavedStates::none());
         assert_eq!(r.status, Status::Success);
         // The same result as with new memory.
         let mut y = [1.0, 0.0, 0.0];
         let mut z = y;
-        let mut new = Stiff::new(&p);
-        let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut used, &mut Saves::none());
+        let mut new = SolverCache::new(&p);
+        let r = integrate(method, &mut p, &mut y, 0.0, 1.0, o, &mut used, &mut SavedStates::none());
         assert_eq!(r.status, Status::Success);
-        assert_eq!(r.accepted, integrate(method, &mut p, &mut z, 0.0, 1.0, o, &mut new, &mut Saves::none()).accepted);
+        assert_eq!(r.accepted, integrate(method, &mut p, &mut z, 0.0, 1.0, o, &mut new, &mut SavedStates::none()).accepted);
         assert_eq!(y, z);
     }
 }

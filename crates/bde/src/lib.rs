@@ -18,14 +18,14 @@ mod test_models;
 mod vector;
 
 // What a program needs: a model, a method, and somewhere to put the answers.
-pub use batch::{Solved, Start, on_all_cores, solve_batch, solve_batch_with, solve_in_lanes, threads, use_lanes};
+pub use batch::{BatchInput, BatchResult, on_all_cores, solve_batch, solve_batch_with, solve_in_lanes, threads, use_lanes};
 pub use choose::{Method, integrate};
 pub use derivatives::tape::Tape;
-pub use linear::turns::LinearSolver;
-pub use methods::rosenbrock::Stiff;
-pub use options::{Atol, Options, Report, Status};
-pub use problem::{Crossing, Pattern, Problem};
-pub use stepping::track::Saves;
+pub use linear::selector::LinearSolver;
+pub use methods::rosenbrock::SolverCache;
+pub use options::{Atol, SolveReport, SolverOptions, Status};
+pub use problem::{Crossing, OdeProblem, SparsityPattern};
+pub use stepping::track::SavedStates;
 
 // One method, chosen when the program is compiled.
 pub use methods::bdf::bdf;
@@ -36,4 +36,4 @@ pub use methods::radau::radau;
 pub use methods::rosenbrock::rosenbrock;
 pub use methods::rosenbrock_tableaus::{Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P, Rosenbrock, Rosenbrock23};
 pub use methods::tableaus::{Bs3, Dopri5, Tableau, Tsit5};
-pub use solve::{Work, solve};
+pub use solve::{ExplicitCache, solve};

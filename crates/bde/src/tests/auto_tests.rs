@@ -9,18 +9,18 @@ struct Follow {
     dose_at: f64,
     given: bool,
 }
-impl Problem for Follow {
-    fn size(&self) -> usize {
+impl OdeProblem for Follow {
+    fn n_states(&self) -> usize {
         2
     }
     fn rhs(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
         out[0] = -self.rate * (y[0] - t.cos());
         out[1] = 1.0;
     }
-    fn events(&self) -> usize {
+    fn n_events(&self) -> usize {
         1
     }
-    fn event(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+    fn event_values(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
         out[0] = y[0];
     }
     fn crossing(&self, _: usize) -> Crossing {
@@ -39,10 +39,10 @@ impl Problem for Follow {
     }
 }
 
-fn solve(rate: f64, pair: (Method, Option<Method>), times: &[f64]) -> (Report, Vec<f64>, [f64; 2]) {
+fn solve(rate: f64, pair: (Method, Option<Method>), times: &[f64]) -> (SolveReport, Vec<f64>, [f64; 2]) {
     let mut p = Follow { rate, dose_at: 7.0, given: false };
-    let (mut y, mut w, mut save) = ([1.0, 0.0], Stiff::new(&p), Saves::at(times));
-    let o = Options { stiff: pair.1, ..tolerance(1e-6) };
+    let (mut y, mut w, mut save) = ([1.0, 0.0], SolverCache::new(&p), SavedStates::at(times));
+    let o = SolverOptions { stiff: pair.1, ..tolerance(1e-6) };
     let r = integrate(pair.0, &mut p, &mut y, 0.0, 12.0, o, &mut w, &mut save);
     assert_eq!(r.status, Status::Success);
     (r, save.states, y)
@@ -77,8 +77,8 @@ fn a_stiff_model_goes_over_and_loses_no_saved_state_event_or_dose() {
 fn what_turns_fast_is_not_stiff() {
     /// `x'' = -rate^2 x`.
     struct Turn(f64);
-    impl Problem for Turn {
-        fn size(&self) -> usize {
+    impl OdeProblem for Turn {
+        fn n_states(&self) -> usize {
             2
         }
         fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
@@ -86,19 +86,19 @@ fn what_turns_fast_is_not_stiff() {
         }
     }
     let mut p = Turn(100.0);
-    let (mut y, mut w) = ([1.0, 0.0], Stiff::new(&p));
+    let (mut y, mut w) = ([1.0, 0.0], SolverCache::new(&p));
     // Loose enough for steps near the limit.
-    let o = Options { stiff: Some(Method::Bdf), ..tolerance(1e-1) };
-    let r = integrate(Method::Tsit5, &mut p, &mut y, 0.0, 10.0, o, &mut w, &mut Saves::none());
+    let o = SolverOptions { stiff: Some(Method::Bdf), ..tolerance(1e-1) };
+    let r = integrate(Method::Tsit5, &mut p, &mut y, 0.0, 10.0, o, &mut w, &mut SavedStates::none());
     assert!(r.status == Status::Success && r.stiff_from.is_none(), "{r:?}");
 }
 
 #[test]
 fn the_limit_of_steps_counts_both_methods() {
     let mut p = Follow { rate: 1e4, dose_at: 7.0, given: false };
-    let (mut y, mut w) = ([1.0, 0.0], Stiff::new(&p));
-    let o = Options { stiff: Some(Method::Bdf), max_steps: 60, ..tolerance(1e-6) };
-    let r = integrate(Method::Tsit5, &mut p, &mut y, 0.0, 12.0, o, &mut w, &mut Saves::none());
+    let (mut y, mut w) = ([1.0, 0.0], SolverCache::new(&p));
+    let o = SolverOptions { stiff: Some(Method::Bdf), max_steps: 60, ..tolerance(1e-6) };
+    let r = integrate(Method::Tsit5, &mut p, &mut y, 0.0, 12.0, o, &mut w, &mut SavedStates::none());
     assert!(r.status == Status::MaxSteps && r.stiff_from.is_some() && r.accepted + r.rejected == 60);
 }
 
@@ -106,9 +106,9 @@ fn the_limit_of_steps_counts_both_methods() {
 fn near_the_end_it_does_not_change() {
     let end = |t1: f64| {
         let mut p = Follow { rate: 1e4, dose_at: 1e9, given: false };
-        let (mut y, mut w) = ([1.0, 0.0], Stiff::new(&p));
-        let o = Options { stiff: Some(Method::Bdf), ..tolerance(1e-6) };
-        integrate(Method::Tsit5, &mut p, &mut y, 0.0, t1, o, &mut w, &mut Saves::none())
+        let (mut y, mut w) = ([1.0, 0.0], SolverCache::new(&p));
+        let o = SolverOptions { stiff: Some(Method::Bdf), ..tolerance(1e-6) };
+        integrate(Method::Tsit5, &mut p, &mut y, 0.0, t1, o, &mut w, &mut SavedStates::none())
     };
     let long = end(1.0);
     let from = long.stiff_from.expect("it is stiff");

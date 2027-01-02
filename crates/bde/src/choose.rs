@@ -6,12 +6,12 @@ use crate::methods::dirk::dirk;
 use crate::methods::dirk_tableaus::{KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5, TrBdf2};
 use crate::methods::explicit::explicit;
 use crate::methods::radau::radau;
-use crate::methods::rosenbrock::{Stiff, rosenbrock};
+use crate::methods::rosenbrock::{SolverCache, rosenbrock};
 use crate::methods::rosenbrock_tableaus::{Rodas3P, Rodas4, Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas6P, Rosenbrock23};
 use crate::methods::tableaus::{Bs3, Dopri5, Tsit5};
-use crate::options::{Options, Report};
-use crate::problem::Problem;
-use crate::stepping::track::Saves;
+use crate::options::{SolveReport, SolverOptions};
+use crate::problem::OdeProblem;
+use crate::stepping::track::SavedStates;
 
 /// The last three are explicit: only for problems that are not stiff, and without a mass matrix.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,32 +72,41 @@ impl Method {
 }
 
 /// Integrates `y` in place from `t0` to `t1`, in either direction.
-pub fn integrate<P: Problem>(method: Method, p: &mut P, y: &mut [f64], t0: f64, t1: f64, o: Options<'_>, w: &mut Stiff, save: &mut Saves) -> Report {
+pub fn integrate<P: OdeProblem>(
+    method: Method,
+    p: &mut P,
+    y: &mut [f64],
+    t0: f64,
+    t1: f64,
+    o: SolverOptions<'_>,
+    cache: &mut SolverCache,
+    save: &mut SavedStates,
+) -> SolveReport {
     if let Some(stiff) = o.stiff
         && method.is_explicit()
     {
-        return auto((method, stiff), p, y, t0, t1, o, w, save);
+        return auto((method, stiff), p, y, t0, t1, o, cache, save);
     }
     match method {
-        Method::Rosenbrock23 => rosenbrock::<Rosenbrock23, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas3P => rosenbrock::<Rodas3P, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas4 => rosenbrock::<Rodas4, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas4P => rosenbrock::<Rodas4P, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas4P2 => rosenbrock::<Rodas4P2, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas5 => rosenbrock::<Rodas5, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas5P => rosenbrock::<Rodas5P, P>(p, y, t0, t1, o, w, save),
-        Method::Rodas6P => rosenbrock::<Rodas6P, P>(p, y, t0, t1, o, w, save),
-        Method::Bdf => bdf(p, y, t0, t1, o, w, save),
-        Method::Bs3 => explicit::<Bs3, P>(p, y, t0, t1, o, w, save),
-        Method::Dopri5 => explicit::<Dopri5, P>(p, y, t0, t1, o, w, save),
-        Method::Tsit5 => explicit::<Tsit5, P>(p, y, t0, t1, o, w, save),
-        Method::TrBdf2 => dirk::<TrBdf2, P>(p, y, t0, t1, o, w, save),
-        Method::Kvaerno3 => dirk::<Kvaerno3, P>(p, y, t0, t1, o, w, save),
-        Method::Kvaerno4 => dirk::<Kvaerno4, P>(p, y, t0, t1, o, w, save),
-        Method::Kvaerno5 => dirk::<Kvaerno5, P>(p, y, t0, t1, o, w, save),
-        Method::KenCarp4 => dirk::<KenCarp4, P>(p, y, t0, t1, o, w, save),
-        Method::KenCarp5 => dirk::<KenCarp5, P>(p, y, t0, t1, o, w, save),
-        Method::Radau5 => radau(p, y, t0, t1, o, w, save),
+        Method::Rosenbrock23 => rosenbrock::<Rosenbrock23, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas3P => rosenbrock::<Rodas3P, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas4 => rosenbrock::<Rodas4, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas4P => rosenbrock::<Rodas4P, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas4P2 => rosenbrock::<Rodas4P2, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas5 => rosenbrock::<Rodas5, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas5P => rosenbrock::<Rodas5P, P>(p, y, t0, t1, o, cache, save),
+        Method::Rodas6P => rosenbrock::<Rodas6P, P>(p, y, t0, t1, o, cache, save),
+        Method::Bdf => bdf(p, y, t0, t1, o, cache, save),
+        Method::Bs3 => explicit::<Bs3, P>(p, y, t0, t1, o, cache, save),
+        Method::Dopri5 => explicit::<Dopri5, P>(p, y, t0, t1, o, cache, save),
+        Method::Tsit5 => explicit::<Tsit5, P>(p, y, t0, t1, o, cache, save),
+        Method::TrBdf2 => dirk::<TrBdf2, P>(p, y, t0, t1, o, cache, save),
+        Method::Kvaerno3 => dirk::<Kvaerno3, P>(p, y, t0, t1, o, cache, save),
+        Method::Kvaerno4 => dirk::<Kvaerno4, P>(p, y, t0, t1, o, cache, save),
+        Method::Kvaerno5 => dirk::<Kvaerno5, P>(p, y, t0, t1, o, cache, save),
+        Method::KenCarp4 => dirk::<KenCarp4, P>(p, y, t0, t1, o, cache, save),
+        Method::KenCarp5 => dirk::<KenCarp5, P>(p, y, t0, t1, o, cache, save),
+        Method::Radau5 => radau(p, y, t0, t1, o, cache, save),
     }
 }
 

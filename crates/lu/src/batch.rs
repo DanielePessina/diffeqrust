@@ -4,17 +4,17 @@
 //! swapped, as the four matrices would want different swaps: `solve` needs a check, or Newton's own.
 
 use crate::factor::{PANEL, assemble};
-use crate::plan::Plan;
+use crate::plan::SymbolicLu;
 use crate::simd::F64x4;
 
-/// How many matrices a `Batch` takes.
+/// How many matrices a `BatchedLuFactors` takes.
 pub const LANES: usize = 4;
 
 /// The same number of each of the four matrices.
 type Four = [f64; LANES];
 
 #[derive(Clone)]
-pub struct Batch {
+pub struct BatchedLuFactors {
     u: Vec<Four>,
     l: Vec<Four>,
     s: Vec<Four>,
@@ -24,10 +24,10 @@ pub struct Batch {
     b: Vec<Four>,
 }
 
-impl Batch {
-    pub fn new(p: &Plan) -> Batch {
+impl BatchedLuFactors {
+    pub fn new(p: &SymbolicLu) -> BatchedLuFactors {
         let zeros = |n: usize| vec![[0.0; LANES]; n];
-        Batch {
+        BatchedLuFactors {
             u: zeros(p.u_at[p.blocks]),
             l: zeros(p.l_at[p.blocks]),
             s: zeros(p.s_len),
@@ -39,7 +39,7 @@ impl Batch {
     }
 
     /// Factors four matrices. Number `e` of matrix `m` is `a[4 e + m]`. For each, false if a pivot is zero or not finite.
-    pub fn factor(&mut self, p: &Plan, a: &[f64]) -> [bool; 4] {
+    pub fn factor(&mut self, p: &SymbolicLu, a: &[f64]) -> [bool; 4] {
         assert_eq!(a.len(), LANES * p.entries);
         let a = a.as_chunks::<LANES>().0;
         for b in 0..p.blocks {
@@ -51,7 +51,7 @@ impl Batch {
     }
 
     /// Eliminates the columns of block `b`, one panel after another.
-    fn eliminate(&mut self, p: &Plan, b: usize) {
+    fn eliminate(&mut self, p: &SymbolicLu, b: usize) {
         let (col, w, below) = p.block(b);
         let r = below.len();
         let step = w + r;
@@ -110,9 +110,9 @@ impl Batch {
     }
 
     /// Solves with four right sides, one for each matrix, laid out like the matrices.
-    pub fn solve(&mut self, p: &Plan, b: &mut [f64]) {
+    pub fn solve(&mut self, p: &SymbolicLu, b: &mut [f64]) {
         assert_eq!(b.len(), LANES * p.n);
-        let Batch { u, l, inv, x, .. } = self;
+        let BatchedLuFactors { u, l, inv, x, .. } = self;
         let b = b.as_chunks_mut::<LANES>().0;
         // Put `b` in the order of elimination.
         for (x, &i) in x.iter_mut().zip(&p.perm) {
