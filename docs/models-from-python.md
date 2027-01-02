@@ -52,7 +52,7 @@ A user writes one Python function. SymEngine derives the formulas, and LLVM make
 - A constant that changes at each call gives new code at each call, so make it a parameter. Beyond about 100 MB, what was not used for the longest time goes. Models that are in use keep their code.
 - Threads that make the same model at once compile it once.
 
-**With `compilation_cache`, the code is also in a folder** (`cache.py`). The same model in another session loads it from there. Without it, nothing is read from disk or written to it. What is left to do is running and differentiating the function.
+**With `compilation_cache`, the code is also in a folder** (`cache.py`). The same model in another session loads it from there, and only runs and differentiates the function. Without `compilation_cache`, nothing is read from disk or written to it.
 
 - Code is found by a hash of the formulas with all digits of their numbers, the option, the processor, our own files that make the code, and the versions of Python, SymEngine and llvmlite. So a changed model never gets old code.
 - Only what a solve calls is compiled. The Jacobian is, at the first solve with an implicit method, with sensitivities or with `record=True`. A start that is only numbers never is.

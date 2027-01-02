@@ -45,8 +45,9 @@ def folder(given):
     return path
 
 
-def recall(key, folder, name=None):
-    """The `Loaded` under this key, from memory or else from the folder, or None. It is then in both. `name`: that of its file, if not the key."""
+def recall(key, folder, name=None, more=0):
+    """The `Loaded` under this key, from memory or else from the folder, or None. It is then in both. `name`: that of its file, if not the key.
+    `more`: bytes that the key takes."""
     with _remembering:
         made = recent.get(key)
         if made is not None:
@@ -54,14 +55,14 @@ def recall(key, folder, name=None):
             if folder and not _file(folder, name or key).exists():
                 _save(folder, name or key, made.saved)
         elif folder and (found := _load(folder, name or key)):
-            made = _remember(key, found)
+            made = _remember(key, found, more)
         return made
 
 
 def remembered(key, compile, folder, name=None, more=0):
-    """The same, and if it is in neither, then of the `Machine` and the pattern that `compile()` returns. `more`: bytes that the key takes."""
+    """The same, and if it is in neither, then of the `Machine` and the pattern that `compile()` returns."""
     with _remembering:
-        made = recall(key, folder, name)
+        made = recall(key, folder, name, more)
         if made is None:
             found = compile()
             if folder:
@@ -70,7 +71,7 @@ def remembered(key, compile, folder, name=None, more=0):
         return made
 
 
-def _remember(key, found, more=0):
+def _remember(key, found, more):
     """It stays in memory until newer code needs the room. A model keeps its own code alive, also when that is no longer here."""
     made = recent[key] = Loaded(*found)
     made.bytes += more
