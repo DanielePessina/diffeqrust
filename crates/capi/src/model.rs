@@ -75,6 +75,13 @@ pub struct EventSchedule {
     pub given: usize,
 }
 
+/// A change of the state that happened: its number in `CompiledModel::changes`, and when.
+#[derive(Clone)]
+pub struct Jump {
+    pub which: usize,
+    pub t: f64,
+}
+
 /// What changes during a solve.
 #[derive(Clone)]
 pub struct CompiledModelState {
@@ -99,8 +106,8 @@ pub struct CompiledModelState {
     pub answered: Vec<bool>,
     pub last: f64,
     pub switches: usize,
-    pub jumped: Vec<usize>,
-    pub jumped_at: Vec<f64>,
+    /// Those that happened so far.
+    pub jumps: Vec<Jump>,
 }
 
 impl CompiledModelState {
@@ -128,8 +135,7 @@ impl CompiledModelState {
             answered: vec![false; m],
             last: f64::NAN,
             switches: 0,
-            jumped: vec![],
-            jumped_at: vec![],
+            jumps: vec![],
         }
     }
 
@@ -181,8 +187,7 @@ impl CompiledProblem<'_> {
         let l = &mut self.state;
         l.at_jump(t, y, amount);
         self.model.changes[which].call(&l.x, y);
-        l.jumped.push(which);
-        l.jumped_at.push(t);
+        l.jumps.push(Jump { which, t });
         l.answered.fill(false);
     }
 
