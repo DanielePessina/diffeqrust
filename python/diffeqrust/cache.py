@@ -120,7 +120,7 @@ def key_of_steps(trace, what):
 @lru_cache
 def _makers():
     """What turns steps and formulas into code: our own files, and LLVM. With another one of these, the code is another too."""
-    ours = [hashlib.sha256((Path(__file__).parent / "compile" / name).read_bytes()).hexdigest() for name in ("notes.py", "along.py", "loops.py", "fusing.py", "formulas.py", "functions.py", "machine.py", "arithmetic.py", "neighbours.py", "together.py", "written.py")]
+    ours = [hashlib.sha256((Path(__file__).parent / "compile" / name).read_bytes()).hexdigest() for name in ("notes.py", "along.py", "loops.py", "fusing.py", "formulas.py", "functions.py", "machine.py", "ordering.py", "arithmetic.py", "neighbours.py", "together.py", "written.py")]
     return [version("llvmlite"), *ours]
 
 

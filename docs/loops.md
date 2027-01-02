@@ -78,7 +78,22 @@ The order of the passes matters too. For `h.T`, the usual order of an array jump
 
 Two kinds of loops stay as they are: sums, and those that call a function such as `exp`. Storing what `exp` gives costs little beside the call, and in a loop that writes every third number it would be a slower one: see [exp and others in loops](#exp-and-others-in-loops).
 
-Derivatives get the order, but their loops are not made fewer. Code without loops needs neither.
+Code without loops needs neither.
+
+**Derivatives** have one more rule (`_side_by_side` in `loops.py`). A flux between two cells has a derivative by each number that it reads, and each derivative is a loop of its own, which works out the same limiters. These loops go through the cells in different orders, because each follows the order of its entries in the matrix. So two loops are compared without the order: if both read the same numbers, each number in one pass only, the number says which passes belong together. The second loop then takes the order of the first and joins it. What both need is worked out once.
+
+What is left: a flux is worked out by both cells next to it. For the shallow water below with 1,152 states, a Jacobian takes 3.1 million operations with loops apart, 0.72 million joined, and would take 0.41 million if no step were done twice.
+
+2 January 2027, M1 Pro, one thread, the smallest of 80 measurements:
+
+| Jacobian | loops | compiled by LLVM in | one Jacobian |
+|---|---:|---:|---:|
+| Shallow water on 24 by 24 cells, with a limiter in both directions | 39 -> 4 | 1,040 -> 194 ms | 367 -> 93 us |
+| A lithium cell | 96 -> 15 | 796 -> 264 ms | 21.9 -> 8.0 us |
+| Chromatography, with a limiter | 34 -> 5 | 145 -> 86 ms | 27.7 -> 18.9 us |
+| Predators and prey on a grid | 4 -> 2 | 35 -> 30 ms | 22.9 -> 18.2 us |
+
+And for the loops of `f`:
 
 2 January 2027, M1 Pro, one thread, one `f`, the smallest of 25 measurements:
 

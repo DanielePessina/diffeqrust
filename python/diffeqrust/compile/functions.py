@@ -209,7 +209,7 @@ def _each_once(trace):
 
 def _values(trace, size):
     """The code for the results of a trace: loops, or every pass written out if it reads here and there, as in a network."""
-    loops = values(trace)
+    loops, trace.loops = trace.loops or values(trace), None
     if not irregular(loops):
         return Machine(trace, fused(loops, len(trace.op)), size, inline=True)
     trace = copy(trace)

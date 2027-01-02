@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from diffeqrust import Model
-from diffeqrust.compile import machine
+from diffeqrust.compile import loops, machine
 from diffeqrust.compile.fusing import fused
 from diffeqrust.compile.loops import values
 from diffeqrust.compile.machine import _places, _runs
@@ -141,3 +141,25 @@ def test_grids_with_edges(small, shape):
     same(mixed, y, p)
     trace = Model(mixed, y, p).f._trace
     assert len(machine.Machine(trace, fused(values(trace), len(trace.op)), len(y)).ints) < 4 * len(y)
+
+
+def test_the_derivatives_of_a_flux_share_one_loop(monkeypatch):
+    """Each flux reads six numbers, and all its derivatives need the same limiters. Joined, they are worked out once, and nothing changes."""
+    f = Model(waves, start(), {"g": 9.8}).f._trace
+    joined = loops.Slopes(f, 1, 2 * SIDE**2)
+    monkeypatch.setattr(loops, "_side_by_side", lambda found: found)
+    apart = loops.Slopes(f, 1, 2 * SIDE**2)
+    assert len(joined.loops) < len(apart.loops) / 5
+    x = np.concatenate([[0.0], start(), [9.8], np.zeros(50)])
+    one, other = (machine.Loaded(machine.Machine(f, slopes.loops, len(slopes.pattern[1])))(x) for slopes in (joined, apart))
+    np.testing.assert_allclose(one, other, rtol=1e-12, atol=1e-13)
+
+
+def test_loops_of_other_passes_stay_apart():
+    """As many passes, but no number that one pass of each reads: there is nothing to share."""
+    def rhs(t, y, p):
+        a, b = np.split(y, 2)
+        return np.concatenate([-p.k * a**3, -p.k * b**2])
+
+    slopes = loops.Slopes(Model(rhs, np.ones(4000), {"k": 1.0}).f._trace, 1, 4000)
+    assert len(slopes.loops) == 2
