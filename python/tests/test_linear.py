@@ -4,7 +4,7 @@ import sys
 import numpy as np
 import pytest
 
-from diffeqrust import BDF, Event, Kvaerno5, Model, Radau5, Rodas5P, _core
+from diffeqrust import BDF, Event, KenCarp4, Kvaerno5, Model, Radau5, Rodas5P, _core
 
 N = 60
 rng = np.random.default_rng(3)
@@ -34,6 +34,8 @@ def test_a_mac_has_the_library():
 def test_other_words_are_refused():
     with pytest.raises(ValueError, match="linear_solver"):
         BDF(linear_solver="fast")
+    with pytest.raises(ValueError, match="Kvaerno5: linear_solver"):
+        Kvaerno5(linear_solver="fast")
     with pytest.raises(ValueError, match="accelerate"):
         BDF(accelerate="no")
 
@@ -47,8 +49,9 @@ def ring(**more):
 TIGHT = {"rtol": 1e-9, "atol": 1e-11}
 
 
-def test_gmres_gives_the_same_as_lu():
-    gmres, lu, auto = (ring().solve([0.0, 0.1, 1.0], solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("gmres", "lu", "auto"))
+@pytest.mark.parametrize("method", [BDF, Kvaerno5, KenCarp4])
+def test_gmres_gives_the_same_as_lu(method):
+    gmres, lu, auto = (ring().solve([0.0, 0.1, 1.0], solver=method(linear_solver=linear, **TIGHT)) for linear in ("gmres", "lu", "auto"))
     assert gmres.stats["products"] > 0 and gmres.stats["factorisations"] == 0
     assert lu.stats["products"] == 0 and lu.stats["factorisations"] > 0
     assert auto.stats["products"] > 0
@@ -56,9 +59,10 @@ def test_gmres_gives_the_same_as_lu():
     np.testing.assert_allclose(auto.y, lu.y, rtol=1e-6)
 
 
-def test_gmres_with_events_and_doses():
+@pytest.mark.parametrize("method", [BDF, Kvaerno5])
+def test_gmres_with_events_and_doses(method):
     events = {"dose": Event(lambda t, y, p: y + 1.0), "low": Event(lambda t, y, p: y + 0.5, when=lambda t, y, p: y[0] - 0.8, direction="down")}
-    found = [ring(events=events).solve([0.0, 0.5, 1.0, 4.0], schedule={"dose": [0.3]}, solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("gmres", "lu")]
+    found = [ring(events=events).solve([0.0, 0.5, 1.0, 4.0], schedule={"dose": [0.3]}, solver=method(linear_solver=linear, **TIGHT)) for linear in ("gmres", "lu")]
     assert found[0].stats["products"] > 0 and len(found[0].event_times.low) > 0
     np.testing.assert_allclose(found[0].event_times.low, found[1].event_times.low, rtol=1e-6)
     np.testing.assert_allclose(found[0].y, found[1].y, rtol=1e-6)
@@ -72,9 +76,14 @@ def test_derivatives_use_lu_whatever_was_asked():
     np.testing.assert_allclose(back["loss"], ahead.sensitivities.y.loss.sum(), rtol=1e-5)
 
 
-def test_only_bdf_has_gmres():
+def test_other_methods_have_only_lu():
     with pytest.raises(TypeError, match="linear_solver"):
         Rodas5P(linear_solver="gmres")
+
+
+def test_what_is_usual():
+    assert ring().solve([0.0, 1.0], solver=BDF(**TIGHT)).stats["products"] > 0
+    assert ring().solve([0.0, 1.0], solver=Kvaerno5(**TIGHT)).stats["products"] == 0
 
 
 def crowd(n, rate=1.0, **more):

@@ -1,13 +1,15 @@
 # LU or GMRES
 
-BDF solves systems `(I - c J) x = b` in every step. The sparse LU makes factors of the matrix, which then serve about 20 steps. GMRES needs none: it only multiplies by `J`, a few times for each system. On grids the factors are large and the products cheap, so GMRES wins there. So it does if all states act on all, where the factors take `n^3` operations. If a system is very stiff, it needs too many products, and LU wins.
+BDF and the ESDIRK methods, such as Kvaerno5, solve systems `(I - c J) x = b` in every step. The sparse LU makes factors of the matrix, which then serve many of them. GMRES needs none: it only multiplies by `J`, a few times for each system. On grids the factors are large and the products cheap, so GMRES wins there. So it does if all states act on all, where the factors take `n^3` operations. If a system is very stiff, it needs too many products, and LU wins.
 
-BDF uses both, and chooses while it solves:
+BDF uses both, and chooses while it solves. The ESDIRK methods use LU, unless you ask for more:
 
 ```python
-model.solve(t, solver=BDF())                         # whichever takes less work
-model.solve(t, solver=BDF(linear_solver="lu"))       # always LU
-model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
+model.solve(t, solver=BDF())                              # whichever takes less work
+model.solve(t, solver=BDF(linear_solver="lu"))            # always LU
+model.solve(t, solver=BDF(linear_solver="gmres"))         # always GMRES
+model.solve(t, solver=Kvaerno5())                         # always LU
+model.solve(t, solver=Kvaerno5(linear_solver="auto"))     # whichever takes less work
 ```
 
 `r.stats["products"]` says how many products there were, and `r.stats["factorisations"]` how many factors.
@@ -16,6 +18,7 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 
 - **The method** (`crates/bde/src/linear/gmres.rs`): Y. Saad and M. H. Schultz, SIAM Journal on Scientific and Statistical Computing 7 (1986), 856.
 - **When to stop**: at 0.05 of what Newton's method may leave, in the norm of the error test, as in CVODE. P. N. Brown and A. C. Hindmarsh, Applied Mathematics and Computation 31 (1989), 40.
+- **The error estimate of an ESDIRK method** is the solution of one more system. It is solved to 0.05 of the allowed error.
 - **No restarts for lack of directions.** After 30 it gives up, and the same step is made with LU. With `"gmres"` the step gets shorter instead.
 - **Directions in single precision.** On large grids they do not fit into the cache, and half the memory is read in half the time. All else is in double precision: the products, the right side and the solution. N. Lindquist, P. Luszczek and J. Dongarra, IEEE Transactions on Parallel and Distributed Systems 33 (2022), 1027.
 - **What single precision can reach.** One round of directions makes what is left smaller by up to 1e5: single precision has seven digits, and the last ones are lost to rounding. GMRES also adds up how much the rounding can be. If that is more than Newton's method allows, or more than 1e5 is needed, it computes what is left in double precision, for one more product, and starts again from there. This is rare: at 1e-6 it happened for two systems of bcr, in a solve with 26,000 products, and never on brusselator-128, cahn_hilliard, nerve and egfr. If `c J` has entries that single precision cannot hold, from about 1e19 in units of the allowed error, GMRES gives up.
@@ -27,6 +30,8 @@ model.solve(t, solver=BDF(linear_solver="gmres"))    # always GMRES
 
 In `crates/bde/src/linear/selector.rs`:
 
+With `"auto"`:
+
 1. GMRES begins, if there are 100 states or more. With a full `J`, 40 are enough.
 2. Two accounts say what GMRES has cost since LU would have made its last factors, and what LU would have cost.
 3. As soon as GMRES is dearer, LU takes over. So a wrong start costs little more than one factorisation.
@@ -36,9 +41,11 @@ Products are by differences if an `f` takes less work than a product by `J` with
 
 The costs are counts of operations, each with a time measured on an M1 Pro. The clock has no part in it, so the same solve always gives the same digits. On another processor the choice may be less good.
 
-**Always LU:** models with a `constraint` or a mass matrix, derivatives in both directions, a state with an infinite `atol`, and all methods but BDF.
+**Always LU:** models with a `constraint` or a mass matrix, derivatives in both directions, a state with an infinite `atol`, the Rosenbrock methods and Radau5.
 
 ## What it gains
+
+### BDF
 
 BDF through Python, one thread, M1 Pro, 31 December 2026. Each cell has the median time in ms and the error. `auto` ran first for all models, then `lu`.
 
@@ -59,6 +66,22 @@ BDF through Python, one thread, M1 Pro, 31 December 2026. Each cell has the medi
 | foodweb, a DAE: LU | 5,000 | 240, 7.8e-9 | 221, 7.8e-9 | 125, 1.4e-6 | 111, 1.4e-6 |
 
 This was before the directions were in single precision, which made the brusselators faster: see below. "D" means products by differences. The last row does the same work in both columns, so its difference of 8 to 11 % is the noise between the two runs. The first solve takes longer, as it plans the LU.
+
+### Kvaerno5
+
+Kvaerno5 through Python, one thread, M1 Pro, 2 January 2027. Each cell has the median time in ms and the error against a reference. Other programs ran at the same time, so the times are rough.
+
+| Model | States | `lu`, 1e-9 | `auto`, 1e-9 | `lu`, 1e-6 | `auto`, 1e-6 |
+|---|---:|---:|---:|---:|---:|
+| brusselator, D | 8,192 | 1,896, 3.9e-8 | 257, 7.0e-8 | 581, 3.4e-6 | 110, 5.9e-5 |
+| egfr, D | 356 | 84, 2.7e-9 | 21, 2.7e-9 | 31, 2.2e-6 | 6.6, 2.2e-6 |
+| lorenz96, D | 1,000 | 66, 6.8e-7 | 11.8, 5.8e-7 | 22, 1.4e-4 | 4.5, 9.9e-5 |
+| coagulation, full, D | 500 | 264, 3.5e-9 | 91, 5.0e-9 | 94, 4.4e-6 | 28, 1.3e-5 |
+| akzo, D: soon LU | 401 | 65, 3.3e-7 | 65, 3.3e-7 | 14.6, 6.7e-5 | 14.7, 6.7e-5 |
+
+The steps are nearly the same as with LU, so the gain is in each step.
+
+The error of the brusselator at 1e-6 is larger with GMRES. There LU has luck: what Newton's method leaves with an old Jacobian happens to cancel a part of the error of the step. With 512 states, the median of five tolerances close to 1e-6 was 5e-6 with LU and 3e-5 with GMRES. When Newton's method and GMRES had to be 1,000 times as exact, it was 4e-5 and 7e-5.
 
 ## Single precision
 
@@ -91,7 +114,7 @@ The errors at 1e-6 are chance: with tolerances that differ by up to 3 %, both wa
 ## Open
 
 - The rule still counts the work of the directions as in double precision, so it goes to LU a little early on large grids.
-- The ESDIRK methods solve systems of the same kind and could use the same rule. Not built.
+- `linear_solver="auto"` as the default of the ESDIRK methods.
 - At 1e-6, products by differences leave a larger error on the brusselator, 4.1e-4 instead of 3.2e-4 with 8,192 states. Without an old `J`, Newton's method is content after fewer rounds. At 1e-9 the errors are the same.
 - A model without a Jacobian of its own, and with a full pattern, still gets a `J` by differences, one `f` for each state. Products by differences would be far cheaper there.
 - The LU is planned even if GMRES does all the work, as the rule needs its size. For brusselator-128 that is most of the first solve.

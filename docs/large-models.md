@@ -115,4 +115,4 @@ A number in `rhs` is part of the model, and another number makes another model t
 
 Begin with `BDF`, the default. It was the fastest on most of the large stiff models that we [timed](timings.md). Also try `Tsit5` if every state acts on every other, or if the model is a large network of reactions, since there it was sometimes faster although the models are stiff.
 
-How `BDF` solves the linear systems in its steps: [LU or GMRES](gmres.md).
+How the linear systems in each step are solved, and how to make `Kvaerno5` and the other ESDIRK methods faster on large models: [LU or GMRES](gmres.md).

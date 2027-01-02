@@ -1015,3 +1015,12 @@ Model and first BDF solve at a tolerance of 1e-6 with both changes of this day, 
 | A lithium cell | 0.75 -> 0.41 s | 10.1 -> 8.4 ms |
 | Chromatography | 0.47 -> 0.42 s | 215 -> 211 ms |
 | Predators and prey on a grid | 0.30 -> 0.26 s | 96 -> 96 ms |
+
+## 2 January 2027: GMRES for the ESDIRK methods
+
+| Decision | | Why |
+|---|---|---|
+| `linear_solver` is an option of the ESDIRK methods too, with the same three words, the same rule and the same limits as in BDF | | their systems are of the same kind, and one rule is enough. Numbers in [gmres.md](gmres.md#kvaerno5) |
+| Their default is `"lu"`. In Rust `SolverOptions.linear` is an `Option`, and `None` is the usual choice of each method | *open* | a new way of solving is not the default before its numbers were looked at |
+| Each stage is solved to 0.05 of what Newton's method may leave, the error estimate to 0.05 of the allowed error | | the same number as in BDF. What is left of the estimate only changes the step size |
+| The code for 1 to 8 states knows no GMRES. If it was asked for there, the code for any size runs | | with the branch in it, LU on such models took 5 to 8 % more instructions |

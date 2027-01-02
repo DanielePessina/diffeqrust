@@ -40,7 +40,7 @@ Each file names what it uses from the others at its top. `pub(crate)` stands bef
 `integrate` in `crates/bde/src/choose.rs` picks the loop for the method. The loops differ in how they make a step, and share the rest:
 
 1. **Start.** In a DAE, move the state onto the constraints (`stepping/start.rs`). Choose a careful first step.
-2. **Try a step**, but never beyond the next stop, such as a dose. An implicit method solves its equations here, with the matrix `c M - J` (`linear/systems.rs`), and BDF often without factors (`linear/gmres.rs`).
+2. **Try a step**, but never beyond the next stop, such as a dose. An implicit method solves its equations here, with the matrix `c M - J` (`linear/systems.rs`), and BDF and the ESDIRK methods can do without factors (`linear/gmres.rs`).
 3. **Estimate the error.** If it is too large, throw the step away and go back to 2 with a smaller one.
 4. **Look inside the step** (`stepping/track.rs`, `stepping/events.rs`): save the states that were asked for, and find events. The step ends at the first event.
 5. **Answer the event or the stop.** The model may change the state. The method then starts afresh, as in 1.
@@ -70,7 +70,7 @@ An implicit method solves linear systems with the same pattern of zeros again an
 
 `complex.rs` is for Radau, `batch.rs` for four matrices at once, `many.rs` for up to sixteen right sides, and `transpose.rs` for going backwards. More: [Sparse LU](sparse-lu.md).
 
-BDF can also solve them without factors, by GMRES. `crates/bde/src/linear/selector.rs` decides, and may change its mind during a solve: [LU or GMRES](gmres.md).
+BDF and the ESDIRK methods can also solve them without factors, by GMRES. `crates/bde/src/linear/selector.rs` decides, and may change its mind during a solve: [LU or GMRES](gmres.md).
 
 ## Derivatives
 

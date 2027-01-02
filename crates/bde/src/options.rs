@@ -86,8 +86,8 @@ pub struct SolverOptions<'a> {
     pub stiff: Option<Method>,
     /// `safety_factor` of that method.
     pub stiff_safety_factor: Option<f64>,
-    /// Who solves the linear systems, only for BDF.
-    pub linear: LinearSolver,
+    /// Who solves the linear systems, for BDF and the ESDIRK methods. None: `Auto` in BDF, and `Lu` in the others.
+    pub linear: Option<LinearSolver>,
     /// A state saved at the instant of an event or a stop is the one before it, not the one after.
     pub before: bool,
 }
@@ -108,7 +108,7 @@ impl Default for SolverOptions<'_> {
             keep_jacobian: None,
             stiff: None,
             stiff_safety_factor: None,
-            linear: LinearSolver::Auto,
+            linear: None,
             before: false,
         }
     }
