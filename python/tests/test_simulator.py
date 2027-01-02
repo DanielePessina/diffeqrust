@@ -317,6 +317,17 @@ def test_short_experiments_get_no_rows_for_the_times_of_a_long_one(monkeypatch):
     assert seen == [1 + 7 + 2]
 
 
+@pytest.mark.parametrize("gradient", ["forward", "backward", "auto"])
+def test_an_output_without_a_weight_can_have_no_value(gradient):
+    # Only the second experiment measures `b`, so only that one has its scale.
+    model = Model(lambda t, y, p: {"x": -p.k * y.x}, {"x": 2.0}, {"k": 1.0, "scale": np.nan}, outputs=lambda t, y, p: {"a": y.x, "b": p.scale * y.x})
+    sim = model.simulator([Experiment([1.0], t0=0), Experiment([1.0], parameters={"scale": "s"}, t0=0)], ["k", "s"], gradient=gradient, **TIGHT)
+    weights = np.array([1.0, 0.0, 0.0, 1.0])  # a and b of the first, then of the second.
+    value, found = sim.value_and_gradient([0.5, 3.0], lambda v: (v[0] + v[3], weights))
+    x = 2 * np.exp(-0.5)
+    np.testing.assert_allclose([value, *found], [4 * x, -4 * x, x], rtol=1e-7)
+
+
 @pytest.mark.parametrize("gradient", ["forward", "backward"])
 def test_a_missing_number_spoils_only_the_unknowns_of_its_experiment(gradient):
     sim, data = population()(gradient=gradient), np.ones(10)
