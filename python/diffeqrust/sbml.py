@@ -101,8 +101,8 @@ def translate(e, values):
 
 def _choice(e, values):
     """`piecewise` as `np.where`, so that the solver stops where a comparison changes."""
-    *pieces, (last, always) = e.args
-    if always != sp.true:
+    *pieces, (last, _) = e.args
+    if sp.Or(*(condition for _, condition in e.args)) != sp.true:  # `a > 0` and then `a <= 0` leave nothing out.
         raise NotImplementedError(f"a piecewise without `otherwise` is not supported: {e}")
     found = translate(last, values)
     for piece, condition in reversed(pieces):

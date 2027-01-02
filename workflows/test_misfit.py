@@ -1,4 +1,6 @@
 """`Misfit`: the likelihood of measurements and its gradient, against formulas by hand."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -50,6 +52,23 @@ def test_value_and_gradient(gradient):
     np.testing.assert_allclose([m.value(X), value], misfit_by_hand(X), rtol=1e-8)
     h = 1e-5 * np.eye(5)
     np.testing.assert_allclose(gradient, [(misfit_by_hand(X + d) - misfit_by_hand(X - d)) / 2e-5 for d in h], rtol=1e-6)
+
+
+@pytest.mark.parametrize("transformation, log", [("log", np.log), ("log10", np.log10)])
+def test_noise_of_a_logarithm(transformation, log):
+    rows = [replace(m, transformation=transformation) if k % 2 else m for k, m in enumerate(ROWS)]
+    measured = np.array([m.value for m in ROWS])
+
+    def by_logarithms(x):
+        """The density of a value is that of its logarithm, times how fast the logarithm changes with it."""
+        shown, noise = by_hand(x)
+        off, density = (shown - measured) / noise, np.ones(len(ROWS))
+        off[1::2], density[1::2] = ((log(shown) - log(measured)) / noise)[1::2], ((log(measured * (1 + 1e-6)) - log(measured * (1 - 1e-6))) / (2e-6 * measured))[1::2]
+        return np.sum(np.log(noise * np.sqrt(2 * np.pi) / density) + off**2 / 2)
+
+    value, gradient = fit(rows).value_and_gradient(X)
+    np.testing.assert_allclose(value, by_logarithms(X), rtol=1e-8)
+    np.testing.assert_allclose(gradient, [(by_logarithms(X + d) - by_logarithms(X - d)) / 2e-5 for d in 1e-5 * np.eye(5)], rtol=1e-6)
 
 
 def test_one_solve_for_each_set_of_parameters_and_columns_only_for_the_equations(monkeypatch):

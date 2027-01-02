@@ -187,6 +187,14 @@ sim = problem.model.simulator(
 )
 ```
 
+The misfit is yours to write, and the problem has what it needs:
+
+- `problem.measurements` has a dictionary for each measurement. If its `transformation` is `"log"` or `"log10"`, then the noise is that of the logarithm.
+- `problem.priors` says what was known about each unknown before: a distribution and its two parameters, or `None`.
+- If the cells were at rest in another condition before an experiment, the experiment already [starts there](steady-starts.md).
+
+`workflows/fit_petab.py` in the repository is a complete fit with all of this. What `petab.read` does not support raises an error that names it.
+
 **A model in SBML.** The states of the model are the concentrations of the species:
 
 ```python
