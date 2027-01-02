@@ -487,6 +487,10 @@ impl EventTracker {
         if self.g0.is_empty() { y1 } else { &self.y }
     }
 
+    pub(crate) fn has_events(&self) -> bool {
+        !self.g0.is_empty()
+    }
+
     /// The end of a good step: goes to the first events that `inside` found in it, and lets the
     /// model answer them. Returns the time to go on from; `state` has the state there. Without events that is `y_new`, and nobody needs a copy.
     pub(crate) fn go_on<P: OdeProblem>(&mut self, p: &mut P, s: &mut SavedStates, step: &Step<'_, impl Inside>) -> (StepOutcome, f64) {

@@ -39,6 +39,8 @@ A power grid with 1,354 nodes, a DAE, needed 1,140 steps with 495 repeated ones 
 | A grid gets a loop for the cells inside, without tables, and one for those at the edges | | LLVM then sees that the states of a cell are neighbours and reads them together. The interior and boundary clones of Y. Tang et al., The Pochoir stencil compiler, SPAA 2011, are the same idea |
 | No copy of the grid with a margin around it | | it would be one more pass over the state in each evaluation, and the loops would have to know what a grid is |
 | At the edges, places that are always as far apart share a table | | two thirds of the tables of a grid with two states in a cell |
+| After a good step the new state and the old one change places | | nobody reads the old one again. The copy was 1% of a solve with 8,192 states, and 3% with 1,000 |
+| The step size still comes from two powers | | one logarithm and one `exp` gain about 1% in models with 2 and 28 states. They change the last digits of each step size |
 
 ## 2 January 2027: sums over pairs with weights
 
