@@ -12,7 +12,8 @@ def reasons(model, codes, ends, y, p, wanted, with_columns, with_curves):
     """For each solve why it failed, or None."""
     if not np.count_nonzero(codes):
         return [None] * len(codes)
-    errors, failed = [None] * len(codes), np.flatnonzero(_core.failed(codes))
+    errors: list[str | None] = [None] * len(codes)
+    failed = np.flatnonzero(_core.failed(codes))
     together = max(MOST_CHECKED // (len(model._inputs) + len(model.f.by_y.pattern[1])), 1)
     for begin in range(0, len(failed), together):
         some = failed[begin:begin + together]
@@ -30,8 +31,9 @@ def _diagnose(model, t, y, p, wanted, with_columns=True, with_curves=False):
     model._set_flags(x)
     bad = [[] for _ in x]
     _name_bad(bad, model.f.code(x), lambda i: names[i])
-    rows, columns = places_of(model.f.by_y.pattern)
-    _name_bad(bad, model.f.by_y.code(x)[:, :len(rows)], lambda e: f"the derivative of {names[rows[e]]} with respect to {states[columns[e]]}")
+    if model.f.by_y.code.address:  # A model from C may have none.
+        rows, columns = places_of(model.f.by_y.pattern)
+        _name_bad(bad, model.f.by_y.code(x)[:, :len(rows)], lambda e: f"the derivative of {names[rows[e]]} with respect to {states[columns[e]]}")
     if wanted.count and with_columns:
         parameters = list(model._parameters)
         by = [f"along direction {j}" for j in range(wanted.count)] if wanted.along else [f"by {parameters[int(j)]}" for j in wanted.arrays[1]]

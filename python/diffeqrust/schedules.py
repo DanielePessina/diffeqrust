@@ -64,7 +64,7 @@ def in_order(events, delay_of, task, columns):
         nothing, no_numbers = np.empty(0), np.empty(0, np.uint64)
         return np.zeros(len(p) + 1, np.uint64), nothing, no_numbers, nothing, no_numbers, no_numbers
     # Times, numbers, amounts, solves and columns of all events, those of the model's first event first.
-    tables = [np.empty((0, 6))]
+    tables: list[np.ndarray] = [np.empty((0, 6))]
     for i, name in enumerate(events):
         if name not in schedules:
             continue

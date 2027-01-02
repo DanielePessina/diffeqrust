@@ -65,3 +65,9 @@ max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # It only hands names on.
+
+# `uvx pyright -p python --pythonpath python/.venv/bin/python`: types that cannot fit, and values that can be None where that is not expected.
+[tool.pyright]
+include = ["diffeqrust"]
+exclude = ["diffeqrust/compile"]
+typeCheckingMode = "basic"
