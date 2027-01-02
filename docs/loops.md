@@ -44,9 +44,11 @@ What only moves numbers, such as `np.roll`, `np.pad` or a slice, adds nothing: N
 
 **3. The chain rule runs on loops too** (`loops.py`: `Slopes`). It starts at the results. SymEngine differentiates their one formula by what it reads. If that is a state, the loop adds to entries of the matrix, and the columns say which. If it is a sum, we go on into its terms, with the derivative so far as a factor.
 
-**4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. Others are read from a table. If many terms go to one target, they are added up first and written once. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
+**4. Machine code** (`machine.py`). A column that goes up by equal steps becomes a plain `for` loop. A grid gets such a loop for the cells inside, and a second one for those at its edges. Other columns are read from a table, and those that are always as far apart share one. If many terms go to one target, they are added up first and written once, in several sums that take turns: each addition would otherwise wait for the one before. Constants that are read in no order are kept in the order of the loop, without a table. LLVM, through [llvmlite](https://llvmlite.readthedocs.io), makes it one function `void f(double *out, const double *x, void *data)`, the same form as for all other models. `data` points to the tables. The function asks for its memory when it is called, so many threads can use it at once, without Python.
 
 LLVM then lets a plain loop do two or more passes at once, in the lanes of the processor. A call of the system's `exp` would stop that, so loops of the equations, outputs and events get our own version: see [exp and others in loops](#exp-and-others-in-loops).
+
+Before that, loops with the same passes become one, in the order of memory: see [Fewer loops](#fewer-loops).
 
 Sums that are neighbours, such as those of the convolution above, are added up 32 at a time: see [Neighbouring sums](#neighbouring-sums).
 
@@ -57,6 +59,36 @@ If most passes read at places that follow no rule, as in a network, every pass i
 The loops of the Jacobian are found when the model is made, so a warning about them comes at once. Its machine code waits for the first method that needs it: explicit methods never do.
 
 Second derivatives, which Rosenbrock methods need, are more steps in the same notes: `along.py` has one rule for each kind of step.
+
+## Fewer loops
+
+Step 2 stores whatever several formulas read. In a grid with a limiter these are many arrays, and a pass of each loop does little more than load and store. So `fusing.py` makes fewer loops of them, in two steps:
+
+```
+for i:  s[i] = a[i] * b[i]             for i:  s    = a[i] * b[i]
+for i:  u[i] = s[i] + c[i]      ->             u[i] = s + c[i]
+for i:  v[i] = s[i] - c[i]                     v[i] = s - c[i]
+```
+
+**1. Loops with the same passes become one.** They have as many passes, and read some number in the same pass. Here these are the loops of `u` and `v`.
+
+**2. A value that only one pass reads is worked out there**, and stays in a register. What several passes read, such as the flux between two cells, is still worked out once and stored. So no step is done twice.
+
+The order of the passes matters too. For `h.T`, the usual order of an array jumps from one row of memory to another, and places that jump in several ways need a table. So the steps on an array go along its nearest neighbours (`_nearest_last` in `notes.py`), as NumPy's own loops do. The results are worked out in the order in which the values that they read are stored.
+
+Two kinds of loops stay as they are: sums, and those that call a function such as `exp`. Storing what `exp` gives costs little beside the call, and in a loop that writes every third number it would be a slower one: see [exp and others in loops](#exp-and-others-in-loops).
+
+Derivatives get the order, but their loops are not made fewer. Code without loops needs neither.
+
+2 January 2027, M1 Pro, one thread, one `f`, the smallest of 25 measurements:
+
+| | before | after |
+|---|---:|---:|
+| Shallow water on 64 by 64 cells, with a limiter in both directions | 119 us, 19 loops | 49 us, 7 loops |
+| Two substances in a column of 500 cells, with a limiter | 4.8 us | 2.9 us |
+| Gray and Scott's reaction on 20 by 20 by 20 cells | 25.4 us | 20.5 us |
+
+If LLVM makes one instruction of a product and a sum, which it does, the last digits can differ from before. Without that, they are the same.
 
 ## Neighbouring sums
 

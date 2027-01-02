@@ -21,7 +21,7 @@ use crate::stepping::size::{StepClock, StepSizeController, fit_step, initial_ste
 use crate::stepping::start::ready;
 use crate::stepping::track::{BETWEEN, LOOK, SavedStates, Step};
 use crate::vector::{all_finite, copy, larger, scaled_norm, sum_up};
-use std::mem::take;
+use std::mem::{swap, take};
 
 pub(crate) fn explicit_table<M: Tableau>() -> MethodCoefficients {
     let stages = M::stages();
@@ -201,11 +201,16 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
         track.restart(p, save, t0, y, o);
         return r;
     }
+    // The state in an array of our own: after a good step it changes places with the new one, and nobody has to copy it.
+    let given = y;
+    let y = &mut given.to_vec();
     // Direction of time, largest step, and the Jacobians before this solve.
     let dir = track.dir;
     let h_max = o.longest(t1 - t0);
     let before = cache.linear.jacobians;
-    let mut fastest = SpectralRadiusEstimator { v: vec![0.0; n], next: vec![0.0; n], rate: 0.0 };
+    // Only a recorded solve asks for it.
+    let directions = if tape { n } else { 0 };
+    let mut fastest = SpectralRadiusEstimator { v: vec![0.0; directions], next: vec![0.0; directions], rate: 0.0 };
     // One over the error allowed in each number of the columns.
     let mut error_weights = vec![0.0; all - n];
 
@@ -348,7 +353,11 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
             inside: |x: f64, out: &mut [f64]| table.within(x, signed, n, y, &cache.k, &columns.k, out),
         };
         let (after, at) = track.go_on(p, save, &now);
-        copy(y, track.state(&cache.y_new));
+        if track.has_events() {
+            copy(y, track.state(&cache.y_new));
+        } else {
+            swap(y, &mut cache.y_new);
+        }
         t = at;
         // An event, a stop or the end may be there.
         if track.arrive(p, save, after, t, goal, t1, y, &mut r, &mut restart) {
@@ -376,6 +385,7 @@ fn explicit_steps<M: Tableau, P: OdeProblem, A: StepAtol>(
         trouble = Status::StepTooSmall;
     }
     r.status = sens.end(p, cache, save, r.status, restart, &mut track, t, t1 - t0, y, step_atol.options(o));
+    copy(given, y);
     r.jacobians = cache.linear.jacobians - before;
     if r.stiff_from.is_some() {
         save.adaptive_atol = step_atol.learned();
