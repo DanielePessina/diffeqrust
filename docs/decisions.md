@@ -2,6 +2,17 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: amounts and species in PEtab and SBML
+
+Six more problems of the benchmark collection can be read, which makes 24 of 35.
+
+| Decision | Why |
+|---|---|
+| A species with `hasOnlySubstanceUnits` is an amount in `r.y`, and every other one a concentration | that is what its name means in the formulas of the file, so a user finds the numbers that the file talks about |
+| A species `x` that a PEtab condition sets starts with a parameter `initial_x` | an `Experiment` can give a parameter as a number or as the name of an unknown, and it has derivatives. So nothing new is needed in the simulator |
+| The same in a problem that begins at rest is an error | the value would have to be set after the run to rest. No problem of the collection has both |
+| No option that keeps states at or above zero | a formula that cannot take a negative number is guarded in the model, with `safe_where`. An option would hide a wrong model |
+
 ## 2 January 2027: more of PEtab
 
 Logarithms of measurements, priors and steady starts, which 11 of the 35 problems of the benchmark collection need.
