@@ -4,7 +4,7 @@ import ctypes
 import numpy as np
 
 from . import _core
-from .events import WAYS, add
+from .events import CROSSINGS, add
 from .model import Model, _checked_events, _Raw
 from .compile.reading import one_state, positions
 from .schedules import in_order
@@ -66,8 +66,8 @@ class PlainModel(Model):
             raise ValueError("a model from a function has no derivatives: write it as Model(rhs, start, parameters)")
         first = np.where(task.named, task.y0, self._start.ravel())
         begin, stops, which, amounts, *_ = in_order(self.events, self._delay, task, wanted)
-        at, t0, solver = task.at[0], task.t0[0], self._checked(task.solver)
-        one = lambda i: self._one_solve(at, t0, first[i], [v[int(begin[i]):int(begin[i + 1])] for v in (stops, which, amounts)], solver, task.before)
+        solver = self._checked(task.solver)
+        one = lambda i: self._one_solve(task.at[i], task.t0[i], first[i], [v[int(begin[i]):int(begin[i + 1])] for v in (stops, which, amounts)], solver, task.before)
         solves = [one(i) for i in range(len(first))]
         codes, ends, y, saved, counters, happened = zip(*solves)
         codes = np.array(codes, np.int32)
@@ -120,7 +120,7 @@ class PlainModel(Model):
         a, method = _core.arrays, solver.code.encode()
         code = _core.lib.bde_solve(
             method, len(method), _address(call_f), _address(call_jacobian), _address(call_when), _address(call_answer), None,
-            *a(self._starts, self._rows, self._masses, np.array([WAYS[e.way] for _, e in caused], np.int32), stops, y), t0, at[-1],
+            *a(self._starts, self._rows, self._masses, np.array([CROSSINGS[e.direction] for _, e in caused], np.int32), stops, y), t0, at[-1],
             *_core.options(solver, self._tolerances(solver.atol), before), *a(at, states, end, counters))
         if raised:
             raise raised[0]

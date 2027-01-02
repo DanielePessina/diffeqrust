@@ -195,6 +195,7 @@ The misfit is yours to write, and the problem has what it needs:
 - `problem.priors` says what was known about each unknown before: a distribution and its two parameters, or `None`.
 - A condition can set how much there is of a species `x` at the start. In the experiment, that is the parameter `initial_x`, as a number or the name of an unknown.
 - If the cells were at rest in another condition before an experiment, the experiment already [starts there](steady-starts.md).
+- A measurement in the state at rest has the time infinity, and so has [the experiment](steady-starts.md#measure-at-rest).
 
 `workflows/fit_petab.py` in the repository is a complete fit with all of this. What `petab.read` does not support raises an error that names it.
 

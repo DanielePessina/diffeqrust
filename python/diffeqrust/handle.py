@@ -2,7 +2,7 @@
 import numpy as np
 
 from . import _core
-from .events import WAYS
+from .events import CROSSINGS
 
 
 class Handle:
@@ -14,7 +14,7 @@ class Handle:
         functions = [v for f in model._functions for v in self._addresses(f if with_jacobian or f is not model.f.by_y else None)]
         caused = [(i, e) for i, e in enumerate(model.events.values()) if e.when is not None]
         self.number = _core.lib.bde_model_new(len(model._y), model.f.work, *_core.arrays(
-            *model.f.by_y.pattern, model._mass(), np.array(functions, np.uint64), model._at_equal, np.array([WAYS[e.way] for _, e in caused], np.int32),
+            *model.f.by_y.pattern, model._mass(), np.array(functions, np.uint64), model._at_equal, np.array([CROSSINGS[e.direction] for _, e in caused], np.int32),
             np.array([i for i, _ in caused], np.uint64), np.array([e.stop for _, e in caused], np.int32)))
         _core.raise_trap()
         if model._condition_reads is not None:

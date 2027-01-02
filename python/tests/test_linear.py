@@ -57,7 +57,7 @@ def test_gmres_gives_the_same_as_lu():
 
 
 def test_gmres_with_events_and_doses():
-    events = {"dose": Event(lambda t, y, p: y + 1.0), "low": Event(lambda t, y, p: y + 0.5, when=lambda t, y, p: y[0] - 0.8, way="down")}
+    events = {"dose": Event(lambda t, y, p: y + 1.0), "low": Event(lambda t, y, p: y + 0.5, when=lambda t, y, p: y[0] - 0.8, direction="down")}
     found = [ring(events=events).solve([0.0, 0.5, 1.0, 4.0], schedule={"dose": [0.3]}, solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("gmres", "lu")]
     assert found[0].stats["products"] > 0 and len(found[0].event_times.low) > 0
     np.testing.assert_allclose(found[0].event_times.low, found[1].event_times.low, rtol=1e-6)
@@ -103,7 +103,7 @@ def test_all_pairs_need_no_jacobian():
 
 
 def test_products_by_differences_with_events_and_doses():
-    events = {"dose": Event(lambda t, y, p: y + 0.1), "low": Event(lambda t, y, p: y + 0.05, when=lambda t, y, p: y[0] - 0.05, way="down")}
+    events = {"dose": Event(lambda t, y, p: y + 0.1), "low": Event(lambda t, y, p: y + 0.05, when=lambda t, y, p: y[0] - 0.05, direction="down")}
     found = [crowd(150, events=events).solve([0.0, 0.05, 0.3], schedule={"dose": [0.03]}, solver=BDF(linear_solver=linear, **TIGHT)) for linear in ("auto", "lu")]
     assert found[0].stats["products"] > 0 and len(found[0].event_times.low) > 0
     np.testing.assert_allclose(found[0].event_times.low, found[1].event_times.low, rtol=1e-5)

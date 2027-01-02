@@ -14,6 +14,18 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | Code in memory is written too, if the folder does not have it | models share that code. The folder would else miss what another model had compiled |
 | `Model.from_c`, `petab.read` and `Network.model` have the argument too, `Model.from_function` does not | that one compiles nothing. A model from C without a folder is compiled each time it is made |
 
+## 2 January 2027: the state at rest as the last time
+
+It is for PEtab, where three more problems of the benchmark collection can be read, which makes 31 of 35.
+
+| Decision | Why |
+|---|---|
+| Infinity as the last time means the state at rest, in `solve`, `solve_many` and `Experiment` | PEtab writes it like that, and it needs no new name |
+| The solve runs 1,000,000 past its last other time and its last event. A second run from there shows whether anything still changes | it is the length and the check of `steady`. The second run begins at rest, so it takes few steps, and the solve keeps its own times and its way back |
+| An explicit method is an error, and `steady` leaves its run to `Kvaerno5` | there it is a run of its own. Here it would be another method in the middle of a solve |
+| An `integral` is an error | it grows for ever, or nobody knows when it stops |
+| An SBML parameter with an `initialAssignment` is worked out in the equations and is not in `model.parameters` | it follows from others, so a value given for it would be a second truth |
+
 ## 2 January 2027: limits for long functions, and one loop for all methods
 
 | Decision | | Why |
@@ -55,6 +67,12 @@ Logarithms of measurements, priors and steady starts, which 11 of the 35 problem
 | A pair of a condition to rest in and one to measure in is an `Experiment`, with `start=steady(...)` | that is what PEtab means by it, and runs to rest that are alike are shared |
 | A column that PEtab does not define gives a warning. It was an error | the format allows more columns, and five problems have some. A misspelt name still shows |
 | Another `initializationPrior` than the bounds is an error | `Problem` has no place for it, and no problem of the collection has one |
+
+## 2 January 2027: `direction` of an event
+
+| Decision | | Why |
+|---|---|---|
+| `Event(way=...)` is now `Event(direction=...)`. The values stay `"up"`, `"down"` and `"both"` | | the word that SciPy has for the same, and it says what it means. The old name is gone, as no version is released yet |
 
 ## 2 January 2027: the timings page has 29 models
 
