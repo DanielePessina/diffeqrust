@@ -478,6 +478,8 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
 
         let mut converged = false;
         let mut singular = false;
+        // How large the whole correction is, in units of the allowed error.
+        let mut moved = 0.0;
         // This can change who solves the linear systems. Without a Jacobian there is nothing that could be newer.
         selector.attempt(c);
         let mut fresh = selector.free();
@@ -584,6 +586,8 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
                 let rest = if cache.linear.is_dae && rate < 1.0 { rate / (1.0 - rate) } else { rate.min(1.0) };
                 if size * rest * error_part(k) <= newton {
                     converged = true;
+                    // After one round, its correction is the whole one.
+                    moved = if round == 0 { size } else { rms(&corr[..n], &error_weights[..n]) };
                     break;
                 }
                 previous = size;
@@ -615,7 +619,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         }
 
         // The error of the step, from the size of the correction.
-        let mut err = error_part(k) * rms(&corr[..n], &error_weights[..n]);
+        let mut err = error_part(k) * moved;
         // Where a state inside the step is needed, that has to be good enough too.
         let mut between = 0.0;
         if err <= 1.0 {
