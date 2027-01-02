@@ -172,7 +172,7 @@ def _event(event):
     trigger = _formula(event.getTrigger())
     if not isinstance(trigger, (sp.LessThan, sp.StrictLessThan, sp.GreaterThan, sp.StrictGreaterThan)):
         raise NotImplementedError(f"SBML: a trigger that is not one comparison is not supported yet (event {event.getId()!r})")
-    return trigger.gts - trigger.lts, {a.getVariable(): _formula(a) for a in event.getListOfEventAssignments()}
+    return sp.Add(trigger.gts, sp.Mul(-1, trigger.lts)), {a.getVariable(): _formula(a) for a in event.getListOfEventAssignments()}
 
 
 def _changes(reaction, still):
