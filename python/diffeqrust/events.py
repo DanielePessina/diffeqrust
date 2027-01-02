@@ -2,6 +2,7 @@
 from dataclasses import KW_ONLY, dataclass
 from typing import Callable
 
+TABLES = "np.interp"  # An event of our own, which changes nothing: the solver stops at the points of each table that is read by the time.
 CROSSINGS = {"up": 1, "down": -1, "both": 0}
 
 
