@@ -28,7 +28,7 @@ pub(crate) const MOST: usize = 6;
 pub(crate) const ROW: usize = MOST + 1;
 
 /// So many states at once go through the differences of a large model.
-const WIDE: usize = 8;
+const WIDE: usize = 16;
 
 pub(crate) const KAPPA: [f64; ROW] = [0.0, -0.1850, -0.1111111111111111, -0.0823, -0.0415, 0.0, 0.0];
 
@@ -83,7 +83,7 @@ impl BdfOrderLimit {
 }
 
 #[inline(always)]
-pub(crate) fn alpha(k: usize) -> f64 {
+pub(crate) const fn alpha(k: usize) -> f64 {
     (1.0 - KAPPA[k]) * HARMONIC[k]
 }
 
@@ -92,6 +92,21 @@ pub(crate) fn alpha(k: usize) -> f64 {
 pub(crate) fn error_part(k: usize) -> f64 {
     KAPPA[k] * HARMONIC[k] + 1.0 / (k + 1) as f64
 }
+
+/// The weight of difference `j` in the part of the formula that a step does not change, `psi`, in row `k` for order `k`.
+const PSI_WEIGHTS: [[f64; ROW]; ROW] = {
+    let mut weights = [[0.0; ROW]; ROW];
+    let mut k = 1;
+    while k < ROW {
+        let mut j = 1;
+        while j < ROW {
+            weights[k][j] = HARMONIC[j] / alpha(k);
+            j += 1;
+        }
+        k += 1;
+    }
+    weights
+};
 
 /// Root of the mean square of `x`, each number times its part of `error_weights`.
 #[inline]
@@ -232,6 +247,36 @@ fn add_up_some(which: &[usize], c: &[f64], d: &[f64], corr: &[f64], zero: &[f64]
     for &i in which {
         out[i] += c[c.len() - 1] * corr[i];
     }
+}
+
+/// From the differences in `d`, the state that a step of order `k` starts Newton's method from, and the part of the formula that does not change.
+fn predict<const N: usize>(d: &[f64], k: usize, guess: &mut [f64], psi: &mut [f64]) {
+    if N > 0 {
+        return predict_some::<N>(d, N, k, 0, guess, psi);
+    }
+    let n = guess.len();
+    let whole = n - n % WIDE;
+    for x in (0..whole).step_by(WIDE) {
+        predict_some::<WIDE>(d, n, k, x, guess, psi);
+    }
+    for x in whole..n {
+        predict_some::<1>(d, n, k, x, guess, psi);
+    }
+}
+
+/// The same for the `W` states from `x` on.
+#[inline(always)]
+fn predict_some<const W: usize>(d: &[f64], n: usize, k: usize, x: usize, guess: &mut [f64], psi: &mut [f64]) {
+    let (mut all, mut weighted) = ([0.0; W], [0.0; W]);
+    for (j, weight) in PSI_WEIGHTS[k][..=k].iter().enumerate() {
+        let d = &d[j * n + x..][..W];
+        for l in 0..W {
+            all[l] += d[l];
+            weighted[l] = weight.mul_add(d[l], weighted[l]);
+        }
+    }
+    guess[x..][..W].copy_from_slice(&all);
+    psi[x..][..W].copy_from_slice(&weighted);
 }
 
 /// Puts `f - M (psi + corr) / c` in `b`.
@@ -475,9 +520,7 @@ fn bdf_steps<P: OdeProblem, A: StepAtol>(
         let c = dir * h / alpha(k);
 
         // Prediction, and the part of the formula that does not change.
-        sum_up(&mut guess, &cache.zero, &cache.k, &[1.0; ROW][..=k]);
-        let part = HARMONIC.map(|v| v / alpha(k));
-        sum_up(&mut psi, &cache.zero, &cache.k, &part[..=k]);
+        for_size!(all, predict::<>(&cache.k, k, &mut guess, &mut psi));
 
         let mut converged = false;
         let mut singular = false;
