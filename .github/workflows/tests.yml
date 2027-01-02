@@ -32,6 +32,7 @@ jobs:
           grep -m1 "model name" /proc/cpuinfo; rustc --version
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: uvx ruff check --config python/pyproject.toml python workflows
       - run: cargo test
       - run: ./build.sh
       - name: Python
