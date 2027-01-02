@@ -19,6 +19,9 @@ pub struct LinearSystem {
     /// Values in the order of the model's pattern. `mass_matrix` is empty when it is the identity.
     pub(crate) jac: Vec<f64>,
     pub(crate) mass_matrix: Vec<f64>,
+    /// The entries of `mass_matrix` that are not zero, for `mass_times`: often only a diagonal.
+    pub(crate) mass_pattern: SparsityPattern,
+    pub(crate) mass_entries: Vec<f64>,
     /// The mass matrix is singular, so the problem is a DAE.
     pub(crate) is_dae: bool,
     /// The equations without any derivative in them.
@@ -149,6 +152,8 @@ impl LinearSystem {
             diagonal_in_matrix: diagonal,
             jac: vec![],
             mass_matrix: vec![],
+            mass_pattern: SparsityPattern::default(),
+            mass_entries: vec![],
             is_dae: false,
             is_constraint: vec![],
             matrix: vec![],
@@ -195,6 +200,7 @@ impl LinearSystem {
         if !p.mass_matrix(&mut self.mass_matrix) {
             self.mass_matrix = vec![];
         }
+        self.find_mass_entries();
         // Which equations have no derivative, and is this a DAE?
         self.is_constraint = vec![!self.mass_matrix.is_empty(); self.n];
         for (&m, &r) in self.mass_matrix.iter().zip(&self.jac_pattern.rows) {
@@ -207,6 +213,20 @@ impl LinearSystem {
             self.is_dae = !self.mass_inverts();
         }
         self.factorisations = 0;
+    }
+
+    fn find_mass_entries(&mut self) {
+        (self.mass_pattern, self.mass_entries) = (SparsityPattern::empty(0), vec![]);
+        if self.mass_matrix.is_empty() {
+            return;
+        }
+        for j in 0..self.n {
+            for e in self.jac_pattern.column(j).filter(|&e| self.mass_matrix[e] != 0.0) {
+                self.mass_pattern.rows.push(self.jac_pattern.rows[e]);
+                self.mass_entries.push(self.mass_matrix[e]);
+            }
+            self.mass_pattern.starts.push(self.mass_entries.len());
+        }
     }
 
     /// Whether `M` can be inverted. The size of each equation does not matter.
@@ -449,7 +469,7 @@ impl LinearSystem {
             return;
         }
         out.fill(0.0);
-        add_jac_times(&self.jac_pattern, &self.mass_matrix, &x[..self.n], out);
+        add_jac_times(&self.mass_pattern, &self.mass_entries, &x[..self.n], out);
     }
 
     /// Puts `b - W x` in `out`, and says whether `x` is exact enough for a relative tolerance: in each row, `b - W x` has to be small next to the terms
