@@ -1,10 +1,13 @@
-//! Rounding in a fast equation is large in its rate and small in its state, and must not cost steps.
+//! Linear solves where equations of very different sizes meet. Rounding in a fast equation is large in its rate and small in its state, and must not
+//! cost steps. Rounding in a large state must not go into a small one.
 
 use crate::batch::solve_batch_with;
 use crate::choose::Method;
 use crate::methods::rosenbrock::SolverCache;
 use crate::options::{SolverOptions, Status};
 use crate::problem::OdeProblem;
+
+const METHODS: [Method; 7] = [Method::Rodas3P, Method::Rodas4, Method::Rodas4P, Method::Rodas4P2, Method::Rodas5, Method::Rodas5P, Method::Rodas6P];
 
 /// `y' = -y^2` from 1, and `u' = k (y^2 - u (1 + y))`, so `u` follows `y` at once.
 #[derive(Clone)]
@@ -39,9 +42,41 @@ fn steps(lanes: bool, method: Method, k: f64) -> (usize, usize) {
 
 #[test]
 fn a_faster_state_costs_no_more_steps() {
-    let methods = [Method::Rodas3P, Method::Rodas4, Method::Rodas4P, Method::Rodas4P2, Method::Rodas5, Method::Rodas5P, Method::Rodas6P];
-    for (lanes, method) in methods.map(|m| (false, m)).into_iter().chain([(true, Method::Rodas5P)]) {
+    for (lanes, method) in METHODS.map(|m| (false, m)).into_iter().chain([(true, Method::Rodas5P)]) {
         let (slow, fast) = (steps(lanes, method, 1e7), steps(lanes, method, 1e11));
         assert!(fast.0 <= slow.0 + slow.0 / 10 && fast.1 <= slow.1 + 5, "{method:?}, lanes {lanes}: {slow:?} and {fast:?}");
     }
+}
+
+/// `s` stays 1. `a' = 1e12 - a + 1e4 s` is large, `u' = -s u` from 1 reads `s`. The largest number in the column of `s` is in the equation of `a`, so the
+/// factors take `s` from there, as what is left between numbers of 1e12.
+#[derive(Clone)]
+struct ConstantInput;
+
+impl OdeProblem for ConstantInput {
+    fn n_states(&self) -> usize {
+        3
+    }
+    fn rhs(&mut self, _: f64, y: &[f64], out: &mut [f64]) {
+        out.copy_from_slice(&[0.0, 1e12 - y[1] + 1e4 * y[0], -y[0] * y[2]]);
+    }
+    fn jac(&mut self, _: f64, y: &[f64], out: &mut [f64]) -> bool {
+        out.copy_from_slice(&[0.0, 1e4, -y[2], 0.0, -1.0, 0.0, 0.0, 0.0, -y[0]]);
+        true
+    }
+}
+
+#[test]
+fn a_constant_input_next_to_a_large_state_stays_constant() {
+    let (rtol, mut found, mut good) = (1e-9, String::new(), true);
+    let o = SolverOptions { rtol, atol: rtol.into(), ..SolverOptions::default() };
+    for (lanes, method) in METHODS.map(|m| (false, m)).into_iter().chain([(true, Method::Rodas5P)]) {
+        let mut cache = SolverCache::new(&ConstantInput);
+        let solves = solve_batch_with(lanes, method, 4, &|_| (ConstantInput, vec![1.0, 0.0, 1.0]), 0.0, 2.0, o, &mut cache, &[2.0]);
+        let (r, y) = (solves[0].report, &solves[0].y);
+        let off = [(y[0] - 1.0).abs(), (y[2] - (-2f64).exp()).abs()];
+        found += &format!("{method:?}, lanes {lanes}: {:?}, off {off:?}, {} steps\n", r.status, r.accepted);
+        good &= r.status == Status::Success && off[0] < 1e-13 && off[1] < 10.0 * rtol;
+    }
+    assert!(good, "{found}");
 }

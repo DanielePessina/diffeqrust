@@ -19,4 +19,4 @@ The papers are named at the top of each file.
 
 ## What to keep in mind
 
-`lu` swaps rows only inside a block, and the version for four matrices never does. For some matrices that makes a solution inaccurate, or a factorisation fail. Newton's method notices when its corrections do not shrink, and Rosenbrock methods check their solutions. The solver then takes a shorter step.
+`lu` swaps rows only inside a block, and the version for four matrices never does. For some matrices that makes a solution inaccurate, or a factorisation fail. Newton's method corrects that by itself, as each round solves for what is still missing. Rosenbrock methods solve only once, so they check: after the first stage of a step, what is left in each row has to be small next to the terms of that row (`LinearSystem.solved`). If it is not, every stage of that step is corrected once. If corrections do not shrink, the solver takes a shorter step.

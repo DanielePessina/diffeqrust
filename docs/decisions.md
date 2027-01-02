@@ -2,6 +2,18 @@
 
 What was decided about the design and the public names, newest first. *Open*: may still change.
 
+## 2 January 2027: each row of a linear solve is checked, for Rosenbrock methods
+
+On an air chemistry model with 66 substances, `Rodas5P` at 1e-9 had an error of 1e-7, whatever the steps were. One of its states is constant, and large rates read it: a switch for the sun, as an infusion rate would be. Our LU swapped its equation for that of an abundant substance, whose numbers are larger. Rounding in numbers of 1e12 then moved the switch a little in each step. Now the error is 8e-11.
+
+| Decision | | Why |
+|---|---|---|
+| After the first stage, each row has to be solved to a thousandth of `rtol`, next to the sizes of its own terms. If one is not, every stage of the step is corrected once. This replaces the test of the residual below | | one number for all states cannot see it: what is nothing in a large state is much in a small one. The test costs about as much as the old one. This is the componentwise backward error of Arioli, Demmel and Duff (1989) |
+| The limit follows `rtol`, and is not that of rounding | | with 1e-12 for all tolerances, a food web took 30 to 50 % more work for nothing |
+| Of four solves at once, one that fails the test makes its step again alone. It no longer tries a correction first | | rare, and one rule less |
+| BDF, Radau5 and the ESDIRK methods stay without a test | | Newton's method solves for what is left again in each round, and so corrects it |
+| LU that weighs the rows before it swaps them | *open* | it would remove the cause, at a price for all methods. The correction is enough so far |
+
 ## 2 January 2027: how exact a linear solve has to be, for Rosenbrock methods
 
 With `y' = -y^2` and `u' = K (y^2 - u (1 + y))`, `Rodas5P` at 1e-12 needed 887 steps for `K = 1e7` and 3,990 for `K = 1e11`, many of them repeated. Now it is 880.

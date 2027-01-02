@@ -80,8 +80,6 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
     let n = y.len();
     let s = M::stages();
     let mut c = [0.0; MOST_STAGES];
-    let size = (h * M::gamma()).abs();
-    let mut refine = false;
     let plain = cache.linear.mass_matrix.is_empty();
     for i in 0..s {
         // f at the state of this stage, which comes from the earlier ones.
@@ -115,42 +113,31 @@ pub(crate) fn stages<M: Rosenbrock, P: OdeProblem>(cache: &mut SolverCache, p: &
         let k = &mut cache.k[i * n..(i + 1) * n];
         copy(k, &cache.linear_rhs);
         cache.linear.solve(k);
-        // Check how exact the solution is, and improve it if needed. Divided by `c` of `c M - J`, a residual is at least about the error that it causes.
-        if i == 0 || refine {
-            cache.linear.residual(k, &cache.linear_rhs, &mut cache.residual);
-            let off = size * scaled_norm(&cache.residual, y, y, o);
-            if !(off <= 1e-3) && !correct(cache, i * n, size, y, o, &mut refine) {
-                return false;
-            }
+        // The first stage tells whether the factors are good.
+        if i == 0 {
+            cache.linear.inexact = !cache.linear.solved(k, &cache.linear_rhs, &mut cache.residual, &mut cache.y_new, o.rtol);
+        }
+        if cache.linear.inexact && !correct(cache, i * n, y, o) {
+            return false;
         }
     }
     true
 }
 
-/// Corrects the stage at `at` in `k`, whose residual is in `cache.residual`, by iterative refinement (N. J. Higham, Accuracy and Stability of Numerical
-/// Algorithms, 2nd ed., 2002, chapter 12). The size of the correction tells how far off the stage was. If that was too much, sets `refine`, and corrects
-/// once more. False if it is still not good.
-///
-/// The residual alone cannot tell. In a fast equation it causes a far smaller error than elsewhere, as `J` is large there: rounding in a rate of 1e11
-/// leaves a residual of 1e-5, and the state is still right to the last digit.
+/// Corrects the stage at `at` in `k` by iterative refinement (N. J. Higham, Accuracy and Stability of Numerical Algorithms, 2nd ed., 2002, chapter 12).
+/// The size of a correction tells how far off the stage was before it. False if it is still large the second time.
 #[cold]
 #[inline(never)]
-fn correct(cache: &mut SolverCache, at: usize, size: f64, y: &[f64], o: SolverOptions<'_>, refine: &mut bool) -> bool {
+fn correct(cache: &mut SolverCache, at: usize, y: &[f64], o: SolverOptions<'_>) -> bool {
     let k = &mut cache.k[at..at + y.len()];
-    let mut add = |rest: &mut [f64], linear: &mut LinearSystem| {
-        linear.solve(rest);
-        for (k, r) in k.iter_mut().zip(&*rest) {
+    [1e-3, 1e-2].into_iter().any(|enough| {
+        cache.linear.residual(k, &cache.linear_rhs, &mut cache.residual);
+        cache.linear.solve(&mut cache.residual);
+        for (k, r) in k.iter_mut().zip(&cache.residual) {
             *k += r;
         }
-        let off = scaled_norm(rest, y, y, o);
-        linear.residual(k, &cache.linear_rhs, rest);
-        off
-    };
-    if add(&mut cache.residual, &mut cache.linear) <= 1e-3 {
-        return true;
-    }
-    *refine = true;
-    size * scaled_norm(&cache.residual, y, y, o) <= 1e-2 || add(&mut cache.residual, &mut cache.linear) <= 1e-2
+        scaled_norm(&cache.residual, y, y, o) <= enough
+    })
 }
 
 /// The weight of each stage in the state at `x` in 0..1 of a step, and the derivatives of the weights by `x`.
