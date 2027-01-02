@@ -1,7 +1,6 @@
-"""Machine code of models in memory and on disk, so that a model is compiled once: not each time it is made, and not in every session.
+"""Machine code of models in memory, and in the folder that the user names with `compilation_cache`, so that a model is compiled once: not each time it
+is made, and not in every session.
 
-In memory it is ready to run, whatever it took to compile: see `remembered`. On disk it is in the user's cache folder, or in the one that
-DIFFEQRUST_CACHE names; "off" keeps nothing there. `clear()` empties both.
 A file is found by everything that the code depends on: the formulas, how they were compiled, the versions and the processor. So a changed
 model never gets old code. The files hold machine code that is run as it is, so the folder has to belong to the user.
 """
@@ -23,46 +22,71 @@ from pathlib import Path
 import numpy as np
 from symengine.lib.symengine_wrapper import RealDouble
 
-FORM = 1             # Another number when the files change.
-LIMIT = 1_000_000_000  # Bytes. Beyond it, what was not used for the longest time goes.
-WORTH = 0.01         # Seconds. What compiles faster is not saved, as loading takes 2 ms or 3.
+from .compile.machine import Loaded
+
+FORM = 2             # Another number when the files change.
 MEMORY = 100_000_000  # Bytes of the code in memory, about. A small function takes 0.1 MB, nearly all of it for LLVM.
+PER_LETTER = 10      # About how many bytes SymEngine needs for a formula, for each letter of its text.
 
 recent = OrderedDict()  # The code in memory, by its key. What was used last is at the end.
 _remembering = threading.RLock()  # Held while something is compiled. LLVM does one thing at a time anyway.
-loaded = []  # What this session took from the disk: how long each one had taken to compile, and the day.
 
 
-def folder():
-    """Where the files are, or None."""
-    chosen = os.environ.get("DIFFEQRUST_CACHE")
-    if chosen:
-        return None if chosen == "off" else Path(chosen).expanduser()
-    usual = Path.home() / "Library/Caches" if sys.platform == "darwin" else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return usual / "diffeqrust"
+def folder(given):
+    """The folder that the user named, as a full path, as the program may be in another one when it compiles. Made if it is not there. Or None."""
+    if given is None:
+        return None
+    if not isinstance(given, (str, os.PathLike)) or given == "":
+        raise ValueError(f"compilation_cache is a folder, such as 'compiled', or None: not {given!r}")
+    path = Path(given).expanduser().absolute()
+    path.mkdir(parents=True, exist_ok=True)
+    if path.stat().st_uid != os.getuid():
+        raise PermissionError(f"compilation_cache: {path} belongs to another user. The code in it is run as it is, so take a folder of your own")
+    return path
 
 
-def recall(key):
-    """The code in memory under this key, or None."""
+def recall(key, folder, name=None, more=0):
+    """The `Loaded` under this key, from memory or else from the folder, or None. It is then in both. `name`: that of its file, if not the key.
+    `more`: bytes that the key takes."""
     with _remembering:
-        if key not in recent:
-            return None
-        recent.move_to_end(key)
-        return recent[key]
-
-
-def remembered(key, make):
-    """The `Loaded` that `make()` returns, from memory if it is there under this key. Otherwise it stays there, until newer code needs the room. A model
-    keeps its own code alive, also when that is no longer here."""
-    with _remembering:
-        made = recall(key)
-        if made is None:
-            made = make()
-            recent[key] = made
-            total = sum(code.bytes for code in recent.values())
-            while total > MEMORY:
-                total -= recent.popitem(last=False)[1].bytes
+        made = recent.get(key)
+        if made is not None:
+            recent.move_to_end(key)
+            if folder and not _file(folder, name or key).exists():
+                _save(folder, name or key, made.saved)
+        elif folder and (found := _load(folder, name or key)):
+            made = _remember(key, found, more)
         return made
+
+
+def remembered(key, compile, folder, name=None, more=0):
+    """The same, and if it is in neither, then of the `Machine` and the pattern that `compile()` returns."""
+    with _remembering:
+        made = recall(key, folder, name, more)
+        if made is None:
+            found = compile()
+            if folder:
+                _save(folder, name or key, found)
+            made = _remember(key, found, more)
+        return made
+
+
+def _remember(key, found, more):
+    """It stays in memory until newer code needs the room. A model keeps its own code alive, also when that is no longer here."""
+    made = recent[key] = Loaded(*found)
+    made.bytes += more
+    total = sum(code.bytes for code in recent.values())
+    while total > MEMORY:
+        total -= recent.popitem(last=False)[1].bytes
+    return made
+
+
+def of_formulas(inputs, formulas, how, compile, folder):
+    """The code that `compile()` makes of these formulas, or the same from before. `how`: what else it depends on, such as the level."""
+    texts = tuple(map(str, formulas))
+    # Equal formulas have the same numbers to the last digit, but 0.0 and -0.0 count as equal. Their texts differ there.
+    key = how, tuple(map(str, inputs)), texts, tuple(formulas)
+    return remembered(key, lambda: (compile(), None), folder, folder and _key(inputs, formulas, how), PER_LETTER * sum(map(len, texts)))
 
 
 def _after_fork():
@@ -75,38 +99,12 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_after_fork)
 
 
-def clear():
-    """Deletes all saved code, in memory and on disk. Models that are in use keep theirs."""
-    with _remembering:
-        recent.clear()
-    for file in _files():
-        file.unlink(missing_ok=True)
-
-
-def compiled(inputs, formulas, level, compile):
-    """What `compile()` makes of the formulas, from the disk if it is there. `level`: see `Code`."""
-    return compile() if folder() is None else kept(_key(inputs, formulas, level), compile)
-
-
-def find(key):
-    """What is on the disk under this key, or None."""
-    where = folder()
-    return None if where is None else _load(where / f"{key}.code")
-
-
-def kept(key, compile, took=0.0):
-    """What `compile()` returns, from the disk if it is there under this key. `took`: how many seconds went into it before."""
-    where = folder()
-    if where is None:
-        return compile()
-    file = where / f"{key}.code"
-    found = _load(file)
+def kept(folder, name, compile):
+    """What `compile()` returns, from the folder if it is there."""
+    found = _load(folder, name)
     if found is None:
-        begin = time.perf_counter()
         found = compile()
-        took += time.perf_counter() - begin
-        if took > WORTH:
-            _save(file, found, took)
+        _save(folder, name, found)
     return found
 
 
@@ -126,9 +124,9 @@ def _makers():
     return [version("llvmlite"), *ours]
 
 
-def _key(inputs, formulas, level):
+def _key(inputs, formulas, how):
     """SymEngine writes a formula the same way in every session, but rounds its numbers. So those are added with all their digits."""
-    h = hashlib.sha256(json.dumps([FORM, machine(), _makers(), level, [str(s) for s in inputs]]).encode())
+    h = hashlib.sha256(json.dumps([FORM, machine(), _makers(), how, [str(s) for s in inputs]]).encode())
     for f in formulas:
         numbers = sorted(float(x).hex() for x in f.atoms(RealDouble))
         h.update(f"\n{f} {numbers}".encode())
@@ -148,52 +146,27 @@ def machine():
     return [platform.machine(), sys.platform, processor, sys.version, version("symengine")]
 
 
-def _load(file):
-    """A file that is damaged, or not the user's, counts as none."""
+def _file(folder, name):
+    return folder / f"{name}.code"
+
+
+def _load(folder, name):
+    """None if there is no such file, or if it is damaged."""
     try:
-        if file.parent.stat().st_uid != os.getuid():
-            return None
-        digest, about, code = file.read_bytes().split(b"\n", 2)
-        if hashlib.sha256(about + code).hexdigest().encode() != digest:
-            return None
-        os.utime(file)  # Used just now.
-        found = pickle.loads(code)
-        loaded.append(json.loads(about))
-        return found
-    except (OSError, ValueError, pickle.UnpicklingError):
+        digest, code = _file(folder, name).read_bytes().split(b"\n", 1)
+    except (OSError, ValueError):
         return None
+    return pickle.loads(code) if hashlib.sha256(code).hexdigest().encode() == digest else None
 
 
-def _save(file, compiled, took):
-    """First under another name, so that nobody reads half a file. A disk that is full or read-only is no reason to stop."""
-    about, code = json.dumps({"seconds": took, "day": time.strftime("%Y-%m-%d")}).encode(), pickle.dumps(compiled)
-    half = file.with_suffix(f".{os.getpid()}.{time.monotonic_ns()}")
+def _save(folder, name, found):
+    """First under another name, so that nobody reads half a file."""
+    code, half = pickle.dumps(found), folder / f"{name}.{os.getpid()}.{time.monotonic_ns()}"
     try:
-        file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        half.write_bytes(hashlib.sha256(about + code).hexdigest().encode() + b"\n" + about + b"\n" + code)
-        half.replace(file)
-        _trim()
-    except OSError:
+        folder.mkdir(parents=True, exist_ok=True)  # The user may have deleted it since.
+        half.write_bytes(hashlib.sha256(code).hexdigest().encode() + b"\n" + code)
+        half.replace(_file(folder, name))
+    except OSError as e:
         with suppress(OSError):
             half.unlink()
-
-
-def _files():
-    where = folder()
-    return list(where.glob("*.code")) if where and where.is_dir() else []
-
-
-def _trim():
-    """The oldest go until the rest is below the limit."""
-    known = []
-    for file in _files():
-        try:
-            known.append((file.stat().st_mtime, file.stat().st_size, file))
-        except FileNotFoundError:  # Another session was faster.
-            pass
-    total = sum(size for _, size, _ in known)
-    for _, size, file in sorted(known):
-        if total <= LIMIT:
-            break
-        file.unlink(missing_ok=True)
-        total -= size
+        raise OSError(e.errno, f"cannot save compiled code in {folder}: {e.strerror}") from e

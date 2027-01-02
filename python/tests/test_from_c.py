@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, SolveError, Tsit5, add, c_model, cache
+from diffeqrust import BDF, Event, Kvaerno5, Model, Rodas5P, SolveError, Tsit5, add, c_model
 
 RHS = """
 #include <math.h>
@@ -107,21 +107,18 @@ def test_what_it_refuses(write, tmp_path):
         write(RHS + JACOBIAN + PARAM_JAC, pattern=PATTERN).solve([0, 1.0], record=True, solver=Rodas5P())
 
 
-def test_a_changed_header_is_compiled_again(write, tmp_path, monkeypatch):
-    monkeypatch.setenv("DIFFEQRUST_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setattr(cache, "WORTH", 0.0)
+def test_a_changed_header_is_compiled_again(write, tmp_path):
+    saved = tmp_path / "saved"
     text, found = '#include "k.h"\nvoid rhs(double t, const double *y, const double *p, double *dy) { dy[0] = 0; dy[1] = K; }', []
     for k in (1, 1, 2):
         (tmp_path / "k.h").write_text(f"#define K {k}.0\n")
-        before = len(cache.loaded)
-        found.append((write(text).solve([0.0, 1.0]).y.blood[-1], len(cache.loaded) - before > 0))
+        found.append((write(text, compilation_cache=saved).solve([0.0, 1.0]).y.blood[-1], len(list(saved.iterdir()))))
     np.testing.assert_allclose([y for y, _ in found], [2, 2, 3], rtol=1e-6)
+    assert found[0][1] == found[1][1] == found[2][1] - 1
 
 
 def test_other_options_are_compiled_again(write, tmp_path, monkeypatch):
-    monkeypatch.setenv("DIFFEQRUST_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setattr(cache, "WORTH", 0.0)
-    saved = lambda: write(RHS) and len(list((tmp_path / "cache").glob("*.code")))
+    saved = lambda: write(RHS, compilation_cache=tmp_path / "saved") and len(list((tmp_path / "saved").iterdir()))
     first = saved()
     assert saved() == first
     monkeypatch.setattr(c_model, "_OPTIONS", ("-O1", "-fPIC"))

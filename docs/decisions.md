@@ -10,6 +10,18 @@ What was decided about the design and the public names, newest first. *Open*: ma
 | It is done where the model is read, and not in the derivatives | there are several ways to them, and each would need it |
 | `np.sqrt(x)` alone keeps its infinite slope at 0 | that is its slope |
 
+## 2 January 2027: compiled code is saved only in a folder that the user names
+
+| Decision | Why |
+|---|---|
+| `Model(..., compilation_cache="compiled")`, and without it nothing is read from disk or written to it | files that nobody asked for appeared in the user's home. The default folder, `DIFFEQRUST_CACHE`, the limit of 1 GB and `diffeqrust.cache.clear()` are gone: a user deletes the folder |
+| One argument loads and saves, and there is no "auto" | files are found by a hash of all that the code depends on, so there is no wrong moment to load |
+| The path is made full when the model is made | code is compiled at the first solve, and the program may be in another folder by then |
+| A folder that cannot be written to is an error, unless it has all the code. So is one of another user | the user asked for these files, and silence would hide that there are none |
+| All code is saved, also what compiles in less than 0.01 s | one rule without a number. Reading a file takes 0.06 ms and writing one 0.5 ms, and the 1.2 ms to hand the code to LLVM come after compiling too (small functions, M1 Pro that was busy, so these are upper limits) |
+| Code in memory is written too, if the folder does not have it | models share that code. The folder would else miss what another model had compiled |
+| `Model.from_c`, `petab.read` and `Network.model` have the argument too, `Model.from_function` does not | that one compiles nothing. A model from C without a folder is compiled each time it is made |
+
 ## 2 January 2027: events and rates in SBML
 
 The last three problems of the benchmark collection can be read, which makes all 35.
