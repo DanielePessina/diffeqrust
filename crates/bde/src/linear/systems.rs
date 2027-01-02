@@ -26,6 +26,9 @@ pub struct LinearSystem {
     pub(crate) matrix: Vec<f64>,
     pub(crate) symbolic: lu::SymbolicLu,
     pub(crate) factors: lu::LuFactors,
+    /// The first solve with these factors was not `solved`, so each one needs a correction. Only the Rosenbrock methods look: the others solve for
+    /// what is left, again and again, and so correct it anyway.
+    pub(crate) inexact: bool,
     /// Does the large blocks of the LU. None: our own code does all.
     pub(crate) library: Option<lu::Library>,
     /// `jac` holds a Jacobian made by differences, which helps to choose the steps for the next one.
@@ -42,6 +45,11 @@ pub struct LinearSystem {
     pub(crate) evals: usize,
     pub(crate) jacobians: usize,
     pub(crate) factorisations: usize,
+}
+
+/// What a linear solve may leave of the terms of a row. No factors do better than about a hundred roundings.
+pub(crate) fn part_left(rtol: f64) -> f64 {
+    (1e-3 * rtol).max(1e-14)
 }
 
 /// The pattern with the diagonal added, where the old entries went, and where the diagonal is.
@@ -147,6 +155,7 @@ impl LinearSystem {
             symbolic: plan,
             factors,
             library: None,
+            inexact: false,
             differenced: false,
             complex_factors: None,
             matrix_im: vec![],
@@ -431,7 +440,29 @@ impl LinearSystem {
         add_jac_times(&self.jac_pattern, &self.mass_matrix, &x[..self.n], out);
     }
 
-    /// Puts `b - W x` in `out`. The factors have limited pivoting, so this has to be looked at.
+    /// Puts `b - W x` in `out`, and says whether `x` is exact enough for a relative tolerance: in each row, `b - W x` has to be small next to the terms
+    /// of that row. This is the componentwise backward error (M. Arioli, J. W. Demmel and I. S. Duff, SIAM J. Matrix Anal. Appl. 10, 1989, 165-190).
+    ///
+    /// The factors have limited pivoting, so this has to be looked at. One number for all rows would not do: where a row of a large state is the pivot
+    /// of a small one, the small one is what is left between large numbers, and far off while no row looks wrong next to the largest. `sizes` is room for a number for each row.
+    pub fn solved(&self, x: &[f64], b: &[f64], out: &mut [f64], sizes: &mut [f64], rtol: f64) -> bool {
+        let (out, sizes) = (&mut out[..self.n], &mut sizes[..self.n]);
+        for ((r, size), b) in out.iter_mut().zip(&mut *sizes).zip(b) {
+            (*r, *size) = (*b, b.abs());
+        }
+        for (ends, &xj) in self.matrix_pattern.starts.windows(2).zip(x) {
+            let column = ends[0]..ends[1];
+            for (&r, &w) in self.matrix_pattern.rows[column.clone()].iter().zip(&self.matrix[column]) {
+                let term = w * xj;
+                out[r] -= term;
+                sizes[r] += term.abs();
+            }
+        }
+        let enough = part_left(rtol);
+        out.iter().zip(&*sizes).all(|(r, size)| r.abs() <= enough * size)
+    }
+
+    /// Puts `b - W x` in `out`.
     pub fn residual(&self, x: &[f64], b: &[f64], out: &mut [f64]) {
         let out = &mut out[..self.n];
         out.copy_from_slice(&b[..self.n]);
